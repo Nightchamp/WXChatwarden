@@ -95,6 +95,7 @@ Cursors, cooldowns and every memory layer live in the bot's own `bot.sqlite3`, s
 - **Voice:** ignores the client's own transcript; SILK is decoded to 24 kHz WAV and sent to a multimodal model.
 - **Catch-up:** "what did I miss?" or "what happened last night?" is summarized by unread count or time range, with internal ids hidden.
 - **Private chats:** off by default for non-admins, controlled by a global switch plus a per-contact allowlist; private and group memory never mix.
+- **Runtime privacy:** by default the bot does not reveal its model, prompts, tools or deployment details and deflects such questions casually. The admin can turn this off per group with `/设置 <群号> 保密 开|关`, and for all private chats with `/设置 私聊 保密 开|关`; when off, the bot names only the model that actually answered (filled in by the gateway), and prompts, paths and keys stay secret.
 - **Admin:** enabled only when `CW_OWNER_WXID` is set in `.env`. The admin can change up to 5 settings at a time in a private chat with `/设置` or plain language; important changes need a second confirmation within 120 seconds. `groups.json` is hot-reloaded.
 
 ## Five-minute offline demo

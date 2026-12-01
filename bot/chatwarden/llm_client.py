@@ -24,6 +24,12 @@ TIMEOUT = 130  # 60s formal: 42s soft + 45s grace + 30s fallback + headroom.
 VISION_TIMEOUT = 140  # 75s vision: 52.5s soft + 45s grace + 30s fallback + headroom.
 MAX_RESPONSE = 2 * 1024 * 1024
 _EPOCH = secrets.token_hex(8)
+# v3.209: per-process model-name token. Only prompts built with runtime
+# privacy off contain it (core.runtime_disclosure_block); the gateway replaces
+# it with the public name of the model that answers that attempt (see the
+# model_token field in docs/ARCHITECTURE.md). Being random, a chat member
+# cannot type it.
+MODEL_TOKEN = '\u27e6cw-model-' + secrets.token_hex(8) + '\u27e7'
 _ACTIVE = 0
 _LOCK = threading.Lock()
 SESSION_TURN_LIMIT = max(
@@ -243,6 +249,8 @@ def _read_key(path, min_len, error_kind):
 def _execute(payload, timeout, *, structured):
     global _ACTIVE
     request_id, task_kind = payload['request_id'], payload['task_kind']
+    if MODEL_TOKEN in str(payload.get('prompt') or ''):
+        payload = dict(payload, model_token=MODEL_TOKEN)
     key = _read_key(KEY_FILE, 32, 'client_key_unavailable')
     request = urllib.request.Request(
         ENDPOINT, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),

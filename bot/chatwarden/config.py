@@ -620,11 +620,15 @@ _V3170_GROUP_SETTING_KEYS = {
     "muted": bool,
     "proactive_enabled": bool,
     "welcome_enabled": bool,
+    "runtime_privacy_enabled": bool,
     "proactive_any_bot_cooldown_sec": float,
     "proactive_send_cooldown_sec": float,
 }
 
-_V3170_RUNTIME_SETTING_KEYS = {"private_nonowner_enabled": bool}
+_V3170_RUNTIME_SETTING_KEYS = {
+    "private_nonowner_enabled": bool,
+    "private_runtime_privacy_enabled": bool,
+}
 
 # db-native-v3.193-private-per-contact
 # groups.json top-level ``private_contacts`` maps an exact private peer wxid to

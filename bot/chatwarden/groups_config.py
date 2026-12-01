@@ -49,6 +49,13 @@ def _normalize_groups_config(raw):
         raise RuntimeError(
             "groups.json private_nonowner_enabled must be a boolean"
         )
+    if (
+        "private_runtime_privacy_enabled" in raw
+        and not isinstance(raw["private_runtime_privacy_enabled"], bool)
+    ):
+        raise RuntimeError(
+            "groups.json private_runtime_privacy_enabled must be a boolean"
+        )
     _v3193_validate_private_contacts(raw.get("private_contacts"))
 
     raw_groups = raw.get("groups")

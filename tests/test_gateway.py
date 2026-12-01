@@ -131,6 +131,42 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(result["text"], "final")
 
 
+class ModelTokenTests(unittest.TestCase):
+    TOKEN = "⟦cw-model-0123456789abcdef⟧"
+
+    def test_labels_are_public_names_only(self):
+        label = gateway.disclosed_model_label
+        self.assertEqual(label("gpt-4o-mini"), "gpt-4o-mini")
+        self.assertEqual(label("openrouter/anthropic/claude-x"), "claude-x")
+        self.assertEqual(label("qwen3-max@thinking"), "qwen3-max")
+        self.assertEqual(label(""), "未知")
+
+    def test_token_must_be_exact_and_present(self):
+        gateway.validate_request(request("search", 1, prompt="模型是 " + self.TOKEN,
+                                          model_token=self.TOKEN))
+        for bad in ("⟦cw-model-XYZ⟧", "plain", 7):
+            with self.assertRaisesRegex(ValueError, "model token"):
+                gateway.validate_request(request("search", 2, prompt="x " + str(bad),
+                                                  model_token=bad))
+        with self.assertRaisesRegex(ValueError, "model token"):
+            gateway.validate_request(request("search", 3, model_token=self.TOKEN))
+
+    def test_token_becomes_the_model_that_answers(self):
+        backend = ScriptedBackend([], {"default": "acme/chat-1", "vision": "acme/see-2@hi"})
+        manager = gateway.Manager(backend)
+        manager.execute(request("search", 1, prompt="模型是 " + self.TOKEN, model_token=self.TOKEN))
+        self.assertEqual(backend.calls[-1]["messages"][-1]["content"], "模型是 chat-1")
+        media = {"mime_type": "image/png", "data_base64": PNG}
+        manager.execute(request("vision", 2, prompt="模型是 " + self.TOKEN,
+                                model_token=self.TOKEN, media=media))
+        self.assertEqual(backend.calls[-1]["messages"][-1]["content"][0]["text"], "模型是 see-2")
+
+    def test_untagged_token_text_is_left_alone(self):
+        backend = ScriptedBackend([])
+        gateway.Manager(backend).execute(request("search", 1, prompt="贴了 " + self.TOKEN))
+        self.assertEqual(backend.calls[-1]["messages"][-1]["content"], "贴了 " + self.TOKEN)
+
+
 class HttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
