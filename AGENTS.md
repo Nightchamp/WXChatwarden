@@ -55,8 +55,8 @@ pip install silk-python zstandard          # imported by voice/db code
 sudo apt-get install -y ffmpeg             # voice conversion (optional for tests)
 # Optional, for one smoke test: python3-gi gir1.2-atspi-2.0
 
-python3 -m unittest tests.test_gateway     # expect: Ran 13 tests ... OK
-sh tests/run_smokes.sh                     # expect: pass=68 fail=0 skip=1
+python3 -m unittest tests.test_gateway     # expect: Ran 17 tests ... OK
+sh tests/run_smokes.sh                     # expect: pass=69 fail=0 skip=1
 sh tests/e2e_demo.sh                       # needs writable /etc/chatwarden and
                                            # /var/lib/chatwarden (container/CI)
 ```

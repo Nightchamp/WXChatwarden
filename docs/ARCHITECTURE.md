@@ -96,6 +96,15 @@ needs that environment and is never used unless selected.
 ```
 
 and expects `{"ok": true, "text": "...", "structured": {...}, "session_turn": 1, ...}`.
+
+Optional `model_token`: when the admin turns runtime privacy off for a chat
+(`/设置 <群号> 保密 关` or `/设置 私聊 保密 关`), the bot writes one random
+per-process token of the form `⟦cw-model-<16 hex>⟧` into that prompt and names
+it in `model_token`. The gateway must reject a token of any other shape or one
+that does not occur in `prompt`, and otherwise replace it with the public name
+of the model that answers this attempt (no provider path or variant suffix).
+A gateway with fallback models fills each attempt with its own model's name.
+Requests without the field are unchanged.
 Text kinds: `formal`, `private`, `search`, `research`, `vision`. Structured
 kinds (JSON output): `classifier`, `owner_intent`, `proactive`,
 `history_metadata`, `personality`, `personality_random`, `welcome`,

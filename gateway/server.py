@@ -37,6 +37,12 @@ from pathlib import Path
 
 MAX_BODY = 17 * 1024 * 1024
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+# v3.209: when the owner turns runtime privacy off for a chat, the bot puts one
+# per-process random token in that prompt and names it in ``model_token``. The
+# gateway knows which model answers, so it replaces exactly that token with the
+# public model name (provider path and "@variant" suffix removed).
+MODEL_TOKEN = re.compile("⟦cw-model-[0-9a-f]{16}⟧")
+MODEL_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 IMAGE_MIME = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 AUDIO_FORMAT = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3"}
 
@@ -159,9 +165,14 @@ class GatewayError(Exception):
 
 # ----------------------------------------------------------------- requests
 def validate_request(data):
-    allowed = {"task_kind", "request_id", "session_key", "prompt", "media", "explicit"}
+    allowed = {"task_kind", "request_id", "session_key", "prompt", "media", "explicit",
+               "model_token"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ValueError("unsupported request")
+    token = data.get("model_token")
+    if token is not None and (not isinstance(token, str) or not MODEL_TOKEN.fullmatch(token)
+                              or token not in str(data.get("prompt") or "")):
+        raise ValueError("invalid model token")
     kind = data.get("task_kind")
     request_id = data.get("request_id")
     if kind not in PROFILES or not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
@@ -329,6 +340,23 @@ class ChatBackend:
         return content
 
 
+def run_tier(profile, media):
+    """Model tier that serves this request (an image upgrades default to vision)."""
+    if profile.tier == "default" and media and media["mime_type"] in IMAGE_MIME:
+        return "vision"
+    return profile.tier
+
+
+def disclosed_model_label(model_id):
+    """Public model name: no provider path, no "@variant" suffix."""
+    value = str(model_id or "").strip().partition("@")[0].rsplit("/", 1)[-1]
+    return value if MODEL_LABEL.fullmatch(value) else "未知"
+
+
+def fill_model_token(prompt, token, model_id):
+    return prompt.replace(token, disclosed_model_label(model_id)) if token else prompt
+
+
 def user_content(prompt, media):
     if media is None:
         return prompt
@@ -392,9 +420,7 @@ class Manager:
             system += "\n\n" + schema_hint(profile.schema)
         messages = [{"role": "system", "content": system}, *history,
                     {"role": "user", "content": user_content(prompt, media)}]
-        tier = profile.tier
-        if tier == "default" and media and media["mime_type"] in IMAGE_MIME:
-            tier = "vision"
+        tier = run_tier(profile, media)
         deadline = time.monotonic() + profile.timeout
         attempts = 2 if profile.schema is not None else 1
         for attempt in range(attempts):
@@ -425,6 +451,8 @@ class Manager:
         request_id = data["request_id"]
         self._claim(request_id)
         profile = PROFILES[kind]
+        prompt = fill_model_token(prompt, data.get("model_token"),
+                                  self.backend.model_for(run_tier(profile, media)))
         started = time.monotonic()
         try:
             if profile.reusable:

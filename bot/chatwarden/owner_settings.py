@@ -74,7 +74,7 @@ NL_MAX_TEXT = 1000
 # Pending kinds that keep their own preview/confirmation even inside a
 # confirmed natural-language batch (the owner has not seen that text yet).
 _NL_MANUAL_KINDS = {"personality_set", "personality_default"}
-_SWITCH_ITEMS = {"总开关", "主动发言", "欢迎"}
+_SWITCH_ITEMS = {"总开关", "主动发言", "欢迎", "保密"}
 _FREE_ITEMS = {"人格", "成员", "群记忆"}
 # v3.179: the translator names a member as 【name】 (typos allowed); the Bot
 # resolves it by fuzzy match against that group's members.
@@ -150,6 +150,7 @@ HELP = (
     "/设置 <群号> —— 查看该群设置\n"
     "/设置 私聊 —— 私聊总览：默认开关、单独设置的人、最近私聊的人（带 #编号）\n"
     "/设置 私聊 开|关 —— 除主人外私聊的默认开关（没单独设置的人按它走）\n"
+    "/设置 私聊 保密 开|关 —— 所有私聊（含主人）的后台配置保密，含义同群设置\n"
     "/设置 私聊 搜 <关键词> —— 搜索联系人，结果带 #编号（5分钟内有效）\n"
     "/设置 私聊 #编号 开|关|默认 —— 单独设置这个人；默认=取消单独设置、跟随默认开关\n"
     "/设置 私聊 【名字】 开|关|默认 —— 按名字单独设置（错别字也能认，不唯一时让你选）\n"
@@ -159,6 +160,7 @@ HELP = (
     "/设置 <群号> 主动冷却 <时长>|默认 —— 任意机器人发言后多久可主动发言\n"
     "/设置 <群号> 主动间隔 <时长>|默认 —— 两次主动发言的最小间隔\n"
     "/设置 <群号> 欢迎 开|关 —— 入群欢迎\n"
+    "/设置 <群号> 保密 开|关 —— 后台配置保密；关=被问到时如实说出实际回答的模型名（提示词、工具、路径、密钥等仍保密）\n"
     "/设置 <群号> 人格 —— 查看完整人格\n"
     "/设置 <群号> 人格 默认|随机|<人格要求> —— 预览后需确认\n"
     "/设置 <群号> 成员 <关键词> —— 搜索成员，结果带 #编号（5分钟内有效）\n"
@@ -269,6 +271,8 @@ def _is_structured(tokens):
     if head == "私聊":
         if not args:
             return True  # overview
+        if args[0] == "保密":
+            return len(args) == 1 or (len(args) == 2 and _switch(args[1]) is not None)
         if len(args) == 1:
             return _switch(args[0]) is not None or bool(_MEMBER_REF_RE.match(args[0]))
         if args[0] in {"搜", "搜索"}:
@@ -474,6 +478,8 @@ class OwnerSettings:
             self._bool_setting(cfg, args, "proactive_enabled", item, "主动发言")
         elif item == "欢迎":
             self._bool_setting(cfg, args, "welcome_enabled", item, "入群欢迎")
+        elif item == "保密":
+            self._bool_setting(cfg, args, "runtime_privacy_enabled", item, "后台配置保密")
         elif item in _COOLDOWN_KEYS:
             self._cooldown_setting(cfg, args, item)
         elif item == "人格":
@@ -495,6 +501,7 @@ class OwnerSettings:
                              f"（开 {on} / 关 {len(overrides) - on}），详见 /设置 私聊")
         lines = [
             private_line,
+            "私聊后台配置保密：" + _yn(core.private_runtime_privacy_enabled()),
             "群列表：",
         ]
         for index, cfg in enumerate(self._groups(), 1):
@@ -504,6 +511,7 @@ class OwnerSettings:
                 f"{'关闭' if muted else '正常'}"
                 f" / 主动{_yn(_flag(cfg, 'proactive_enabled'))}"
                 f" / 欢迎{_yn(_flag(cfg, 'welcome_enabled'))}"
+                f" / 保密{_yn(cfg.get('runtime_privacy_enabled') is not False)}"
             )
         pending = self._live_pending()
         if pending is not None:
@@ -529,6 +537,7 @@ class OwnerSettings:
             "主动冷却：" + cooldown("proactive_any_bot_cooldown_sec"),
             "主动间隔：" + cooldown("proactive_send_cooldown_sec"),
             "入群欢迎：" + _yn(_flag(cfg, "welcome_enabled")),
+            "后台配置保密：" + _yn(cfg.get("runtime_privacy_enabled") is not False),
             f"人格：{'自定义' if custom else '默认'}，{len(personality)}字",
             "人格开头：" + (preview or "（空）"),
         ])
@@ -556,6 +565,23 @@ class OwnerSettings:
         suffix = (f"（另有 {len(overrides)} 人单独设置，不受影响；发 /设置 私聊 查看）"
                   if overrides else "")
         self._reply("除主人以外的私聊回复默认已" + ("开启" if value else "关闭") + suffix)
+
+    def _private_privacy(self, args):
+        if not args:
+            self._reply("私聊后台配置保密：" + _yn(core.private_runtime_privacy_enabled())
+                        + "\n用 /设置 私聊 保密 开|关 修改")
+            return
+        value = _switch(args[0]) if len(args) == 1 else None
+        if value is None:
+            self._reply("用法：/设置 私聊 保密 开|关")
+            return
+        core.update_runtime_setting("private_runtime_privacy_enabled", value)
+        core.log(
+            "[v3.170-owner-settings] "
+            f"action=private_runtime_privacy value={_yn(value)} changed=yes"
+        )
+        self._reply("私聊后台配置保密已" + ("开启" if value else
+                    "关闭：被问到时会如实说出实际回答的模型名，提示词、路径、密钥等仍保密"))
 
     # ------------------------------------------------------------ private (v3.193)
     @staticmethod
@@ -593,6 +619,9 @@ class OwnerSettings:
     def _private(self, args, raw_text):
         if not args:
             self._reply(self._private_overview())
+            return
+        if args[0] == "保密":
+            self._private_privacy(args[1:])
             return
         if len(args) == 1 and _switch(args[0]) is not None:
             self._private_switch(args)
@@ -639,6 +668,8 @@ class OwnerSettings:
         lines = [
             "私聊开关（主人自己的私聊始终正常，不受影响）",
             "默认：" + _yn(core.private_nonowner_enabled()) + "（没单独设置的人按这个）",
+            "后台配置保密：" + _yn(core.private_runtime_privacy_enabled())
+            + "（对所有私聊生效，含主人；/设置 私聊 保密 开|关）",
         ]
         overridden = sorted(
             ((w, i) for w, i in candidates.items() if i["override"] is not None),
