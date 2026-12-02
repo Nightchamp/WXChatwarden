@@ -22,3 +22,13 @@ jobs:
         run: sh tests/run_smokes.sh
       - name: End-to-end demo
         run: sh tests/e2e_demo.sh
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: Go gateway contract and race tests
+        run: |
+          (cd gateway/go && go test -race ./... && go build -race -trimpath -o "$RUNNER_TEMP/chatwarden-gateway" .)
+          CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" python3 -m unittest tests.test_go_gateway_contract -v
+      - name: End-to-end demo with Go gateway
+        run: CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" sh tests/e2e_demo.sh
