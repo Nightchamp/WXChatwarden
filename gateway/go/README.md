@@ -50,3 +50,11 @@ executing all tasks. The relay uses a direct connection to the configured
 origin and has no alternate destination or retry policy for POST requests.
 Keep the original listener's network access controls on the relay address.
 The public Compose override selects the native Go implementation.
+
+For a backend that is available only over a filesystem-protected Unix socket,
+set `CW_GATEWAY_RELAY_SOCKET` to its absolute path instead of
+`CW_GATEWAY_RELAY_URL`. Set `CW_GATEWAY_RELAY_PEERS` to the comma-separated
+literal IP addresses allowed to reach the relay. This address check uses the
+direct TCP peer, before forwarding, and ignores client-supplied forwarding
+headers. The backend must continue to authenticate each endpoint. Its Unix
+socket should grant access only to the relay and the service administrator.

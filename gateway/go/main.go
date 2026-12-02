@@ -176,8 +176,10 @@ func runServer() error {
 		return errors.New("invalid CW_GATEWAY_PORT")
 	}
 	var handler http.Handler
-	if target := os.Getenv("CW_GATEWAY_RELAY_URL"); target != "" {
-		handler, err = relayHandler(host, port, target, os.Getenv("CW_GATEWAY_RELAY_ROUTES"))
+	target, socket := os.Getenv("CW_GATEWAY_RELAY_URL"), os.Getenv("CW_GATEWAY_RELAY_SOCKET")
+	if target != "" || socket != "" {
+		handler, err = relayHandler(host, port, target, os.Getenv("CW_GATEWAY_RELAY_ROUTES"),
+			socket, os.Getenv("CW_GATEWAY_RELAY_PEERS"))
 	} else {
 		handler, err = nativeFromEnv()
 	}
