@@ -1,0 +1,19 @@
+[package]
+name = "chatwarden-rust-accel"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+publish = false
+
+[lib]
+name = "_rust_accel"
+crate-type = ["cdylib"]
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["gif", "webp", "jpeg"] }
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py312"] }
+roxmltree = "0.20"
+rusqlite = "0.37"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

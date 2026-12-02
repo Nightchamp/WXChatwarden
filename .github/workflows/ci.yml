@@ -12,7 +12,7 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-atspi-2.0 python3-pip
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-atspi-2.0 python3-pip libsqlite3-dev
           sudo python3 -m pip install --break-system-packages silk-python zstandard
           sudo mkdir -p /etc/chatwarden/secrets /var/lib/chatwarden
           sudo chown -R "$USER" /etc/chatwarden /var/lib/chatwarden
@@ -32,3 +32,13 @@ jobs:
           CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" python3 -m unittest tests.test_go_gateway_contract -v
       - name: End-to-end demo with Go gateway
         run: CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" sh tests/e2e_demo.sh
+      - name: Optional Rust paths
+        run: |
+          rustup toolchain install 1.94.0 --profile minimal
+          cargo +1.94.0 build --locked --release --manifest-path rust-accel/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/chatwarden-rust"
+          cp rust-accel/target/release/lib_rust_accel.so "$RUNNER_TEMP/chatwarden-rust/_rust_accel.abi3.so"
+          export PYTHONPATH="$RUNNER_TEMP/chatwarden-rust"
+          python3 -m unittest tests.test_rust_accel -v
+          CW_RUST_ACCEL=type49,emoticon,sqlite,wal sh tests/run_smokes.sh
+          CW_RUST_ACCEL=type49,emoticon,sqlite,wal sh tests/e2e_demo.sh

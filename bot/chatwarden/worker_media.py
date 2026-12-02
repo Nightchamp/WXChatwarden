@@ -708,24 +708,26 @@ class MediaMixin:
         if db is None:
             return 0, ""
 
+        content = event.get("raw_content")
+        local_type = event.get("local_type")
+        native_info = getattr(db, "rust_app_message_info", None)
         try:
-            app_type = db.app_message_type(
-                event.get("raw_content"),
-                event.get("local_type"),
-            )
-        except Exception:
-            app_type = 0
-
-        if app_type not in (4, 5, 19):
-            return int(app_type or 0), ""
-
-        try:
-            detail = db.format_app_message_detail(
-                event.get("raw_content"),
-                event.get("local_type"),
-            )
-        except Exception:
-            detail = ""
+            accelerated = native_info(content, local_type) if native_info is not None else None
+        except (TypeError, ValueError, OverflowError):
+            accelerated = None
+        if accelerated is not None:
+            app_type, detail = accelerated
+        else:
+            try:
+                app_type = db.app_message_type(content, local_type)
+            except Exception:
+                app_type = 0
+            if app_type not in (4, 5, 19):
+                return int(app_type or 0), ""
+            try:
+                detail = db.format_app_message_detail(content, local_type)
+            except Exception:
+                detail = ""
 
         detail = str(detail or "").strip()
         if (
