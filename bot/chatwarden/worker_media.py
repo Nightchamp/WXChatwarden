@@ -538,6 +538,7 @@ class MediaMixin:
             old
         )
         self.recent[sender] = ref
+        self._v3211_note_image(event)
 
         core.log(
             f"group={self.chat_name!r} "
@@ -860,6 +861,199 @@ class MediaMixin:
             f"age={age:.2f}s image=yes"
         )
         return image_ref
+
+    # ---------------------------------------------------------------- v3.211
+    # Same-sender image burst: "[image]" -> a few own comments -> "@bot 怎么说".
+    # Only the image's local_id is remembered; the file is decoded again from
+    # the DB when (and only when) a qualifying explicit @ uses it.
+    V3211_MAX_OWN_TEXTS = 3
+    V3211_MAX_OTHER_MESSAGES = 2
+
+    def _v3211_burst_state(self):
+        state = getattr(self, "_v3211_burst", None)
+        if not isinstance(state, dict):
+            state = {}
+            self._v3211_burst = state
+        return state
+
+    def _v3211_burst_max_age(self):
+        """Seconds a burst image stays usable; 0 turns the feature off."""
+        try:
+            value = float(
+                os.environ.get("CW_V3211_BURST_IMAGE_MAX_AGE", "180")
+            )
+        except ValueError:
+            value = 180.0
+        return 0.0 if value <= 0 else max(1.0, value)
+
+    def _v3211_note_image(self, event):
+        sender = str(event.get("sender_username") or "").strip()
+        try:
+            local_id = int(event.get("local_id") or 0)
+        except (TypeError, ValueError):
+            local_id = 0
+        if not sender or local_id <= 0 or not self._v3211_burst_max_age():
+            return
+        self._v3211_burst_state()[sender] = {
+            "local_id": local_id,
+            "created": time.monotonic(),
+            "own_texts": 0,
+            "others": 0,
+        }
+
+    def _v3211_note_message(self, event):
+        """Count every human message against each pending burst image."""
+        state = getattr(self, "_v3211_burst", None)
+        if not state:
+            return
+        sender = str(event.get("sender_username") or "").strip()
+        try:
+            local_type = int(event.get("local_type") or 0)
+        except (TypeError, ValueError):
+            local_type = 0
+        is_image = local_type == 3 or event.get("msg_type") == "图片"
+        for owner, entry in list(state.items()):
+            if owner == sender:
+                if is_image:
+                    continue  # _v3211_note_image replaces the entry
+                if local_type != 1:
+                    state.pop(owner, None)
+                    continue
+                # The @ trigger itself is counted here too; the matcher
+                # subtracts it. Drop as soon as the limit can't be met.
+                entry["own_texts"] += 1
+                if entry["own_texts"] > self.V3211_MAX_OWN_TEXTS + 1:
+                    state.pop(owner, None)
+            else:
+                entry["others"] += 1
+                if entry["others"] > self.V3211_MAX_OTHER_MESSAGES:
+                    state.pop(owner, None)
+
+    def _v3211_prune_burst(self, now=None):
+        state = getattr(self, "_v3211_burst", None)
+        if not state:
+            return
+        now = time.monotonic() if now is None else now
+        max_age = self._v3211_burst_max_age()
+        for owner, entry in list(state.items()):
+            if now - float(entry.get("created") or 0.0) > max_age:
+                state.pop(owner, None)
+
+    def _v3211_take_burst(self, sender):
+        state = getattr(self, "_v3211_burst", None)
+        if not state:
+            return None
+        return state.pop(str(sender or "").strip(), None)
+
+    def _v3211_mention_residue(self, event, text):
+        residue = str(text or "")
+        for token in (
+            str(event.get("bot_display_name") or "").strip(),
+            str(getattr(self, "bot_wxid", "") or "").strip(),
+        ):
+            if token:
+                residue = residue.replace(token, " ")
+        return re.sub(
+            r"[@＠\s    ⁠]+",
+            "",
+            residue,
+        )
+
+    def _v3211_match_burst_image(self, event, entry, text, quote_payload):
+        """Return an ImageRef for the sender's burst image, or None."""
+        if not isinstance(entry, dict):
+            return None
+        if event.get("_v36_trigger_kind") != "explicit":
+            return None
+        local_id = int(entry.get("local_id") or 0)
+        age = time.monotonic() - float(entry.get("created") or 0.0)
+        own_texts = max(0, int(entry.get("own_texts") or 0) - 1)
+        others = int(entry.get("others") or 0)
+        prefix = (
+            "[v3.211-burst-image] "
+            f"group={self.chat_name!r} "
+            f"local_id={event.get('local_id')} "
+            f"image_local_id={local_id} "
+            f"age={age:.1f}s own_texts={own_texts} others={others} "
+        )
+        reason = ""
+        residue = self._v3211_mention_residue(event, text)
+        if quote_payload is not None:
+            reason = "quote"
+        elif event.get("_v3153_explicit_imagegen_prompt") is not None:
+            reason = "imagegen-prefix"
+        elif age > self._v3211_burst_max_age():
+            reason = "expired"
+        elif own_texts > self.V3211_MAX_OWN_TEXTS:
+            reason = "too-many-own-texts"
+        elif others > self.V3211_MAX_OTHER_MESSAGES:
+            reason = "too-many-others"
+        elif not _v3211_burst_image_ask(residue):
+            reason = "not-vague-ask"
+        if reason:
+            core.log(prefix + f"image=no reason={reason}")
+            return None
+
+        sender = str(event.get("sender_username") or "").strip()
+        path = None
+        try:
+            target = self.image_pipeline.db.event_by_local_id(
+                self.group_cfg,
+                local_id,
+            )
+            if (
+                not isinstance(target, dict)
+                or int(target.get("local_type") or 0) != 3
+                or str(target.get("sender_username") or "").strip() != sender
+            ):
+                core.log(prefix + "image=no reason=target-mismatch")
+                return None
+            path = self.image_pipeline.decode_event(target)
+        except Exception as exc:
+            core.log(
+                prefix
+                + f"image=no reason=decode-failed error={type(exc).__name__}"
+            )
+            return None
+        if not path:
+            core.log(prefix + "image=no reason=decode-empty")
+            return None
+
+        event["_v3211_burst_image"] = {
+            "age": int(round(age)),
+            "own_texts": own_texts,
+            "bare": not residue,
+        }
+        core.log(prefix + "image=yes")
+        return ImageRef(
+            sender=sender,
+            path=path,
+            error=None,
+            local_id=local_id,
+            created=time.monotonic(),
+        )
+
+    def _v3211_burst_prompt_note(self, event):
+        burst = event.get("_v3211_burst_image")
+        if not isinstance(burst, dict):
+            return ""
+        own = int(burst.get("own_texts") or 0)
+        note = (
+            "【关联图片】本次附带的图片是当前发送者约 "
+            f"{int(burst.get('age') or 0)} 秒前在群里发出的那张[图片]"
+        )
+        if own:
+            note += (
+                f"，之后发送者又补充了 {own} 条文字（见最近群聊上下文里这张图之后发送者本人的发言）"
+            )
+        note += (
+            "。当前 @ 你的消息问的就是这张图"
+            + ("和发送者的补充" if own else "")
+            + "：先看图，再结合"
+            + ("这些补充" if own else "上下文")
+            + "回答；不要把更早或别人的话题当成提问对象。"
+        )
+        return note
 
     def _handle_voice(self, event):
         """Listen with model-native audio, then reuse the normal text policy.

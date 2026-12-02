@@ -660,6 +660,7 @@ class GroupWorker(
         now = time.monotonic()
         self._followup_prune(now)
         self._v396_prune_last_vision(now)
+        self._v3211_prune_burst(now)
 
         for sender, cached in list(
             self.recent_app.items()
@@ -1330,6 +1331,17 @@ class GroupWorker(
                 f"refer_type={int(quote_meta.get('refer_type') or 0)} "
                 "quoted_preview_removed=yes"
             )
+        burst_note = (
+            self._v3211_burst_prompt_note(event)
+            if image_path and image_reference_source == "adjacent"
+            else ""
+        )
+        if burst_note:
+            provider_prompt = f"{provider_prompt}\n\n{burst_note}"
+            if (event.get("_v3211_burst_image") or {}).get("bare"):
+                provider_question = burst_note
+            else:
+                provider_question = f"{provider_question}\n\n{burst_note}"
         image_edit_trigger_allowed = (
             event.get("_v36_trigger_kind") == "explicit"
             or (
@@ -1788,6 +1800,13 @@ class GroupWorker(
                     f"old_local_id={superseded.event.get('local_id')} "
                     f"local_id={event.get('local_id')}"
                 )
+        # v3.211: the first explicit @ after a sender's image decides whether
+        # that image is used; it is never revived by a later @.
+        burst_entry = (
+            self._v3211_take_burst(sender)
+            if explicit
+            else None
+        )
         # Media/edit routing must always use only the current instruction.
         # Type57 quoted previews are historical context and may contain words
         # such as "图片" / "表情" / "P图" that must never open a media wait
@@ -2107,6 +2126,7 @@ class GroupWorker(
                 <= self.image_max_age
             ):
                 if _adjacent_media_reference_intent(media_intent_text):
+                    self._v3211_take_burst(sender)
                     core.log(
                         f"group="
                         f"{self.chat_name!r} "
@@ -2134,6 +2154,19 @@ class GroupWorker(
                 self._cleanup_image_ref(
                     recent
                 )
+
+        burst_image = self._v3211_match_burst_image(
+            event,
+            burst_entry,
+            media_intent_text,
+            quote_payload,
+        )
+        if burst_image is not None:
+            self._answer(
+                event,
+                image_ref=burst_image,
+            )
+            return
 
         # v3.158: a proven explicit/quoted continuation of the sender's last
         # successful Vision turn must be resolved before the legacy NEXT-image
@@ -2406,6 +2439,8 @@ class GroupWorker(
         self._followup_note_intervening(
             sender
         )
+        # v3.211: every human message ages same-sender image bursts.
+        self._v3211_note_message(event)
 
         if int(event.get("local_type") or 0) == 34:
             self._handle_voice(event)
