@@ -28,6 +28,8 @@ __all__ = [
     '_ADJACENT_VISUAL_SHORT_INTENT',
     '_ADJACENT_VISUAL_OBJECT_INTENT',
     '_adjacent_media_reference_intent',
+    '_V3211_BURST_ASK',
+    '_v3211_burst_image_ask',
     '_V3100_QUOTED_NAME_RE',
     '_V3100_INVITE_JOIN_RE',
     '_V3100_DIRECT_JOIN_RE',
@@ -282,6 +284,40 @@ def _adjacent_media_reference_intent(text):
         or _VISION_CONTINUATION_FOLLOWUP_INTENT.search(value)
         or _ADJACENT_VISUAL_SHORT_INTENT.search(value)
         or _ADJACENT_VISUAL_OBJECT_INTENT.search(value)
+    )
+
+
+# v3.211: "[image] + own commentary + @bot <vague ask>". Only open-ended asks
+# that need an object qualify; any concrete question keeps the text route.
+_V3211_BURST_ASK = re.compile(
+    r"^(?:请|帮我|给我|麻烦)?(?:你|大家)?(?:这个?|那个?|这张图?|这图)?"
+    r"(?:"
+    r"怎么说|咋说|怎么看|咋看|怎么理解|如何理解|如何评价|怎么评价|"
+    r"(?:评价|点评|锐评|分析|解读|解释|鉴定)(?:一下|下|分析)?|"
+    r"(?:讲讲|说说|聊聊)(?:看)?|"
+    r"(?:你)?觉得(?:呢|怎么样|如何|咋样)?|"
+    r"如何|怎样|咋样|怎么样|"
+    r"靠谱吗|靠不靠谱|真的假的|真的吗|是真的吗|是真的吧|假的吧|可信吗|真的还是假的|"
+    r"啥意思|什么意思|啥情况|什么情况|是啥|是什么|"
+    r"看看|看下|看一下|瞅瞅"
+    r")"
+    r"(?:呢|吗|啊|呀|吧|嘛|哈)?"
+    r"[，,。！!？?~～\s]*$"
+)
+
+
+def _v3211_burst_image_ask(residue):
+    """True when an explicit @ (mention already stripped) asks about adjacent media."""
+    value = str(residue or "").replace("\x00", "").strip()
+    if not value:
+        return True
+    if not value.strip("，,。！!？?~～ "):
+        return True
+    if len(value) > 24:
+        return _adjacent_media_reference_intent(value)
+    return bool(
+        _V3211_BURST_ASK.search(value)
+        or _adjacent_media_reference_intent(value)
     )
 
 
