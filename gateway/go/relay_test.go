@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,7 +47,7 @@ func TestRelayPreservesBackendAuthorizationAndEnvelope(t *testing.T) {
 	defer backend.Close()
 
 	handler, err := relayHandler("127.0.0.1", 8643, backend.URL,
-		"POST /v1/execute,POST /v1/private-job,GET /v1/private-job/status")
+		"POST /v1/execute,POST /v1/private-job,GET /v1/private-job/status", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +91,11 @@ func TestRelayRejectsUntrustedTargetsAndSelf(t *testing.T) {
 		"http://127.0.0.1:8643", "http://localhost:8645", "http://192.0.2.1:8645",
 		"http://user@127.0.0.1:8645", "http://127.0.0.1:8645/path", "http://127.0.0.1:8645?",
 	} {
-		if _, err := relayHandler("127.0.0.1", 8643, target, "GET /healthz"); err == nil {
+		if _, err := relayHandler("127.0.0.1", 8643, target, "GET /healthz", "", ""); err == nil {
 			t.Fatalf("accepted %s", target)
 		}
 	}
-	if _, err := relayHandler("0.0.0.0", 8643, "http://127.0.0.1:8645", "GET /healthz"); err == nil {
+	if _, err := relayHandler("0.0.0.0", 8643, "http://127.0.0.1:8645", "GET /healthz", "", ""); err == nil {
 		t.Fatal("accepted a wildcard relay listener")
 	}
 }
@@ -109,7 +111,7 @@ func TestRelayUpstreamDownReturnsJSON(t *testing.T) {
 	if closedPort == listenPort {
 		listenPort++
 	}
-	handler, err := relayHandler(host, listenPort, endpoint, "GET /healthz")
+	handler, err := relayHandler(host, listenPort, endpoint, "GET /healthz", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,5 +119,59 @@ func TestRelayUpstreamDownReturnsJSON(t *testing.T) {
 	handler.ServeHTTP(res, httptest.NewRequest("GET", "/healthz", nil))
 	if res.Code != 503 || !strings.Contains(res.Body.String(), "upstream_transport") {
 		t.Fatalf("unexpected relay failure: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestUnixRelayChecksDirectPeerBeforeForwarding(t *testing.T) {
+	directory, err := os.MkdirTemp("", "cw-relay-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(directory)
+	path := filepath.Join(directory, "backend.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("X-Forwarded-For") != "" {
+			t.Error("unexpected forwarded headers")
+		}
+		w.WriteHeader(202)
+	})}
+	defer backend.Close()
+	go backend.Serve(listener)
+	for _, opts := range []struct{ url, path, peers string }{
+		{"", path, ""}, {"", "relative.sock", "192.0.2.2"},
+		{"http://127.0.0.1:9643", path, "192.0.2.2"}, {"", path, "localhost"},
+	} {
+		if _, err := relayHandler("127.0.0.1", 8643, opts.url, "POST /v1/example", opts.path, opts.peers); err == nil {
+			t.Fatalf("accepted invalid socket or peer configuration: %+v", opts)
+		}
+	}
+	handler, err := relayHandler("127.0.0.1", 8643, "", "POST /v1/example", path, "192.0.2.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		peer   string
+		status int
+	}{
+		{"192.0.2.1:1234", 403}, {"192.0.2.2:1234", 202},
+	} {
+		req := httptest.NewRequest("POST", "/v1/example", strings.NewReader("{}"))
+		req.RemoteAddr = tc.peer
+		req.Header.Set("Authorization", "Bearer synthetic")
+		req.Header.Set("X-Forwarded-For", "192.0.2.2")
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != tc.status {
+			t.Fatalf("got %d, want %d", res.Code, tc.status)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("unexpected upstream calls: %d", calls.Load())
 	}
 }
