@@ -13,15 +13,20 @@ python3 tools/replay_jsonl.py say "$STORE/db" --chat 20000000001@chatroom --chat
   --sender wxid_demo_alice --sender-name Alice "今天天气不错"
 python3 tools/fake_llm.py > "$STORE/fake.log" 2>&1 &
 PIDS=$!
+trap 'kill $PIDS 2>/dev/null || :; wait $PIDS 2>/dev/null || :' EXIT
+if [ -n "${CW_TEST_GATEWAY_BIN:-}" ]; then
+  set -- "$CW_TEST_GATEWAY_BIN"
+else
+  set -- python3 gateway/server.py
+fi
 CW_LLM_BASE_URL=http://127.0.0.1:8650/v1 CW_LLM_API_KEY=demo CW_LLM_MODEL=fake \
-  python3 gateway/server.py > "$STORE/gateway.log" 2>&1 &
+  "$@" > "$STORE/gateway.log" 2>&1 &
 PIDS="$PIDS $!"
 sleep 1
 CW_PLAIN_DB_DIR="$STORE/db" CW_ACCOUNT_ID=wxid_demo_bot CW_BOT_WXID=wxid_demo_bot \
 CW_OWNER_WXID= CW_SINK=jsonl CW_SINK_JSONL="$OUT" CW_DECISION_SHADOW=0 \
 CW_MEMORY_DOCS_SCHEDULER=0 python3 bot/bot.py > "$STORE/bot.log" 2>&1 &
 PIDS="$PIDS $!"
-trap 'kill $PIDS 2>/dev/null' EXIT
 sleep 8
 python3 tools/replay_jsonl.py say "$STORE/db" --chat 20000000001@chatroom \
   --sender wxid_demo_bob --sender-name Bob "@小卫 你好，介绍一下你自己"

@@ -115,6 +115,9 @@ chat-completions API, keeps short rotating sessions, and retries a malformed
 JSON answer once. Replace it with your own service if you need tools, search
 or routing; the bot only depends on the HTTP contract.
 
+The optional [Go gateway](../gateway/go/README.md) implements the same public
+HTTP contract and can be selected with a Compose override.
+
 ## Media
 
 `image_codec.py` exposes `decode(raw) -> bytes`. The bundled codec accepts

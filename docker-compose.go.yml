@@ -1,0 +1,9 @@
+# Select the Go gateway with -f docker-compose.yml -f docker-compose.go.yml.
+services:
+  gateway:
+    build:
+      context: gateway/go
+      dockerfile: Dockerfile
+    environment:
+      CW_GATEWAY_INIT_KEY: "1"
+    command: ["/chatwarden-gateway"]
