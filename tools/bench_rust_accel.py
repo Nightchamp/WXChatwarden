@@ -16,25 +16,35 @@ from bot.chatwarden.wal_watcher import WalChangeWatcher
 from tests.test_rust_accel import TABLE, animation_fixture, app_record, enabled, init_db
 
 
-def timed(call, repeats, prepare=None):
-    measurements = []
-    for _ in range(repeats):
+def paired(python_call, rust_call, repeats, prepare=None):
+    calls = (python_call, rust_call)
+    measured = ([], [])
+    for repeat in range(repeats):
         if prepare is not None:
             prepare()
-        start = perf_counter_ns()
-        call()
-        measurements.append((perf_counter_ns() - start) / 1_000_000)
-    return median(measurements)
+        order = (0, 1) if repeat % 2 == 0 else (1, 0)
+        for index in order:
+            measured[index].append(calls[index]())
+    return tuple(map(median, measured))
+
+
+def elapsed(call):
+    start = perf_counter_ns()
+    call()
+    return (perf_counter_ns() - start) / 1_000_000
 
 
 def compare(label, feature, call, repeats):
-    with enabled():
-        baseline = timed(call, repeats)
     with enabled(feature):
         if rust_accel.accelerator(feature) is None:
             print(f"{label}: Rust unavailable for this Python runtime")
             return
-        native = timed(call, repeats)
+
+    def sample(*features):
+        with enabled(*features):
+            return elapsed(call)
+
+    baseline, native = paired(sample, lambda: sample(feature), repeats)
     print(f"{label}: Python {baseline:.3f} ms | Rust {native:.3f} ms")
 
 
@@ -63,29 +73,31 @@ def main():
         msg = root / "message"
         msg.mkdir()
 
-        def measure_watcher(feature):
-            with enabled(*feature):
-                watcher = WalChangeWatcher(root, settle_seconds=0)
-            if not watcher.available or (feature and watcher._native is None):
-                watcher.close()
-                return None
+        with enabled():
+            python_watch = WalChangeWatcher(root, settle_seconds=0)
+        with enabled("wal"):
+            rust_watch = WalChangeWatcher(root, settle_seconds=0)
 
-            def prepare():
-                for i in range(500):
-                    (msg / f"message_{i}.db").write_bytes(b"synthetic")
+        def prepare():
+            for i in range(500):
+                (msg / f"message_{i}.db").write_bytes(b"synthetic")
 
-            try:
-                def read_batch():
-                    changed = watcher._drain()
-                    if len(changed) != 500:
-                        raise RuntimeError("unexpected inotify benchmark event count")
-                return timed(read_batch, 30, prepare)
-            finally:
-                watcher.close()
+        def read_batch(watcher):
+            changed = watcher._drain()
+            if len(changed) != 500:
+                raise RuntimeError("unexpected inotify benchmark event count")
 
-        baseline, native = measure_watcher(()), measure_watcher(("wal",))
-        if baseline is not None and native is not None:
-            print(f"WAL event drain (500 changed files): Python {baseline:.3f} ms | Rust {native:.3f} ms")
+        try:
+            if python_watch.available and rust_watch._native is not None:
+                baseline, native = paired(
+                    lambda: elapsed(lambda: read_batch(python_watch)),
+                    lambda: elapsed(lambda: read_batch(rust_watch)),
+                    30, prepare,
+                )
+                print(f"WAL event drain (500 changed files): Python {baseline:.3f} ms | Rust {native:.3f} ms")
+        finally:
+            python_watch.close()
+            rust_watch.close()
     print("Medians on generated inputs. WAL timing excludes intentional debounce; media excludes file retrieval and model calls.")
 
 
