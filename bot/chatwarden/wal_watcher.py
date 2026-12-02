@@ -8,6 +8,8 @@ import struct
 import time
 from pathlib import Path
 
+from .rust_accel import accelerator
+
 
 _IN_MODIFY = 0x00000002
 _IN_ATTRIB = 0x00000004
@@ -56,6 +58,7 @@ class WalChangeWatcher:
         self.settle_seconds = max(0.0, float(settle_seconds))
         self.rel_keys = set()
         self._fd = None
+        self._native = None
         self._poll = None
         self._watch_by_dir = {}
         self._dir_by_watch = {}
@@ -64,27 +67,35 @@ class WalChangeWatcher:
         self.error = None
 
         try:
-            libc = ctypes.CDLL(None, use_errno=True)
-            init = libc.inotify_init1
-            init.argtypes = [ctypes.c_int]
-            init.restype = ctypes.c_int
-            add = libc.inotify_add_watch
-            add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
-            add.restype = ctypes.c_int
-
-            fd = init(os.O_NONBLOCK | os.O_CLOEXEC)
-            if fd < 0:
-                err = ctypes.get_errno()
-                raise OSError(err, os.strerror(err))
-
-            self._add_watch = add
-            self._fd = fd
+            native = accelerator("wal")
+            if native is not None:
+                try:
+                    self._native = native.Inotify()
+                except OSError:
+                    pass
+            self._fd = self._native.fileno() if self._native is not None else self._init_ctypes()
             self._poll = select.poll()
-            self._poll.register(fd, select.POLLIN)
+            self._poll.register(self._fd, select.POLLIN)
             self.update_rel_keys(rel_keys)
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             self.close()
+
+    def _init_ctypes(self):
+        libc = ctypes.CDLL(None, use_errno=True)
+        init = libc.inotify_init1
+        init.argtypes = [ctypes.c_int]
+        init.restype = ctypes.c_int
+        add = libc.inotify_add_watch
+        add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        add.restype = ctypes.c_int
+
+        fd = init(os.O_NONBLOCK | os.O_CLOEXEC)
+        if fd < 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+        self._add_watch = add
+        return fd
 
     @property
     def available(self):
@@ -98,16 +109,19 @@ class WalChangeWatcher:
         directory = Path(directory)
         if directory in self._watch_by_dir or not directory.is_dir():
             return
-        wd = self._add_watch(
-            self._fd,
-            os.fsencode(str(directory)),
-            _WATCH_MASK,
-        )
-        if wd < 0:
-            err = ctypes.get_errno()
-            if err in {errno.ENOENT, errno.ENOTDIR}:
+        try:
+            name = os.fsencode(str(directory))
+            if self._native is not None:
+                wd = self._native.add_watch(name, _WATCH_MASK)
+            else:
+                wd = self._add_watch(self._fd, name, _WATCH_MASK)
+                if wd < 0:
+                    err = ctypes.get_errno()
+                    raise OSError(err, os.strerror(err))
+        except OSError as exc:
+            if exc.errno in {errno.ENOENT, errno.ENOTDIR}:
                 return
-            raise OSError(err, os.strerror(err), str(directory))
+            raise
         self._watch_by_dir[directory] = wd
         self._dir_by_watch[wd] = directory
 
@@ -197,6 +211,22 @@ class WalChangeWatcher:
             return rel_key
         return None
 
+    def _read_events(self):
+        if self._native is not None:
+            return self._native.read_events()
+        payload = os.read(self._fd, 65536)
+        return self._decode_events(payload) if payload else ()
+
+    @staticmethod
+    def _decode_events(payload):
+        offset = 0
+        while offset + _EVENT.size <= len(payload):
+            wd, mask, _cookie, name_len = _EVENT.unpack_from(payload, offset)
+            offset += _EVENT.size
+            name = payload[offset:offset + name_len].split(b"\x00", 1)[0]
+            offset += name_len
+            yield wd, mask, name
+
     def _drain(self):
         changed = set()
         if not self.available:
@@ -204,7 +234,7 @@ class WalChangeWatcher:
 
         while True:
             try:
-                payload = os.read(self._fd, 65536)
+                events = self._read_events()
             except BlockingIOError:
                 break
             except OSError as exc:
@@ -214,21 +244,10 @@ class WalChangeWatcher:
                 self.force_full_scan = True
                 self.close()
                 break
-
-            if not payload:
+            if not events:
                 break
 
-            offset = 0
-            size = len(payload)
-            while offset + _EVENT.size <= size:
-                wd, mask, _cookie, name_len = _EVENT.unpack_from(
-                    payload,
-                    offset,
-                )
-                offset += _EVENT.size
-                raw_name = payload[offset : offset + name_len]
-                offset += name_len
-
+            for wd, mask, raw_name in events:
                 if mask & _IN_Q_OVERFLOW:
                     self.force_full_scan = True
                     continue
@@ -242,8 +261,7 @@ class WalChangeWatcher:
                 directory = self._dir_by_watch.get(wd)
                 if directory is None:
                     continue
-                name = os.fsdecode(raw_name.split(b"\x00", 1)[0])
-                rel_key = self._rel_key_for_event(directory, name)
+                rel_key = self._rel_key_for_event(directory, os.fsdecode(raw_name))
                 if rel_key:
                     changed.add(rel_key)
 
@@ -299,7 +317,9 @@ class WalChangeWatcher:
     def close(self):
         fd = self._fd
         self._fd = None
-        if fd is not None:
+        native = self._native
+        self._native = None
+        if fd is not None and native is None:
             try:
                 os.close(fd)
             except OSError:

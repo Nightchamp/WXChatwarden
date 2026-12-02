@@ -257,15 +257,16 @@ class PrivateWorker:
         )
         if db is None:
             return 0, ""
+        content = event.get("raw_content")
+        local_type = event.get("local_type")
+        native_info = getattr(db, "rust_app_message_info", None)
         try:
-            app_type = db.app_message_type(
-                event.get("raw_content"),
-                event.get("local_type"),
-            )
-            detail = db.format_app_message_detail(
-                event.get("raw_content"),
-                event.get("local_type"),
-            )
+            accelerated = native_info(content, local_type) if native_info is not None else None
+            if accelerated is not None:
+                app_type, detail = accelerated
+            else:
+                app_type = db.app_message_type(content, local_type)
+                detail = db.format_app_message_detail(content, local_type)
         except Exception:
             return 0, ""
         if int(app_type or 0) not in (4, 5, 19):

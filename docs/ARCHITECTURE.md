@@ -118,6 +118,11 @@ or routing; the bot only depends on the HTTP contract.
 The optional [Go gateway](../gateway/go/README.md) implements the same public
 HTTP contract and can be selected with a Compose override.
 
+## Optional native acceleration
+
+The [Rust trial](../rust-accel/README.md) adds opt-in paths for readable XML,
+animation contact sheets, plain SQLite delta reads and Linux WAL events.
+
 ## Media
 
 `image_codec.py` exposes `decode(raw) -> bytes`. The bundled codec accepts

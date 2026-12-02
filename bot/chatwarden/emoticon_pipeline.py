@@ -16,6 +16,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from . import core
+from .rust_accel import accelerator
 
 
 _MD5_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -419,6 +420,11 @@ class EmoticonPipeline:
             return None
 
     def _animated_contact_sheet_jpeg(self, data):
+        native = self._animation_accelerator()
+        if native is not None and isinstance(data, bytes):
+            sheet = native.animation_sheet(data)
+            if sheet is not None:
+                return sheet
         probe = self._probe_animation(data)
         if not probe:
             return None
@@ -508,10 +514,22 @@ class EmoticonPipeline:
             pass
         os.replace(tmp, path)
 
+    @classmethod
+    def _animation_accelerator(cls):
+        # A custom profile continues to use the existing FFmpeg contract.
+        if (
+            cls._ANIMATION_SAMPLE_FRAMES == 4
+            and cls._ANIMATION_CELL_SIZE == 300
+            and os.environ.get("CW_V312_EMOTICON_JPEG_QSCALE", "3") == "3"
+        ):
+            return accelerator("emoticon")
+        return None
+
     def _cache_path(self, md5, mode):
-        return self.cache_dir / (
-            f"{md5}-{self._VISION_CACHE_VERSION}-{mode}.jpg"
-        )
+        version = self._VISION_CACHE_VERSION
+        if self._animation_accelerator() is not None:
+            version += "-rust1"
+        return self.cache_dir / f"{md5}-{version}-{mode}.jpg"
 
     @staticmethod
     def _valid_jpeg_cache(path):
