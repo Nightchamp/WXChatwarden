@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -30,7 +32,7 @@ func v3211BurstMaxAge() float64 {
 	return pyrt.MaxF(1.0, value)
 }
 
-func (w *GroupWorker) v3211NoteImage(ev *Event) {
+func (w *GroupWorker) v3211NoteImage(ev *store.Event) {
 	sender := pystr.Strip(ev.SenderUsername)
 	if sender == "" || ev.LocalID <= 0 || v3211BurstMaxAge() == 0 {
 		return
@@ -40,7 +42,7 @@ func (w *GroupWorker) v3211NoteImage(ev *Event) {
 	w.mu.Unlock()
 }
 
-func (w *GroupWorker) v3211NoteMessage(ev *Event) {
+func (w *GroupWorker) v3211NoteMessage(ev *store.Event) {
 	sender := pystr.Strip(ev.SenderUsername)
 	isImage := ev.LocalType == 3 || ev.MsgType == "图片"
 	w.mu.Lock()
@@ -90,7 +92,7 @@ func (w *GroupWorker) v3211TakeBurst(sender string) *burstEntry {
 	return e
 }
 
-func (w *GroupWorker) v3211MentionResidue(ev *Event, text string) string {
+func (w *GroupWorker) v3211MentionResidue(ev *store.Event, text string) string {
 	residue := text
 	for _, token := range []string{pystr.Strip(ev.BotDisplayName), pystr.Strip(w.botWxid)} {
 		if token != "" {
@@ -100,7 +102,7 @@ func (w *GroupWorker) v3211MentionResidue(ev *Event, text string) string {
 	return bareMentionResidueRe.Sub("", residue)
 }
 
-func (w *GroupWorker) v3211MatchBurstImage(ev *Event, entry *burstEntry, text string, quotePayload *QuoteMeta) *ImageRef {
+func (w *GroupWorker) v3211MatchBurstImage(ev *store.Event, entry *burstEntry, text string, quotePayload *QuoteMeta) *ImageRef {
 	if entry == nil || ev.GetString("_v36_trigger_kind") != "explicit" {
 		return nil
 	}
@@ -154,7 +156,7 @@ func (w *GroupWorker) v3211MatchBurstImage(ev *Event, entry *burstEntry, text st
 	return &ImageRef{Sender: sender, Path: path, HasPath: true, LocalID: localID, Created: pyrt.Monotonic()}
 }
 
-func (w *GroupWorker) v3211BurstPromptNote(ev *Event) string {
+func (w *GroupWorker) v3211BurstPromptNote(ev *store.Event) string {
 	burst, ok := ev.Get("_v3211_burst_image").(map[string]any)
 	if !ok {
 		return ""

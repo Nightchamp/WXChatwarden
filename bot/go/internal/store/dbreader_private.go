@@ -1,5 +1,5 @@
 // Message store: session.db, private sessions, private events and group UI routes (db_reader.py).
-package cw
+package store
 
 import (
 	"database/sql"
@@ -107,7 +107,7 @@ func (db *MessageDb) V3128GroupUIRoute(chatUsername, uiTitle string) (*GroupRout
 	summaryText := ""
 	switch x := summary.(type) {
 	case []byte:
-		summaryText, _ = decompressContent(Body{Bytes: x, IsBlob: true}, 4)
+		summaryText, _ = DecompressContent(Body{Bytes: x, IsBlob: true}, 4)
 	case string:
 		summaryText = x
 	case nil:
@@ -180,7 +180,7 @@ func (db *MessageDb) V310PrivateSessions(snap *Snapshot) (map[string]PrivateSess
 		summaryText := ""
 		switch x := summary.(type) {
 		case []byte:
-			summaryText, _ = decompressContent(Body{Bytes: x, IsBlob: true}, 4)
+			summaryText, _ = DecompressContent(Body{Bytes: x, IsBlob: true}, 4)
 		case string:
 			summaryText = x
 		case nil:
@@ -228,7 +228,7 @@ func (db *MessageDb) V310ResolvePrivate(username string, snap *Snapshot) (*Resol
 		if !m.Tables[table] {
 			continue
 		}
-		tables = append(tables, PrivateTable{Path: m.path(), RelKey: m.RelKey, IDToUsername: m.IDToUsername, meta: m})
+		tables = append(tables, PrivateTable{Path: m.Path(), RelKey: m.RelKey, IDToUsername: m.IDToUsername, meta: m})
 	}
 	if len(tables) == 0 {
 		return nil, pyrt.NewErr("RuntimeError", "private message table %s not found", pyrt.Repr(table))
@@ -282,7 +282,7 @@ func (db *MessageDb) v310DecodePrivateRows(resolved *ResolvedPrivate, rowsByDB [
 	var order []key
 	for _, rb := range rowsByDB {
 		for _, r := range rb.rows {
-			decoded, ok := decompressContent(r.content, r.ct)
+			decoded, ok := DecompressContent(r.content, r.ct)
 			if !ok {
 				decoded = ""
 			}
@@ -297,7 +297,7 @@ func (db *MessageDb) v310DecodePrivateRows(resolved *ResolvedPrivate, rowsByDB [
 			}()
 			var sender string
 			if rb.meta != nil {
-				sender = pystr.Strip(rb.meta.idUser(r.realSenderID))
+				sender = pystr.Strip(rb.meta.IDUser(r.realSenderID))
 			} else {
 				sender = pystr.Strip(rb.idMap[r.realSenderID])
 			}
@@ -312,7 +312,7 @@ func (db *MessageDb) v310DecodePrivateRows(resolved *ResolvedPrivate, rowsByDB [
 					display = v
 				}
 			}
-			msgType := formatMsgType(r.localType)
+			msgType := FormatMsgType(r.localType)
 			ev := &Event{
 				ChatName: resolved.ChatName, ChatUsername: resolved.ChatUsername, TableName: resolved.TableName,
 				SourceDB: rb.relKey, LocalID: r.localID, ServerID: r.serverID, LocalType: r.localType,
@@ -362,7 +362,7 @@ func (db *MessageDb) queryPrivateRows(path, query string, arg int64) ([]deltaRow
 			return nil, err
 		}
 		out = append(out, deltaRow{localID: localID.Int64, serverID: serverID.Int64, localType: localType.Int64,
-			createTime: createTime.Int64, realSenderID: sender.Int64, content: bodyOf(content), ct: ct.Int64})
+			createTime: createTime.Int64, realSenderID: sender.Int64, content: BodyOf(content), ct: ct.Int64})
 	}
 	return out, rows.Err()
 }

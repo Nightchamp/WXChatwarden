@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -23,7 +25,7 @@ import (
 type eventQueue struct {
 	mu    sync.Mutex
 	cond  *sync.Cond
-	items []*Event
+	items []*store.Event
 }
 
 func newEventQueue() *eventQueue {
@@ -32,7 +34,7 @@ func newEventQueue() *eventQueue {
 	return q
 }
 
-func (q *eventQueue) Put(ev *Event) {
+func (q *eventQueue) Put(ev *store.Event) {
 	q.mu.Lock()
 	q.items = append(q.items, ev)
 	q.mu.Unlock()
@@ -40,7 +42,7 @@ func (q *eventQueue) Put(ev *Event) {
 }
 
 // Get waits up to timeout; ok=false means it timed out.
-func (q *eventQueue) Get(timeout time.Duration) (*Event, bool) {
+func (q *eventQueue) Get(timeout time.Duration) (*store.Event, bool) {
 	deadline := time.Now().Add(timeout)
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -66,7 +68,7 @@ func (q *eventQueue) Len() int {
 }
 
 // Locked runs fn with the queue contents (q.queue under q.mutex).
-func (q *eventQueue) Locked(fn func(items *[]*Event)) {
+func (q *eventQueue) Locked(fn func(items *[]*store.Event)) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	fn(&q.items)
@@ -74,7 +76,7 @@ func (q *eventQueue) Locked(fn func(items *[]*Event)) {
 
 // GroupWorker is worker.GroupWorker.
 type GroupWorker struct {
-	resolved         *ResolvedGroup
+	resolved         *store.ResolvedGroup
 	groupCfg         pyrt.GroupCfg
 	chatName         string
 	imagePipeline    *ImagePipeline
@@ -103,7 +105,7 @@ type GroupWorker struct {
 	adjacentQuoteMaxAge float64
 	appContextMaxChars  int
 	followupTTL         float64
-	followupGateQueue   chan *Event
+	followupGateQueue   chan *store.Event
 	followupGateSlot    chan struct{}
 	voiceSlots          chan struct{}
 	gateStateMu         sync.Mutex
@@ -116,7 +118,7 @@ type GroupWorker struct {
 	replySenderMu       sync.Mutex
 	replySenderJobs     map[string]int
 	replyBlockedSenders map[string]bool
-	replyDeferredEvents map[string][]*Event
+	replyDeferredEvents map[string][]*store.Event
 	reachMaxInflight    int
 	reachQueue          chan *reachJob
 	reachSlots          chan struct{}
@@ -155,7 +157,7 @@ type replySubmitter interface {
 }
 
 // NewGroupWorker is GroupWorker.__init__; it starts the worker goroutines.
-func NewGroupWorker(resolved *ResolvedGroup, imagePipeline *ImagePipeline, profiles any, botWxid, ownerWxid string) *GroupWorker {
+func NewGroupWorker(resolved *store.ResolvedGroup, imagePipeline *ImagePipeline, profiles any, botWxid, ownerWxid string) *GroupWorker {
 	w := &GroupWorker{
 		resolved: resolved, groupCfg: resolved.GroupCfg, chatName: resolved.ChatName,
 		imagePipeline: imagePipeline, profiles: profiles, botWxid: botWxid, ownerWxid: ownerWxid,
@@ -165,7 +167,7 @@ func NewGroupWorker(resolved *ResolvedGroup, imagePipeline *ImagePipeline, profi
 		pending: map[string]*PendingTrigger{}, followups: map[string]*followupLease{}, insertSeq: map[string]int64{},
 		v396LastVision: map[string]*visionAnchor{}, followupGateGen: map[string]int64{},
 		replySenderJobs: map[string]int{}, replyBlockedSenders: map[string]bool{},
-		replyDeferredEvents: map[string][]*Event{}, burst: map[string]*burstState{},
+		replyDeferredEvents: map[string][]*store.Event{}, burst: map[string]*burstState{},
 	}
 	w.refreshNewcomerWelcomeEnabled()
 	if imagePipeline != nil && imagePipeline.db != nil {
@@ -186,7 +188,7 @@ func NewGroupWorker(resolved *ResolvedGroup, imagePipeline *ImagePipeline, profi
 		"explicit_mention_required=yes proactive_trigger=no ordinary_stickers=wake-no")
 
 	w.followupTTL = pyrt.MaxF(1.0, pyrt.EnvFloat("CW_V36_FOLLOWUP_TTL_SEC", "180"))
-	w.followupGateQueue = make(chan *Event, 1)
+	w.followupGateQueue = make(chan *store.Event, 1)
 	w.followupGateSlot = newSemaphore(1)
 	w.voiceSlots = newSemaphore(2)
 	w.replyTextMax = pyrt.MaxI(1, pyrt.EnvInt("CW_V335_TEXT_MAX_OUTSTANDING_PER_GROUP", "8"))
@@ -258,7 +260,7 @@ func (w *GroupWorker) ReplySendManyGuarded(generation int64, texts []string) (bo
 }
 
 // Update is GroupWorker.update.
-func (w *GroupWorker) Update(resolved *ResolvedGroup, profiles any) {
+func (w *GroupWorker) Update(resolved *store.ResolvedGroup, profiles any) {
 	if resolved != nil {
 		w.mu.Lock()
 		w.resolved = resolved
@@ -278,7 +280,7 @@ func (w *GroupWorker) cfg() pyrt.GroupCfg {
 	return w.groupCfg
 }
 
-func (w *GroupWorker) Put(ev *Event) { w.q.Put(ev) }
+func (w *GroupWorker) Put(ev *store.Event) { w.q.Put(ev) }
 
 func (w *GroupWorker) setStopped() { w.stopOnce.Do(func() { close(w.stopped) }) }
 
@@ -400,7 +402,7 @@ func senderKeyOf(sender string) string {
 }
 
 // handle is GroupWorker._handle.
-func (w *GroupWorker) handle(ev *Event) error {
+func (w *GroupWorker) handle(ev *store.Event) error {
 	if err := w.expire(); err != nil {
 		return err
 	}
@@ -489,7 +491,7 @@ func (w *GroupWorker) run() {
 	pyrt.Log("group-worker stopped for=" + pyrt.Repr(w.chatName))
 }
 
-func (w *GroupWorker) dispatchQueued(ev *Event) {
+func (w *GroupWorker) dispatchQueued(ev *store.Event) {
 	defer func() {
 		if r := recover(); r != nil {
 			err, ok := r.(error)

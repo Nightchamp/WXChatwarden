@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -19,19 +21,19 @@ type visionAnchor struct {
 }
 
 type recentTextEntry struct {
-	event   *Event
+	event   *store.Event
 	created float64
 }
 
 type recentAppEntry struct {
-	event   *Event
+	event   *store.Event
 	created float64
 	detail  string
 	appType int64
 }
 
 type pendingEdit struct {
-	event   *Event
+	event   *store.Event
 	created float64
 }
 
@@ -66,7 +68,7 @@ func (w *GroupWorker) v396PruneLastVision(t float64) {
 	}
 }
 
-func (w *GroupWorker) v396NoteVisionSource(ev *Event, imageLocalID int64, reason string, replyText string) {
+func (w *GroupWorker) v396NoteVisionSource(ev *store.Event, imageLocalID int64, reason string, replyText string) {
 	sender := pystr.Strip(ev.SenderUsername)
 	if sender == "" || imageLocalID <= 0 {
 		return
@@ -84,7 +86,7 @@ func (w *GroupWorker) v396NoteVisionSource(ev *Event, imageLocalID int64, reason
 
 var whitespaceRunsRe = pyre.MustCompile(`\s+`)
 
-func (w *GroupWorker) v396PreviousVisionImageRef(ev *Event) *ImageRef {
+func (w *GroupWorker) v396PreviousVisionImageRef(ev *store.Event) *ImageRef {
 	trigger := ev.GetString("_v36_trigger_kind")
 	if trigger != "followup" && trigger != "explicit" && trigger != "quote" {
 		return nil
@@ -141,7 +143,7 @@ func (w *GroupWorker) v396PreviousVisionImageRef(ev *Event) *ImageRef {
 	if localID <= 0 {
 		return nil
 	}
-	var target *Event
+	var target *store.Event
 	path, errText := "", ""
 	func() {
 		defer func() {
@@ -203,7 +205,7 @@ func (w *GroupWorker) v396UpgradeVisionPath(work *FormalReplyWork, imagePath str
 
 var mediaRouteSources = pyrt.StrSet("none", "current", "quoted", "quoted-emoticon", "adjacent", "pending-quoted", "resolved")
 
-func (w *GroupWorker) v3167MediaRouteSnapshot(ev *Event, visualAvailable bool, visualSource string, explicitPrefix bool) (*MediaRouteSnapshot, bool) {
+func (w *GroupWorker) v3167MediaRouteSnapshot(ev *store.Event, visualAvailable bool, visualSource string, explicitPrefix bool) (*MediaRouteSnapshot, bool) {
 	current := pystr.Strip(pyrt.OrStr(w.v343CurrentInstructionText(ev), pyrt.OrStr(w.v380ProviderQuestion(ev), ev.Text)))
 	if current == "" {
 		return nil, false
@@ -235,7 +237,7 @@ func (w *GroupWorker) v3167MediaRouteSnapshot(ev *Event, visualAvailable bool, v
 }
 
 // v3167MediaRouteActiveDecide returns "" for Python None.
-func (w *GroupWorker) v3167MediaRouteActiveDecide(ev *Event, visualAvailable bool, visualSource string, explicitPrefix bool) string {
+func (w *GroupWorker) v3167MediaRouteActiveDecide(ev *store.Event, visualAvailable bool, visualSource string, explicitPrefix bool) string {
 	if decisionModeOf("media_route_v3") != "active" {
 		return ""
 	}
@@ -253,7 +255,7 @@ func (w *GroupWorker) v3167MediaRouteActiveDecide(ev *Event, visualAvailable boo
 	return pyrt.OrStr(route, "host_fallback")
 }
 
-func (w *GroupWorker) v3163MediaRouteShadowObserve(ev *Event, legacyRoute string, visualAvailable bool, visualSource string, explicitPrefix bool) bool {
+func (w *GroupWorker) v3163MediaRouteShadowObserve(ev *store.Event, legacyRoute string, visualAvailable bool, visualSource string, explicitPrefix bool) bool {
 	if decisionModeOf("media_route_v3") != "shadow" {
 		return false
 	}
@@ -270,7 +272,7 @@ func (w *GroupWorker) v3163MediaRouteShadowObserve(ev *Event, legacyRoute string
 	return queued
 }
 
-func (w *GroupWorker) handleEmoticon(ev *Event) error {
+func (w *GroupWorker) handleEmoticon(ev *store.Event) error {
 	sender := ev.SenderUsername
 	display := pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(sender, "unknown"))
 	name := pyrt.Repr(w.chatName)
@@ -306,7 +308,7 @@ func (w *GroupWorker) handleEmoticon(ev *Event) error {
 	return w.answer(w.v312EmoticonFallbackEvent(pending.Event), nil)
 }
 
-func (w *GroupWorker) handleImage(ev *Event) error {
+func (w *GroupWorker) handleImage(ev *store.Event) error {
 	sender := ev.SenderUsername
 	display := pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(sender, "unknown"))
 	name := pyrt.Repr(w.chatName)
@@ -340,14 +342,14 @@ func (w *GroupWorker) handleImage(ev *Event) error {
 	return nil
 }
 
-func (w *GroupWorker) consumeQueuedForwardImage(ev *Event) *ImageRef {
+func (w *GroupWorker) consumeQueuedForwardImage(ev *store.Event) *ImageRef {
 	sender := pystr.Strip(ev.SenderUsername)
 	current := ev.LocalID
 	if sender == "" || current <= 0 {
 		return nil
 	}
-	var imageEv *Event
-	w.q.Locked(func(items *[]*Event) {
+	var imageEv *store.Event
+	w.q.Locked(func(items *[]*store.Event) {
 		if len(*items) == 0 {
 			return
 		}
@@ -384,7 +386,7 @@ func (w *GroupWorker) consumeQueuedForwardImage(ev *Event) *ImageRef {
 	return ref
 }
 
-func (w *GroupWorker) rememberAdjacentText(ev *Event) {
+func (w *GroupWorker) rememberAdjacentText(ev *store.Event) {
 	sender := pystr.Strip(ev.SenderUsername)
 	if sender == "" {
 		return
@@ -394,7 +396,7 @@ func (w *GroupWorker) rememberAdjacentText(ev *Event) {
 	w.mu.Unlock()
 }
 
-func (w *GroupWorker) v3118MatchAdjacentHistoryRequest(ev *Event) bool {
+func (w *GroupWorker) v3118MatchAdjacentHistoryRequest(ev *store.Event) bool {
 	if ev.GetString("_v36_trigger_kind") != "explicit" {
 		return false
 	}
@@ -436,7 +438,7 @@ func (w *GroupWorker) v3118MatchAdjacentHistoryRequest(ev *Event) bool {
 	return true
 }
 
-func (w *GroupWorker) v321AppDetail(ev *Event) (int64, string) {
+func (w *GroupWorker) v321AppDetail(ev *store.Event) (int64, string) {
 	db := w.db()
 	if db == nil {
 		return 0, ""
@@ -452,7 +454,7 @@ func (w *GroupWorker) v321AppDetail(ev *Event) (int64, string) {
 	return appType, detail
 }
 
-func (w *GroupWorker) rememberAdjacentApp(ev *Event) bool {
+func (w *GroupWorker) rememberAdjacentApp(ev *store.Event) bool {
 	sender := pystr.Strip(ev.SenderUsername)
 	if sender == "" {
 		return false
@@ -469,7 +471,7 @@ func (w *GroupWorker) rememberAdjacentApp(ev *Event) bool {
 	return true
 }
 
-func (w *GroupWorker) matchAdjacentAppContext(ev *Event) string {
+func (w *GroupWorker) matchAdjacentAppContext(ev *store.Event) string {
 	sender := pystr.Strip(ev.SenderUsername)
 	w.mu.Lock()
 	cached := w.recentApp[sender]
@@ -494,7 +496,7 @@ func (w *GroupWorker) matchAdjacentAppContext(ev *Event) string {
 	return context
 }
 
-func (w *GroupWorker) matchAdjacentQuotedImage(ev *Event) *ImageRef {
+func (w *GroupWorker) matchAdjacentQuotedImage(ev *store.Event) *ImageRef {
 	sender := pystr.Strip(ev.SenderUsername)
 	w.mu.Lock()
 	cached := w.recentText[sender]

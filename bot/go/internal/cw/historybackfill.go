@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -16,7 +18,7 @@ type BackfillResult struct {
 	Scanned, Inserted, Duplicates, BotSkipped int
 }
 
-func backfillGroupHistoryEvents(chatName, chatUsername string, events []*Event) (BackfillResult, error) {
+func backfillGroupHistoryEvents(chatName, chatUsername string, events []*store.Event) (BackfillResult, error) {
 	chat := pystr.Strip(chatName)
 	username := pystr.Strip(chatUsername)
 	var res BackfillResult

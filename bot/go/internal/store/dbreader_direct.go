@@ -1,5 +1,5 @@
 // Message store: direct read-only queries against the live store (db_reader.py).
-package cw
+package store
 
 import (
 	"encoding/hex"
@@ -65,7 +65,7 @@ func (db *MessageDb) v369MessageJSONQuery(relKey, query string) ([]map[string]an
 	return db.backend.DirectQuery(relKey, query, 5.0)
 }
 
-func anyInt(v any) (int64, bool) {
+func AnyInt(v any) (int64, bool) {
 	switch x := v.(type) {
 	case nil:
 		return 0, true
@@ -93,7 +93,7 @@ func anyInt(v any) (int64, bool) {
 	return 0, false
 }
 
-func anyStr(v any) string {
+func AnyStr(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return ""
@@ -133,15 +133,15 @@ func (db *MessageDb) v330DirectRowsAfter(meta *DBMeta, table string, cursor int6
 	for _, row := range rows {
 		var r deltaRow
 		var ok [7]bool
-		r.localID, ok[0] = anyInt(row["local_id"])
-		r.serverID, ok[1] = anyInt(row["server_id"])
-		r.localType, ok[2] = anyInt(row["local_type"])
-		r.createTime, ok[3] = anyInt(row["create_time"])
-		r.realSenderID, ok[4] = anyInt(row["real_sender_id"])
-		content, err1 := hex.DecodeString(anyStr(row["content_hex"]))
-		r.ct, ok[5] = anyInt(row["content_ct"])
-		source, err2 := hex.DecodeString(anyStr(row["source_hex"]))
-		r.sourceCT, ok[6] = anyInt(row["source_ct"])
+		r.localID, ok[0] = AnyInt(row["local_id"])
+		r.serverID, ok[1] = AnyInt(row["server_id"])
+		r.localType, ok[2] = AnyInt(row["local_type"])
+		r.createTime, ok[3] = AnyInt(row["create_time"])
+		r.realSenderID, ok[4] = AnyInt(row["real_sender_id"])
+		content, err1 := hex.DecodeString(AnyStr(row["content_hex"]))
+		r.ct, ok[5] = AnyInt(row["content_ct"])
+		source, err2 := hex.DecodeString(AnyStr(row["source_hex"]))
+		r.sourceCT, ok[6] = AnyInt(row["source_ct"])
 		bad := err1 != nil || err2 != nil
 		for _, o := range ok {
 			bad = bad || !o
@@ -167,7 +167,7 @@ func (db *MessageDb) v330DirectSenderUsername(meta *DBMeta, realSenderID int64) 
 	if len(rows) == 0 {
 		return "", nil
 	}
-	username := pystr.Strip(anyStr(rows[0]["user_name"]))
+	username := pystr.Strip(AnyStr(rows[0]["user_name"]))
 	if username != "" && meta.IDToUsername != nil {
 		meta.setIDUser(realSenderID, username)
 	}
@@ -177,7 +177,7 @@ func (db *MessageDb) v330DirectSenderUsername(meta *DBMeta, realSenderID int64) 
 // V354DirectGroupImageByServerID is
 // MessageDb.v354_direct_group_image_by_server_id.
 func (db *MessageDb) V354DirectGroupImageByServerID(chatName, chatUsername, tableName string, serverID int64) *Event {
-	if !db.directQueryEnabled || serverID <= 0 {
+	if !db.DirectQueryEnabled || serverID <= 0 {
 		return nil
 	}
 	table, err := v330SafeMessageTable(tableName)
@@ -202,11 +202,11 @@ func (db *MessageDb) V354DirectGroupImageByServerID(chatName, chatUsername, tabl
 			continue
 		}
 		for _, row := range rows {
-			localID, ok1 := anyInt(row["local_id"])
-			svrid, ok2 := anyInt(row["server_id"])
-			lt, ok3 := anyInt(row["local_type"])
-			ct, ok4 := anyInt(row["create_time"])
-			sid, ok5 := anyInt(row["real_sender_id"])
+			localID, ok1 := AnyInt(row["local_id"])
+			svrid, ok2 := AnyInt(row["server_id"])
+			lt, ok3 := AnyInt(row["local_type"])
+			ct, ok4 := AnyInt(row["create_time"])
+			sid, ok5 := AnyInt(row["real_sender_id"])
 			if !(ok1 && ok2 && ok3 && ok4 && ok5) {
 				continue
 			}

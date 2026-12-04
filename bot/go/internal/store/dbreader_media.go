@@ -1,5 +1,5 @@
 // Message store: event lookup by local id, message resources and voice data (db_reader.py).
-package cw
+package store
 
 import (
 	"database/sql"
@@ -36,7 +36,7 @@ func (db *MessageDb) EventByLocalID(cfg pyrt.GroupCfg, localID int64, snap *Snap
 		if !m.Tables[table] {
 			continue
 		}
-		conn, err := pyrt.OpenSQLite(m.path())
+		conn, err := pyrt.OpenSQLite(m.Path())
 		if err != nil {
 			return nil, err
 		}
@@ -53,19 +53,19 @@ func (db *MessageDb) EventByLocalID(cfg pyrt.GroupCfg, localID int64, snap *Snap
 			return nil, err
 		}
 		r := deltaRow{localID: lid.Int64, serverID: serverID.Int64, localType: localType.Int64, createTime: createTime.Int64,
-			realSenderID: sender.Int64, content: bodyOf(content), ct: ct.Int64, source: bodyOf(source), sourceCT: sct.Int64}
-		decoded, ok := decompressContent(r.content, r.ct)
+			realSenderID: sender.Int64, content: BodyOf(content), ct: ct.Int64, source: BodyOf(source), sourceCT: sct.Int64}
+		decoded, ok := DecompressContent(r.content, r.ct)
 		if !ok {
 			decoded = ""
 		}
 		senderFromContent, text := db.FormatMessageText(r.localType, decoded, true, true)
-		senderUsername := m.idUser(r.realSenderID)
+		senderUsername := m.IDUser(r.realSenderID)
 		if senderUsername == "" && strings.HasPrefix(senderFromContent, "wxid_") {
 			senderUsername = senderFromContent
 		}
 		return &Event{
 			ChatName: resolved.ChatName, ChatUsername: resolved.ChatUsername, TableName: table, SourceDB: m.RelKey,
-			LocalID: r.localID, ServerID: r.serverID, LocalType: r.localType, MsgType: formatMsgType(r.localType),
+			LocalID: r.localID, ServerID: r.serverID, LocalType: r.localType, MsgType: FormatMsgType(r.localType),
 			Timestamp: r.createTime, SenderUsername: senderUsername,
 			SenderDisplay:  db.GroupMemberDisplay(resolved.ChatUsername, senderUsername, snap.Names),
 			BotDisplayName: db.GroupMemberDisplay(resolved.ChatUsername, db.AccountWxid(), snap.Names),

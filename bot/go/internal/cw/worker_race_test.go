@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 )
 
@@ -25,7 +27,7 @@ func TestPersonalityPersistRace(t *testing.T) {
 	startWorkerLoops = false
 	defer func() { startWorkerLoops = oldLoops }()
 	cfg := pyrt.GroupCfg{"name": "测试群A", "enabled": true, "chat_username": "20000000001@chatroom", "personality": "原人格"}
-	resolved := &ResolvedGroup{ChatName: "测试群A", ChatUsername: "20000000001@chatroom", TableName: "Msg_demo", GroupCfg: cfg}
+	resolved := &store.ResolvedGroup{ChatName: "测试群A", ChatUsername: "20000000001@chatroom", TableName: "Msg_demo", GroupCfg: cfg}
 	w := NewGroupWorker(resolved, nil, nil, "wxid_demo_bot", "wxid_demo_owner")
 	defer w.setStopped()
 

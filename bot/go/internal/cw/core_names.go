@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -20,6 +22,15 @@ var (
 )
 
 // updateNameMap is core.update_name_map.
+// The message store reports the names it learns into the maps below.
+func init() {
+	store.SetNameSink(store.NameSink{
+		Names:            updateNameMap,
+		GroupMemberNames: updateGroupMemberNameMap,
+		GroupMemberIDs:   updateGroupMemberIDs,
+	})
+}
+
 func updateNameMap(names map[string]string) {
 	clean := map[string]string{}
 	for k, v := range names {

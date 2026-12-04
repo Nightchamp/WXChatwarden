@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -99,7 +101,7 @@ func updatePrivateContact(wxid string, enabled *bool, name string) error {
 	}, "private-contact")
 }
 
-func notePrivateSessions(sessions map[string]PrivateSession) {
+func notePrivateSessions(sessions map[string]store.PrivateSession) {
 	_V3193_PRIVATE_LOCK.Lock()
 	defer _V3193_PRIVATE_LOCK.Unlock()
 	for wxid, s := range sessions {
@@ -251,8 +253,8 @@ func groupMemberCandidates(chatName string, cfg pyrt.GroupCfg) map[string]Member
 				var w, f, p anyScan
 				var c anyScan
 				if rows.Scan(&w.v, &c.v, &f.v, &p.v) == nil {
-					n, _ := anyInt(c.v)
-					stats[anyStr(w.v)] = stat{n, len(_v317_parse_list(anyStr(p.v))), len(_v317_parse_list(anyStr(f.v)))}
+					n, _ := store.AnyInt(c.v)
+					stats[store.AnyStr(w.v)] = stat{n, len(_v317_parse_list(store.AnyStr(p.v))), len(_v317_parse_list(store.AnyStr(f.v)))}
 				}
 			}
 			rows.Close()

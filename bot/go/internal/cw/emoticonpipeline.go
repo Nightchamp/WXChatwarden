@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pybridge"
 
 	"wxchatwarden/bot/internal/pyrt"
@@ -93,7 +95,7 @@ func NewEmoticonPipeline(cacheDir, runtimeDir string) *EmoticonPipeline {
 	}
 }
 
-func isEmoticonEvent(ev *Event) bool {
+func isEmoticonEvent(ev *store.Event) bool {
 	_, err := parseEmoticonMeta(ev)
 	return err == nil
 }
@@ -259,7 +261,7 @@ func pyURLParts(raw string) (string, string, string) {
 	return scheme, strings.ToLower(host), query
 }
 
-func parseEmoticonMeta(ev *Event) (*EmoticonMeta, error) {
+func parseEmoticonMeta(ev *store.Event) (*EmoticonMeta, error) {
 	localType := ev.LocalType
 	base := localType
 	if localType > 0xFFFFFFFF {
@@ -672,7 +674,7 @@ func (p *EmoticonPipeline) cacheJPEG(md5v string, original []byte, format string
 	return cache, mode, frames, sampled, nil
 }
 
-func (p *EmoticonPipeline) lease(cache, md5v string, ev *Event) (string, error) {
+func (p *EmoticonPipeline) lease(cache, md5v string, ev *store.Event) (string, error) {
 	lease := filepath.Join(p.RuntimeDir, fmt.Sprintf("%s-%d-%s.jpg", md5v, ev.LocalID, randHex(10)))
 	if err := os.Link(cache, lease); err != nil {
 		data, rerr := os.ReadFile(cache)
@@ -688,7 +690,7 @@ func (p *EmoticonPipeline) lease(cache, md5v string, ev *Event) (string, error) 
 }
 
 // DecodeEvent returns a private JPEG lease for one emoticon event.
-func (p *EmoticonPipeline) DecodeEvent(ev *Event) (string, error) {
+func (p *EmoticonPipeline) DecodeEvent(ev *store.Event) (string, error) {
 	meta, err := parseEmoticonMeta(ev)
 	if err != nil {
 		return "", err

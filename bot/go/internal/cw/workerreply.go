@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -15,7 +17,7 @@ import (
 // of runReplyJob.
 type replyJob struct {
 	work           *FormalReplyWork
-	ev             *Event
+	ev             *store.Event
 	name           string // repr of the chat name
 	generation     int64
 	imagePath      string
@@ -298,7 +300,7 @@ func (w *GroupWorker) sendFixed(text string) error {
 	return nil
 }
 
-func (w *GroupWorker) v335ReplySenderKey(ev *Event) string {
+func (w *GroupWorker) v335ReplySenderKey(ev *store.Event) string {
 	return pyrt.OrStr(ev.SenderUsername, "__unknown__")
 }
 
@@ -335,13 +337,13 @@ func (w *GroupWorker) v335ReplyJobFinished(key string) {
 	if !blocked || w.Stopped() {
 		return
 	}
-	marker := &Event{}
+	marker := &store.Event{}
 	marker.Set("_v335_control", "resume_sender")
 	marker.Set("sender_key", key)
 	w.q.Put(marker)
 }
 
-func (w *GroupWorker) v335DeferIfBlocked(ev *Event) bool {
+func (w *GroupWorker) v335DeferIfBlocked(ev *store.Event) bool {
 	key := w.v335ReplySenderKey(ev)
 	w.replySenderMu.Lock()
 	blocked := w.replyBlockedSenders[key]
@@ -399,7 +401,7 @@ func (w *GroupWorker) v335ResumeSender(key string) error {
 		w.replySenderMu.Lock()
 		if w.replyBlockedSenders[key] {
 			if rest := deferred[i+1:]; len(rest) > 0 {
-				w.replyDeferredEvents[key] = append(append([]*Event(nil), rest...), w.replyDeferredEvents[key]...)
+				w.replyDeferredEvents[key] = append(append([]*store.Event(nil), rest...), w.replyDeferredEvents[key]...)
 			}
 			w.replySenderMu.Unlock()
 			return nil
@@ -462,7 +464,7 @@ func (w *GroupWorker) replySendManyGuarded(generation int64, finals []string, lo
 	return total, true, nil
 }
 
-func (w *GroupWorker) replySendFixedGuarded(generation int64, ev *Event, text string) (bool, error) {
+func (w *GroupWorker) replySendFixedGuarded(generation int64, ev *store.Event, text string) (bool, error) {
 	final := BOT_PREFIX + text
 	localID := ev.LocalID
 	seconds, sent, err := w.replySendGuarded(generation, final, &localID)

@@ -1,6 +1,6 @@
 //go:build linux
 
-package cw
+package store
 
 import (
 	"os"

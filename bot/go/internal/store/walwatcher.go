@@ -1,6 +1,6 @@
 // Port of bot/chatwarden/wal_watcher.py: a small Linux inotify watcher that
 // only wakes the DB-native parser. It never copies or archives data.
-package cw
+package store
 
 import (
 	"os"
@@ -42,7 +42,7 @@ type inotifyHandle interface {
 	close()
 }
 
-func normaliseRelKey(value string) string {
+func NormaliseRelKey(value string) string {
 	return strings.TrimLeft(strings.ReplaceAll(value, `\`, "/"), "./")
 }
 
@@ -129,7 +129,7 @@ func (w *WalChangeWatcher) stamp(relKey string) [5]walStamp {
 
 func (w *WalChangeWatcher) UpdateRelKeys(relKeys []string) {
 	for _, rk := range relKeys {
-		norm := normaliseRelKey(rk)
+		norm := NormaliseRelKey(rk)
 		if norm == "" {
 			continue
 		}
@@ -178,7 +178,7 @@ func (w *WalChangeWatcher) relKeyForEvent(dir, name string) string {
 	if err != nil || parent == ".." || strings.HasPrefix(parent, ".."+string(filepath.Separator)) {
 		return ""
 	}
-	rel := normaliseRelKey(filepath.ToSlash(filepath.Join(parent, name)))
+	rel := NormaliseRelKey(filepath.ToSlash(filepath.Join(parent, name)))
 	if w.RelKeys[rel] {
 		return rel
 	}

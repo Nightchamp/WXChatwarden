@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -147,7 +149,7 @@ func (w *GroupWorker) initProactive() {
 		"quota=persistent-per-group followup_lease=not-opened", name, en, p.sendCooldown, p.anyBotCooldown, p.dailyCapLabel))
 }
 
-func (w *GroupWorker) v39IsCandidateText(ev *Event) bool {
+func (w *GroupWorker) v39IsCandidateText(ev *store.Event) bool {
 	if !w.proactive.enabled.Load() || ev.LocalType != 1 {
 		return false
 	}
@@ -191,7 +193,7 @@ func (w *GroupWorker) v39ActiveVisuals(t float64) []proactiveVisual {
 	return out
 }
 
-func (w *GroupWorker) v39NoteVisualContext(ev *Event) {
+func (w *GroupWorker) v39NoteVisualContext(ev *store.Event) {
 	p := &w.proactive
 	if !p.enabled.Load() {
 		return
@@ -271,7 +273,7 @@ func (w *GroupWorker) v39CancelShadowTimer() {
 	w.proactive.timer = nil
 }
 
-func (w *GroupWorker) v39NoteOrdinaryHuman(ev *Event) {
+func (w *GroupWorker) v39NoteOrdinaryHuman(ev *store.Event) {
 	if !w.v39IsCandidateText(ev) {
 		return
 	}

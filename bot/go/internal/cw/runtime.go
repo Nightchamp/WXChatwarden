@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -28,7 +30,7 @@ var (
 )
 
 type groupEntry struct {
-	resolved *ResolvedGroup
+	resolved *store.ResolvedGroup
 	cursor   int64
 	worker   *GroupWorker
 	muted    bool
@@ -47,7 +49,7 @@ type privateMark struct {
 
 // Runtime is runtime.Runtime.
 type Runtime struct {
-	db          *MessageDb
+	db          *store.MessageDb
 	state       *StateStore
 	images      *ImagePipeline
 	groups      []pyrt.GroupCfg
@@ -62,7 +64,7 @@ type Runtime struct {
 	uiPaused    bool
 
 	walMode         string
-	wal             *WalChangeWatcher
+	wal             *store.WalChangeWatcher
 	walEnabled      bool
 	nextStatScan    float64
 	nextSanityScan  float64
@@ -86,7 +88,7 @@ func isRuntimeErr(err error) bool { return err != nil && pyrt.ErrName(err) == "R
 
 // NewRuntime is Runtime.__init__.
 func NewRuntime() (*Runtime, error) {
-	db, err := NewMessageDb()
+	db, err := store.NewMessageDb()
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +118,7 @@ func NewRuntime() (*Runtime, error) {
 	setGroupExactRouteProvider(r.groupExactRoute)
 
 	r.walMode = WAL_INGEST_MODE
-	r.wal = NewWalChangeWatcher(db.dbDir, db.AllKeys(), pyrt.EnvFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
+	r.wal = store.NewWalChangeWatcher(db.DBDir, db.AllKeys(), pyrt.EnvFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
 	switch r.walMode {
 	case "primary", "on", "1", "true":
 		r.walEnabled = r.wal.Available()
@@ -218,7 +220,7 @@ func (r *Runtime) groupWorker(chatName string) OwnerSettingsWorker {
 	return nil
 }
 
-func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *Snapshot) bool {
+func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *store.Snapshot) bool {
 	cursor := e.cursor
 	if groupMuted(chatName) {
 		if !e.muted {
@@ -245,16 +247,16 @@ func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *Snapshot) bool
 }
 
 // groupTouched is _v330_group_touched; changed nil means unknown.
-func (r *Runtime) groupTouched(resolved *ResolvedGroup, snap *Snapshot, changed map[string]bool) bool {
+func (r *Runtime) groupTouched(resolved *store.ResolvedGroup, snap *store.Snapshot, changed map[string]bool) bool {
 	if changed == nil {
 		return true
 	}
 	norm := map[string]bool{}
 	for k := range changed {
-		norm[normaliseRelKey(k)] = true
+		norm[store.NormaliseRelKey(k)] = true
 	}
 	for _, d := range snap.DBs {
-		if norm[normaliseRelKey(d.RelKey)] && d.Tables[resolved.TableName] {
+		if norm[store.NormaliseRelKey(d.RelKey)] && d.Tables[resolved.TableName] {
 			return true
 		}
 	}
@@ -394,14 +396,14 @@ func (r *Runtime) reloadConfigs() (bool, error) {
 	return true, nil
 }
 
-func (r *Runtime) startupRetry(err error, stage string) (*Snapshot, error) {
+func (r *Runtime) startupRetry(err error, stage string) (*store.Snapshot, error) {
 	pyrt.Log(fmt.Sprintf("[v3.191-snapshot-retry] stage=%s error=%s: %s discard_snapshot=yes full_reload=yes retry=1",
 		stage, pyrt.ErrName(err), pystr.Head(err.Error(), 120)))
 	r.db.V3191DiscardSnapshots()
 	return r.db.Snapshot(true, nil, false, true)
 }
 
-func (r *Runtime) startupSnapshot() (*Snapshot, error) {
+func (r *Runtime) startupSnapshot() (*store.Snapshot, error) {
 	snap, err := r.db.Snapshot(true, nil, false, false)
 	if err == nil || !pyrt.IsSQLiteError(err) {
 		return snap, err
@@ -413,7 +415,7 @@ func (r *Runtime) startupSnapshot() (*Snapshot, error) {
 	return snap, nil
 }
 
-func (r *Runtime) startupSync(initial *Snapshot) (*Snapshot, error) {
+func (r *Runtime) startupSync(initial *store.Snapshot) (*store.Snapshot, error) {
 	err := r.syncGroups(initial, "startup-baseline", false)
 	if err == nil || !pyrt.IsSQLiteError(err) {
 		return initial, err
@@ -577,7 +579,7 @@ func (r *Runtime) loopGates() (bool, error) {
 // loopSnapshot takes the poll's snapshot, then registers newly joined
 // groups and activates pending ones, re-snapshotting after either. A nil
 // snapshot with no error means the snapshot failed and the pass is over.
-func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChanged bool) (*Snapshot, bool, error) {
+func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChanged bool) (*store.Snapshot, bool, error) {
 	var changedKeys []string
 	if changed != nil {
 		changedKeys = pyrt.SortedKeys(changed)
@@ -593,7 +595,7 @@ func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChange
 	}
 	probe := changed == nil
 	for k := range changed {
-		if strings.HasPrefix(normaliseRelKey(k), "contact/contact.db") {
+		if strings.HasPrefix(store.NormaliseRelKey(k), "contact/contact.db") {
 			probe = true
 		}
 	}
@@ -626,7 +628,7 @@ func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChange
 }
 
 // freshSnapshot takes a full snapshot and updates the watched keys.
-func (r *Runtime) freshSnapshot() (*Snapshot, error) {
+func (r *Runtime) freshSnapshot() (*store.Snapshot, error) {
 	snap, err := r.db.Snapshot(true, nil, false, true)
 	if err != nil {
 		return nil, err
@@ -639,7 +641,7 @@ func (r *Runtime) freshSnapshot() (*Snapshot, error) {
 
 // loopRefresh applies a groups.json hot reload, polls private chats and
 // updates each group's desktop window title.
-func (r *Runtime) loopRefresh(snap *Snapshot, groupChanged bool) {
+func (r *Runtime) loopRefresh(snap *store.Snapshot, groupChanged bool) {
 	if groupChanged {
 		if err := catchErr(func() error { return r.syncGroups(snap, "groups-hot-reload", false) }); err != nil {
 			pyrt.Log(fmt.Sprintf("group hot-reload resolution error: %s: %s", pyrt.ErrName(err), err.Error()))
@@ -661,7 +663,7 @@ func (r *Runtime) loopRefresh(snap *Snapshot, groupChanged bool) {
 
 // ingestGroups reads each touched group's new messages, hands them to its
 // worker and advances the checkpoint.
-func (r *Runtime) ingestGroups(snap *Snapshot, changed map[string]bool) (int, error) {
+func (r *Runtime) ingestGroups(snap *store.Snapshot, changed map[string]bool) (int, error) {
 	totalNew := 0
 	for _, name := range r.entryNames() {
 		e := r.entry(name)

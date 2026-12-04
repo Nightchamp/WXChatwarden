@@ -1,5 +1,5 @@
 // Message store: group member nicknames from contact.db (db_reader.py).
-package cw
+package store
 
 import (
 	"database/sql"
@@ -17,7 +17,7 @@ import (
 var _V333_GROUP_NICKNAME_ENABLED = pyrt.EnvOn("CW_V333_GROUP_NICKNAME", "1")
 
 // splitLocalType is MessageDb._split_local_type.
-func splitLocalType(v int64) (int64, int64) { return splitType(v) }
+func splitLocalType(v int64) (int64, int64) { return SplitType(v) }
 
 func v333ReadVarint(buf []byte, offset int) (uint64, int, error) {
 	var value uint64

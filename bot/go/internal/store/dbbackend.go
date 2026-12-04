@@ -1,5 +1,5 @@
 // Port of bot/chatwarden/db_backend.py.
-package cw
+package store
 
 import (
 	"errors"

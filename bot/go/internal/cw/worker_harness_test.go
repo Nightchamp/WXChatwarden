@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 )
 
@@ -133,7 +135,7 @@ func (h *workerHarness) group(name string) *GroupWorker {
 	if cfg == nil {
 		h.t.Fatalf("no group %s", name)
 	}
-	w := NewGroupWorker(&ResolvedGroup{ChatName: name, ChatUsername: pyrt.CfgString(cfg, "chat_username"),
+	w := NewGroupWorker(&store.ResolvedGroup{ChatName: name, ChatUsername: pyrt.CfgString(cfg, "chat_username"),
 		TableName: "Msg_demo", GroupCfg: cfg}, nil, nil, "wxid_demo_bot", "wxid_demo_owner")
 	h.groups[name] = w
 	return w
@@ -143,15 +145,15 @@ func (h *workerHarness) private(peer, display string) *PrivateWorker {
 	if pw := h.privates[peer]; pw != nil {
 		return pw
 	}
-	pw := NewPrivateWorker(&ResolvedPrivate{ChatName: display, ChatUsername: peer, TableName: "Msg_private", SendSafe: true},
+	pw := NewPrivateWorker(&store.ResolvedPrivate{ChatName: display, ChatUsername: peer, TableName: "Msg_private", SendSafe: true},
 		nil, nil, "wxid_demo_bot")
 	h.privates[peer] = pw
 	return pw
 }
 
 // event mirrors make_event in gen_scenarios.py.
-func (h *workerHarness) event(cfg pyrt.GroupCfg, m map[string]any) *Event {
-	ev := &Event{
+func (h *workerHarness) event(cfg pyrt.GroupCfg, m map[string]any) *store.Event {
+	ev := &store.Event{
 		ChatName: pyrt.CfgString(cfg, "name"), ChatUsername: pyrt.CfgString(cfg, "chat_username"),
 		ChatDisplayName: pyrt.CfgString(cfg, "name"), TableName: "Msg_demo", SourceDB: "message/message_0.db",
 		LocalType: 1, Timestamp: int64(*h.clockT), BotDisplayName: "机器人",
@@ -244,7 +246,7 @@ func (h *workerHarness) fire() {
 	}
 }
 
-func (h *workerHarness) privateDispatch(pw *PrivateWorker, ev *Event) {
+func (h *workerHarness) privateDispatch(pw *PrivateWorker, ev *store.Event) {
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {

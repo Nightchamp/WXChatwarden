@@ -10,6 +10,8 @@ package cw
 import (
 	"fmt"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -18,7 +20,7 @@ import (
 // privateTurn is the state of one private message as it moves through the
 // stages of handle.
 type privateTurn struct {
-	ev   *Event
+	ev   *store.Event
 	name string // repr of the chat name
 	peer string // repr of the peer wxid
 
@@ -34,7 +36,7 @@ type privateTurn struct {
 	ordinaryText   bool
 	appType        int64
 	appDetail      string
-	adjacentEdit   *Event
+	adjacentEdit   *store.Event
 
 	imagePath      string
 	kind           string
@@ -53,7 +55,7 @@ type privateTurn struct {
 func (t *privateTurn) supportedApp() bool { return t.appDetail != "" }
 
 // handle is PrivateWorker._handle.
-func (pw *PrivateWorker) handle(ev *Event) error {
+func (pw *PrivateWorker) handle(ev *store.Event) error {
 	if ev.SenderUsername != pw.peerWxid {
 		return nil
 	}
@@ -82,7 +84,7 @@ func (pw *PrivateWorker) handle(ev *Event) error {
 }
 
 // gateTurn runs owner /设置 commands and the per-contact reply switch.
-func (pw *PrivateWorker) gateTurn(ev *Event) (bool, error) {
+func (pw *PrivateWorker) gateTurn(ev *store.Event) (bool, error) {
 	owner := pystr.Strip(ownerWxid())
 	isOwner := owner != "" && pw.peerWxid == owner
 	if isOwner && ev.LocalType == 1 {
@@ -267,7 +269,7 @@ func (pw *PrivateWorker) turnPrepareInput(t *privateTurn) (bool, error) {
 
 // transcribeVoice decodes and transcribes a voice message, always removing
 // the decoded audio.
-func (pw *PrivateWorker) transcribeVoice(ev *Event) (v *VoiceTranscript, err error) {
+func (pw *PrivateWorker) transcribeVoice(ev *store.Event) (v *VoiceTranscript, err error) {
 	audio := ""
 	defer func() {
 		if r := recover(); r != nil {

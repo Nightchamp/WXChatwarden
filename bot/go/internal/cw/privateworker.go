@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"sync"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 )
 
 // PrivateWorker handles one exact one-to-one chat.
 type PrivateWorker struct {
 	mu               sync.Mutex
-	resolved         *ResolvedPrivate
+	resolved         *store.ResolvedPrivate
 	imagePipeline    *ImagePipeline
 	voicePipeline    *VoicePipeline
 	emoticonPipeline *EmoticonPipeline
@@ -37,7 +39,7 @@ type PrivateWorker struct {
 }
 
 // NewPrivateWorker is PrivateWorker.__init__; it starts the worker.
-func NewPrivateWorker(resolved *ResolvedPrivate, imagePipeline *ImagePipeline, profiles any, botWxid string) *PrivateWorker {
+func NewPrivateWorker(resolved *store.ResolvedPrivate, imagePipeline *ImagePipeline, profiles any, botWxid string) *PrivateWorker {
 	pw := &PrivateWorker{
 		resolved: resolved, imagePipeline: imagePipeline, profiles: profiles, botWxid: botWxid,
 		chatName: resolved.ChatName, peerWxid: resolved.ChatUsername,
@@ -83,7 +85,7 @@ func (pw *PrivateWorker) ChatName() string {
 func (pw *PrivateWorker) PeerWxid() string { return pw.peerWxid }
 
 // Update is PrivateWorker.update.
-func (pw *PrivateWorker) Update(resolved *ResolvedPrivate, profiles any) error {
+func (pw *PrivateWorker) Update(resolved *store.ResolvedPrivate, profiles any) error {
 	if resolved != nil {
 		if resolved.ChatUsername != pw.peerWxid {
 			return pyrt.NewErr("ValueError", "private worker cannot change peer identity")
@@ -102,7 +104,7 @@ func (pw *PrivateWorker) Update(resolved *ResolvedPrivate, profiles any) error {
 	return nil
 }
 
-func (pw *PrivateWorker) Put(ev *Event) { pw.q.Put(ev) }
+func (pw *PrivateWorker) Put(ev *store.Event) { pw.q.Put(ev) }
 
 func (pw *PrivateWorker) Stop() {
 	pw.stopOnce.Do(func() { close(pw.stopped) })

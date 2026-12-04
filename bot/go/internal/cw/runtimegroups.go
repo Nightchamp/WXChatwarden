@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -35,7 +37,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 			return err
 		}
 		var cursor int64
-		var events []*Event
+		var events []*store.Event
 		for cursor < target {
 			batch, err := r.db.EventsAfter(resolved, cursor, snap, 500)
 			if err != nil {
@@ -79,7 +81,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 	return nil
 }
 
-func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error) {
+func (r *Runtime) autoRegisterGroups(snap *store.Snapshot, reason string) (int, error) {
 	joined, err := r.db.CurrentJoinedChatrooms(snap.Names)
 	if err != nil {
 		return 0, err
@@ -166,7 +168,7 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 	return created, nil
 }
 
-func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *ResolvedGroup, snap *Snapshot, target int64) error {
+func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *store.ResolvedGroup, snap *store.Snapshot, target int64) error {
 	start := e.cursor
 	var res BackfillResult
 	if target <= start {
@@ -178,7 +180,7 @@ func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *ResolvedGroup, s
 		if err != nil {
 			return err
 		}
-		var eligible []*Event
+		var eligible []*store.Event
 		for _, ev := range batch {
 			if cursor < ev.LocalID && ev.LocalID <= target {
 				eligible = append(eligible, ev)
@@ -210,7 +212,7 @@ func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *ResolvedGroup, s
 	return nil
 }
 
-func (r *Runtime) filterHistoryOnlyEvents(resolved *ResolvedGroup, events []*Event) ([]*Event, error) {
+func (r *Runtime) filterHistoryOnlyEvents(resolved *store.ResolvedGroup, events []*store.Event) ([]*store.Event, error) {
 	if len(events) == 0 {
 		return events, nil
 	}
@@ -225,7 +227,7 @@ func (r *Runtime) filterHistoryOnlyEvents(resolved *ResolvedGroup, events []*Eve
 	if len(seen) == 0 {
 		return events, nil
 	}
-	var filtered []*Event
+	var filtered []*store.Event
 	for _, ev := range events {
 		if !seen[ev.LocalID] {
 			filtered = append(filtered, ev)
@@ -243,7 +245,7 @@ type entryOpts struct {
 	skipReady      bool
 }
 
-func (r *Runtime) newEntry(cfg pyrt.GroupCfg, snap *Snapshot, reason string, opt entryOpts) (*groupEntry, error) {
+func (r *Runtime) newEntry(cfg pyrt.GroupCfg, snap *store.Snapshot, reason string, opt entryOpts) (*groupEntry, error) {
 	resolved, err := r.db.ResolveGroup(cfg, snap)
 	if err != nil {
 		return nil, err
@@ -276,7 +278,7 @@ func (r *Runtime) newEntry(cfg pyrt.GroupCfg, snap *Snapshot, reason string, opt
 	return &groupEntry{resolved: resolved, cursor: cursor, worker: worker}, nil
 }
 
-func (r *Runtime) startupEntry(cfg pyrt.GroupCfg, snap *Snapshot) (*groupEntry, error) {
+func (r *Runtime) startupEntry(cfg pyrt.GroupCfg, snap *store.Snapshot) (*groupEntry, error) {
 	chat := pyrt.CfgString(cfg, "name")
 	if groupMuted(chat) {
 		e, err := r.newEntry(cfg, snap, "startup-muted-baseline", entryOpts{})
@@ -354,7 +356,7 @@ func (r *Runtime) logStartupReadiness() {
 }
 
 // syncGroups is Runtime.sync_groups.
-func (r *Runtime) syncGroups(snap *Snapshot, reason string, rebaseline bool) error {
+func (r *Runtime) syncGroups(snap *store.Snapshot, reason string, rebaseline bool) error {
 	wanted := map[string]pyrt.GroupCfg{}
 	var wantedOrder []string
 	for _, cfg := range r.groups {
@@ -452,7 +454,7 @@ func tableMissing(err error) bool {
 }
 
 // syncPendingGroups is Runtime.sync_pending_groups.
-func (r *Runtime) syncPendingGroups(snap *Snapshot, reason string) (int, error) {
+func (r *Runtime) syncPendingGroups(snap *store.Snapshot, reason string) (int, error) {
 	if len(r.waitingPending) == 0 {
 		return 0, nil
 	}

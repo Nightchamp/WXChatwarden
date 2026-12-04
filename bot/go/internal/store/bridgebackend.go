@@ -1,6 +1,6 @@
 // A message-store backend implemented in Python and reached through the helper
 // (CW_DB_BACKEND=package.module:Class or a deployment's db_backend_local.py).
-package cw
+package store
 
 import (
 	"bytes"

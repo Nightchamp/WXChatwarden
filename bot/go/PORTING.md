@@ -24,7 +24,10 @@ file you get the Python bot again.
 | `internal/pyre` | Python `re` on top of regexp2 (lookarounds, Python group numbering). Patterns are copied verbatim from the Python source. |
 | `internal/pyjson` | `json.dumps` byte-for-byte, with insertion-ordered objects. |
 | `internal/etree` | ElementTree subset for message XML. |
-| `internal/cw` | The bot itself, mirroring `bot/chatwarden/` (see the table below). |
+| `internal/pyrt` | Small runtime helpers shared by the packages below: logging in the Python bot's format, `repr`, environment and config lookups, SQLite opening, Python truthiness, panic recovery. |
+| `internal/pybridge` | Client of the Python helper process (`bot/pybridge.py`): start, calls, restart and replay. |
+| `internal/store` | The message store: plain and bridged backends, the reader that turns rows into events, message formatting, the WAL watcher. It reports learned names through `SetNameSink` and does not import the bot. |
+| `internal/cw` | The bot itself: runtime, workers, prompts, model calls, owner settings, memory, state database. It mirrors `bot/chatwarden/` (see the table below). |
 | `tools/golden` | Generators that record the Python results the Go tests compare against. |
 
 ## What stays in Python
@@ -83,8 +86,8 @@ even when it looks like JSON.
 | --- | --- | --- |
 | Pure functions | 71,859 recorded Python calls (parsers, prompt builders, formatters, regex helpers) | `golden_test.go`, `tools/golden/gen_pure.py` |
 | Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `scenario_test.go`, `tools/golden/gen_scenarios.py`, `testdata/scenarios.json` |
-| Bridge | `PlainBackend` through the helper against the Go backend, restart and replay, 64 concurrent calls, error types | `bridge_test.go` |
-| Linux | inotify WAL watcher | `walwatcher_linux_test.go` |
+| Bridge | Restart and replay, 64 concurrent calls, error types, printed JSON; `PlainBackend` through the helper against the Go backend | `pybridge/bridge_test.go`, `store/bridgebackend_test.go` |
+| Linux | inotify WAL watcher | `store/walwatcher_linux_test.go` |
 | End to end | Replay store → Go bot → gateway → stand-in model → JSONL sink | `tests/e2e_demo.sh` with `CW_TEST_BOT_BIN` |
 | Runtime parity | One scripted transcript through both bots: what they send, the `groups.json` they leave, and the log of each step, with timings normalised. The steps cover a nickname mention, a follow-up, chatter, private chat, an owner command, a new group, a group command, a quote, a link card and a newcomer | `tests/e2e_parity.sh` |
 
@@ -144,41 +147,49 @@ them:
 
 ## Module map
 
+Each Python module maps to one Go file, or to a group of files named after
+it when the module is large (`ownersettings.go` plus `ownersettings_*.go`,
+and so on). Each file opens with a comment saying which part of the module
+it holds. Long Python functions are split into named stages over a small
+state struct (`textTurn`, `answerTurn`, `privateTurn`, `replyJob`). The
+stages run in the Python order, and an early `return` in Python ends the
+chain. Paths below are under `internal/cw` unless they name a package.
+
 | Python module | Go file |
 | --- | --- |
 | config.py | config.go |
 | prompts.py | prompts.go |
-| msgfmt.py | msgfmt.go |
-| db_backend.py | dbbackend.go (plain store); custom backends via bridge.go |
-| db_reader.py | dbreader.go |
+| msgfmt.py | store/msgfmt.go |
+| db_backend.py | store/dbbackend.go (plain store); custom backends via store/bridgebackend.go |
+| db_reader.py | store/dbreader.go, store/dbreader_*.go |
 | state.py, reply_dispatch.py | dispatch.go |
-| core.py | core_llm.go, core_names.go, statedb.go, util.go |
-| llm_client.py | llmclient.go |
-| groups_config.py | groupsconfig.go |
-| history_summary.py | historysummary.go |
-| chat_memory.py | chatmemory.go |
+| core.py | core_*.go, statedb.go; helpers in pyrt |
+| llm_client.py | llmclient.go, llmclientowner.go |
+| groups_config.py | groupsconfig*.go |
+| history_summary.py | historysummary.go, historysummarycontext.go, historybackfill.go |
+| chat_memory.py | chatmemory*.go |
 | human_style.py | humanstyle.go |
-| reach.py | core_llm.go |
+| reach.py | core_reach.go |
 | imagegen.py | imagegen.go |
 | prefilter.py, slow_ack.py | prefilter.go |
-| wal_watcher.py | walwatcher.go, walwatcher_linux.go |
-| runtime.py | runtime.go |
-| worker.py, worker_reply.py | worker.go |
+| wal_watcher.py | store/walwatcher*.go |
+| runtime.py | runtime.go, runtimegroups.go, runtimeprivate.go |
+| worker.py, worker_reply.py | worker.go, workerreply.go, workeranswer.go, workertrigger.go, workerburst.go, workervoice.go |
 | worker_text.py | workertext.go |
 | worker_quote.py | workerquote.go |
 | worker_media.py | workermedia.go |
 | worker_jobs.py | workerjobs.go |
 | worker_commands.py | workercommands.go |
 | worker_followup.py | workerfollowup.go |
-| worker_proactive.py | workerproactive.go |
-| private_worker.py | privateworker.go |
+| worker_proactive.py | workerproactive*.go |
+| private_worker.py | privateworker*.go |
 | private_thread.py | privatethread.go |
 | image_pipeline.py, image_codec.py | imagepipeline.go (hooks via the bridge) |
 | emoticon_pipeline.py | emoticonpipeline.go (hooks via the bridge) |
 | voice_pipeline.py | voicepipeline.go (SILK via the bridge) |
-| owner_settings.py | ownersettings.go |
+| owner_settings.py | ownersettings*.go |
 | owner_jobs.py | ownerjobs.go |
-| memory_docs.py | memorydocs.go |
+| memory_docs.py | memorydocs*.go |
 | decision_client.py | decision.go |
 | sinks.py | uisend.go (console, jsonl); other sinks via the bridge |
 | a11y_dump.py | Python only (desktop diagnostics) |

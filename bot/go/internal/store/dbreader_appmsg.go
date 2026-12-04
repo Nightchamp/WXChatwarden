@@ -1,5 +1,5 @@
 // Message store: Type49 app messages - links, merged records and their text (db_reader.py).
-package cw
+package store
 
 import (
 	"fmt"

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyre"
@@ -162,7 +164,7 @@ func _normalize_wechat_chat_reply(value, userRequest string) string {
 }
 
 // ownerRecentContext is core.owner_recent_context.
-func ownerRecentContext(chatKey string, ev *Event, currentInstruction string) []OwnerContextItem {
+func ownerRecentContext(chatKey string, ev *store.Event, currentInstruction string) []OwnerContextItem {
 	limit, window := OWNER_CONTEXT_LIMIT, OWNER_CONTEXT_WINDOW
 	owner := ownerWxid()
 	if owner == "" || chatKey == "" || ev == nil {
@@ -189,7 +191,7 @@ func ownerRecentContext(chatKey string, ev *Event, currentInstruction string) []
 		var s, c, cr anyScan
 		if rows.Scan(&s.v, &c.v, &cr.v) == nil {
 			created, _ := pyrt.PyFloatOf(cr.v)
-			all = append(all, row{anyStr(s.v), anyStr(c.v), created})
+			all = append(all, row{store.AnyStr(s.v), store.AnyStr(c.v), created})
 		}
 	}
 	rows.Close()
@@ -234,7 +236,7 @@ func ownerExplicitTaskRequest(instruction string) bool {
 }
 
 // ownerTaskRoute is core.owner_task_route.
-func ownerTaskRoute(ev *Event, instruction, chatKey string, privateChat bool) (bool, []OwnerContextItem) {
+func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bool) (bool, []OwnerContextItem) {
 	if pystr.Strip(instruction) == "" || !verifiedOwnerEvent(ev, ownerWxid(), privateChat) {
 		return false, nil
 	}

@@ -1,5 +1,5 @@
 // Message store: group delta reads, mentions and event building (db_reader.py).
-package cw
+package store
 
 import (
 	"database/sql"
@@ -20,7 +20,7 @@ var _MENTION_SPLIT_RE = pyre.MustCompile(`[\s,;]+`)
 // parsed row always carries a (possibly empty) mention list, and nil
 // means the field is absent.
 func v313MentionsFromSource(source Body, sourceCT int64) []string {
-	decoded, ok := decompressContent(source, sourceCT)
+	decoded, ok := DecompressContent(source, sourceCT)
 	if !ok {
 		return []string{}
 	}
@@ -96,8 +96,8 @@ func (db *MessageDb) readDeltaRows(path, table string, cursor int64, limit int, 
 		}
 		r.localID, r.serverID, r.localType = localID.Int64, serverID.Int64, localType.Int64
 		r.createTime, r.realSenderID, r.ct, r.sourceCT = createTime.Int64, sender.Int64, ct.Int64, sct.Int64
-		r.content = bodyOf(content)
-		r.source = bodyOf(source)
+		r.content = BodyOf(content)
+		r.source = BodyOf(source)
 		if !group {
 			r.source = Body{Null: true}
 		}
@@ -107,12 +107,12 @@ func (db *MessageDb) readDeltaRows(path, table string, cursor int64, limit int, 
 }
 
 func (db *MessageDb) groupEvent(resolvedChatName, chatUsername, table string, meta *DBMeta, r deltaRow, names map[string]string, directUsed bool) *Event {
-	decoded, ok := decompressContent(r.content, r.ct)
+	decoded, ok := DecompressContent(r.content, r.ct)
 	if !ok {
 		decoded = ""
 	}
 	senderFromContent, text := db.FormatMessageText(r.localType, decoded, true, true)
-	senderUsername := meta.idUser(r.realSenderID)
+	senderUsername := meta.IDUser(r.realSenderID)
 	if directUsed && senderUsername == "" && r.realSenderID > 0 {
 		if u, err := db.v330DirectSenderUsername(meta, r.realSenderID); err == nil {
 			senderUsername = u
@@ -134,7 +134,7 @@ func (db *MessageDb) groupEvent(resolvedChatName, chatUsername, table string, me
 		LocalID:         r.localID,
 		ServerID:        r.serverID,
 		LocalType:       r.localType,
-		MsgType:         formatMsgType(r.localType),
+		MsgType:         FormatMsgType(r.localType),
 		Timestamp:       r.createTime,
 		SenderUsername:  senderUsername,
 		DBSenderWxid:    trusted,
@@ -156,7 +156,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 		}
 		var rows []deltaRow
 		directUsed := false
-		if db.directQueryEnabled {
+		if db.DirectQueryEnabled {
 			r, err := db.v330DirectRowsAfter(meta, table, cursor, limit)
 			if err == nil {
 				rows = r
@@ -172,7 +172,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 			if path == "" {
 				continue
 			}
-			meta.setPath(path)
+			meta.SetPath(path)
 			r, err := db.readDeltaRows(path, table, cursor, limit, true)
 			if err != nil {
 				return nil, err
@@ -202,7 +202,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 		}
 	}
 	if len(updates) > 0 {
-		updateNameMap(updates)
+		noteNames(updates)
 	}
 	return events, nil
 }

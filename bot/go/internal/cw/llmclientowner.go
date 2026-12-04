@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -114,7 +116,7 @@ var (
 )
 
 // verifiedOwnerEvent is llm_client.verified_owner_event.
-func verifiedOwnerEvent(ev *Event, owner string, privateChat bool) bool {
+func verifiedOwnerEvent(ev *store.Event, owner string, privateChat bool) bool {
 	if ev == nil || owner == "" {
 		return false
 	}
@@ -234,7 +236,7 @@ func ownerHTTP(method, target string, body string, timeoutSec int, key string) (
 var ownerStates = pyrt.StrSet("queued", "running", "succeeded", "failed", "interrupted")
 
 // submitOwner is llm_client.submit_owner.
-func submitOwner(ev *Event, instruction, owner string, privateChat bool, context []OwnerContextItem) (map[string]any, error) {
+func submitOwner(ev *store.Event, instruction, owner string, privateChat bool, context []OwnerContextItem) (map[string]any, error) {
 	if !verifiedOwnerEvent(ev, owner, privateChat) {
 		return nil, llmErr("owner_not_verified")
 	}

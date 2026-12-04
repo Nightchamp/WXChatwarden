@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pybridge"
 
 	"wxchatwarden/bot/internal/pyrt"
@@ -42,7 +44,7 @@ var silkDecode = func(silk []byte, sampleRate int) ([]byte, error) {
 // VoicePipeline resolves exact WeChat Type34 SILK and decodes it to a
 // bounded PCM WAV. It performs no speech recognition.
 type VoicePipeline struct {
-	db       *MessageDb
+	db       *store.MessageDb
 	CacheDir string
 	maxAge   float64
 	mu       sync.Mutex
@@ -50,7 +52,7 @@ type VoicePipeline struct {
 	sleep    func(float64)
 }
 
-func NewVoicePipeline(db *MessageDb, cacheDir string) *VoicePipeline {
+func NewVoicePipeline(db *store.MessageDb, cacheDir string) *VoicePipeline {
 	if cacheDir == "" {
 		cacheDir = "/var/lib/chatwarden/db-voice-cache-v1"
 	}
@@ -90,13 +92,13 @@ func (v *VoicePipeline) Cleanup(path string) {
 	}
 }
 
-func (v *VoicePipeline) voiceDataWithRetry(ev *Event) ([]byte, error) {
+func (v *VoicePipeline) voiceDataWithRetry(ev *store.Event) ([]byte, error) {
 	waited := 0.0
 	attempt := 0
 	for {
 		attempt++
 		silk, err := v.db.VoiceDataForEvent(ev)
-		var nf *ErrVoiceMediaNotFound
+		var nf *store.ErrVoiceMediaNotFound
 		if errors.As(err, &nf) {
 			if attempt > len(VOICE_MEDIA_RETRY_DELAYS) {
 				pyrt.Log(fmt.Sprintf("[v3.183-voice-media] local_id=%d found=no attempts=%d waited=%.1fs", ev.LocalID, attempt, waited))
@@ -138,7 +140,7 @@ func wavBytes(pcm []byte, rate int) []byte {
 }
 
 // DecodeEvent returns the path of a WAV file for one voice event.
-func (v *VoicePipeline) DecodeEvent(ev *Event) (string, error) {
+func (v *VoicePipeline) DecodeEvent(ev *store.Event) (string, error) {
 	v.GC(false)
 	silk, err := v.voiceDataWithRetry(ev)
 	if err != nil {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -12,7 +14,7 @@ import (
 
 // ---------------------------------------------------------------- voice
 
-func (w *GroupWorker) handleVoice(ev *Event) error {
+func (w *GroupWorker) handleVoice(ev *store.Event) error {
 	sender := pystr.Strip(ev.SenderUsername)
 	w.mu.Lock()
 	old := w.recent[sender]
@@ -29,7 +31,7 @@ func (w *GroupWorker) handleVoice(ev *Event) error {
 	return w.v3205VoiceTranscribed(ev, result, err)
 }
 
-func (w *GroupWorker) v3205TranscribeVoice(ev *Event) (res *VoiceTranscript, err error) {
+func (w *GroupWorker) v3205TranscribeVoice(ev *store.Event) (res *VoiceTranscript, err error) {
 	audio := ""
 	defer func() {
 		if r := recover(); r != nil {
@@ -49,7 +51,7 @@ func (w *GroupWorker) v3205TranscribeVoice(ev *Event) (res *VoiceTranscript, err
 	return callVoiceTranscript(audio)
 }
 
-func (w *GroupWorker) v3205StartVoiceAsync(ev *Event) bool {
+func (w *GroupWorker) v3205StartVoiceAsync(ev *store.Event) bool {
 	if pystr.Strip(pyrt.EnvStr("CW_VOICE_ASYNC", "1")) == "0" {
 		return false
 	}
@@ -71,7 +73,7 @@ func (w *GroupWorker) v3205StartVoiceAsync(ev *Event) bool {
 		if w.Stopped() {
 			return
 		}
-		ctl := &Event{}
+		ctl := &store.Event{}
 		ctl.Set("_v3205_control", "voice_result")
 		ctl.Set("event", owned)
 		ctl.Set("result", result)
@@ -83,14 +85,14 @@ func (w *GroupWorker) v3205StartVoiceAsync(ev *Event) bool {
 	return true
 }
 
-func (w *GroupWorker) v3205ResumeVoice(control *Event) error {
+func (w *GroupWorker) v3205ResumeVoice(control *store.Event) error {
 	key := control.GetString("sender_key")
 	defer func() {
 		if key != "" {
 			w.v335ReplyJobFinished(key)
 		}
 	}()
-	ev, _ := control.Get("event").(*Event)
+	ev, _ := control.Get("event").(*store.Event)
 	if ev == nil || w.Stopped() {
 		return nil
 	}
@@ -99,7 +101,7 @@ func (w *GroupWorker) v3205ResumeVoice(control *Event) error {
 	return w.v3205VoiceTranscribed(ev, result, err)
 }
 
-func (w *GroupWorker) v3205VoiceTranscribed(ev *Event, result *VoiceTranscript, exc error) error {
+func (w *GroupWorker) v3205VoiceTranscribed(ev *store.Event, result *VoiceTranscript, exc error) error {
 	sender := pystr.Strip(ev.SenderUsername)
 	key := senderKeyOf(sender)
 	name := pyrt.Repr(w.chatName)

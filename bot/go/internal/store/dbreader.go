@@ -1,6 +1,6 @@
 // Port of bot/chatwarden/db_reader.py: the message store reader - backend,
 // names, snapshots and group resolution. The dbreader_*.go files hold the rest.
-package cw
+package store
 
 import (
 	"database/sql"
@@ -17,28 +17,28 @@ import (
 // DBMeta is one message shard's cached descriptor.
 type DBMeta struct {
 	RelKey       string
-	Path         string
+	filePath     string
 	Tables       map[string]bool
 	IDToUsername map[int64]string
 	RefreshMode  string
 	mu           sync.Mutex
 }
 
-// path and setPath guard Path: EventsAfter updates it on the runtime
+// Path and SetPath guard filePath: EventsAfter updates it on the runtime
 // goroutine while workers read it for lookups.
-func (d *DBMeta) path() string {
+func (d *DBMeta) Path() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.Path
+	return d.filePath
 }
 
-func (d *DBMeta) setPath(p string) {
+func (d *DBMeta) SetPath(p string) {
 	d.mu.Lock()
-	d.Path = p
+	d.filePath = p
 	d.mu.Unlock()
 }
 
-func (d *DBMeta) idUser(id int64) string {
+func (d *DBMeta) IDUser(id int64) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.IDToUsername[id]
@@ -131,14 +131,14 @@ type MessageDb struct {
 	snapshotDBCache          map[string]*DBMeta
 	snapshotDBCacheLock      sync.Mutex
 	backend                  Backend
-	dbDir                    string
+	DBDir                    string
 	accountRoot              string
 	accountWxid              string
-	identityMu               sync.RWMutex // guards dbDir, accountRoot, accountWxid
+	identityMu               sync.RWMutex // guards DBDir, accountRoot, accountWxid
 	resourceKeyCache         string
 	voiceKeysCache           []string
 	voiceKeysLoaded          bool
-	directQueryEnabled       bool
+	DirectQueryEnabled       bool
 	sessionKeyCache          string
 	sessionKeyLoaded         bool
 	privateSessionsMemo      *privateSessionsMemo
@@ -166,9 +166,9 @@ func NewMessageDb() (*MessageDb, error) {
 	}
 	db.backend = backend
 	db.syncBackend()
-	db.directQueryEnabled = backend.DirectQueryEnabled()
+	db.DirectQueryEnabled = backend.DirectQueryEnabled()
 	pyrt.Log("[v3.30-direct-query] " +
-		"enabled=" + pyrt.YesNo(db.directQueryEnabled) + " " +
+		"enabled=" + pyrt.YesNo(db.DirectQueryEnabled) + " " +
 		"backend=" + backend.Name() + " " +
 		"mode=readonly query=delta-local-id " +
 		"fallback=store-file")
@@ -192,7 +192,7 @@ func (db *MessageDb) syncBackend() {
 	b := db.backend
 	dbDir, accountRoot, accountWxid := b.DBDir(), b.AccountRoot(), b.AccountID()
 	db.identityMu.Lock()
-	db.dbDir, db.accountRoot, db.accountWxid = dbDir, accountRoot, accountWxid
+	db.DBDir, db.accountRoot, db.accountWxid = dbDir, accountRoot, accountWxid
 	db.identityMu.Unlock()
 	db.snapshotDBCacheLock.Lock()
 	db.snapshotDBCache = map[string]*DBMeta{}
@@ -271,7 +271,7 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 		db.namesGen++
 		db.namesAt = t
 		db.namesMu.Unlock()
-		updateNameMap(names)
+		noteNames(names)
 	}
 
 	if gotGroups {
@@ -287,8 +287,8 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 		db.v333GroupNamesLoaded = true
 		db.cacheLock.Unlock()
 		for chatUsername, chatName := range resolved {
-			updateGroupMemberNameMap(chatName, groupMemberNames[chatUsername])
-			updateGroupMemberIDs(chatName, memberIDs[chatUsername])
+			noteGroupMemberNames(chatName, groupMemberNames[chatUsername])
+			noteGroupMemberIDs(chatName, memberIDs[chatUsername])
 		}
 		if changed || !loaded {
 			aliases := 0
@@ -374,7 +374,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 		cached := db.snapshotDBCache[norm]
 		db.snapshotDBCacheLock.Unlock()
 
-		if !forceMessageRefresh && db.directQueryEnabled && cached != nil {
+		if !forceMessageRefresh && db.DirectQueryEnabled && cached != nil {
 			dbs = append(dbs, cached)
 			reused++
 			continue
@@ -391,7 +391,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 		if path == "" {
 			continue
 		}
-		if cached != nil && !cacheChanged && cached.path() == path {
+		if cached != nil && !cacheChanged && cached.Path() == path {
 			dbs = append(dbs, cached)
 			reused++
 			continue
@@ -415,7 +415,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 		rows.Close()
 		idMap := loadName2IDMaps(conn)
 		conn.Close()
-		meta := &DBMeta{RelKey: relKey, Path: path, Tables: tables, IDToUsername: idMap, RefreshMode: mode}
+		meta := &DBMeta{RelKey: relKey, filePath: path, Tables: tables, IDToUsername: idMap, RefreshMode: mode}
 		db.snapshotDBCacheLock.Lock()
 		db.snapshotDBCache[norm] = meta
 		db.snapshotDBCacheLock.Unlock()
@@ -515,8 +515,8 @@ func (db *MessageDb) ResolveGroup(cfg pyrt.GroupCfg, snap *Snapshot) (*ResolvedG
 	memberNames := db.groupMemberNamesByChat[username]
 	memberIDs := db.v3171MemberIDsByChat[username]
 	db.cacheLock.Unlock()
-	updateGroupMemberNameMap(name, memberNames)
-	updateGroupMemberIDs(name, memberIDs)
+	noteGroupMemberNames(name, memberNames)
+	noteGroupMemberIDs(name, memberIDs)
 	return &ResolvedGroup{ChatName: name, ChatUsername: username, TableName: table, GroupCfg: cfg}, nil
 }
 
@@ -527,7 +527,7 @@ func (db *MessageDb) MaxLocalID(resolved *ResolvedGroup, snap *Snapshot) (int64,
 		if !m.Tables[resolved.TableName] {
 			continue
 		}
-		conn, err := pyrt.OpenSQLite(m.path())
+		conn, err := pyrt.OpenSQLite(m.Path())
 		if err != nil {
 			return 0, err
 		}
@@ -544,8 +544,8 @@ func (db *MessageDb) MaxLocalID(resolved *ResolvedGroup, snap *Snapshot) (int64,
 	return maxID, nil
 }
 
-// accountRootDir is the account root under identityMu.
-func (db *MessageDb) accountRootDir() string {
+// AccountRootDir is the account root under identityMu.
+func (db *MessageDb) AccountRootDir() string {
 	db.identityMu.RLock()
 	defer db.identityMu.RUnlock()
 	return db.accountRoot

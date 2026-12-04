@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
-func (w *GroupWorker) v313TrueMention(ev *Event) bool {
+func (w *GroupWorker) v313TrueMention(ev *store.Event) bool {
 	bot := pystr.Strip(w.botWxid)
 	if bot == "" || ev.MentionedWxids == nil {
 		return false
@@ -34,13 +36,13 @@ func (w *GroupWorker) v313TrueMention(ev *Event) bool {
 var emoticonWordRe = pyre.MustCompile(`(?:表情|贴纸|sticker|emoji)`, pyre.I)
 
 func quotedIsEmoticon(qm *QuoteMeta) bool {
-	return isEmoticonEvent(&Event{LocalType: 49, RawContent: qm.Content})
+	return isEmoticonEvent(&store.Event{LocalType: 49, RawContent: qm.Content})
 }
 
 // textTurn is the state of one group text message as it moves through the
 // stages of handleText.
 type textTurn struct {
-	ev         *Event
+	ev         *store.Event
 	name       string // repr of the chat name
 	sender     string
 	explicit   bool
@@ -51,7 +53,7 @@ type textTurn struct {
 
 // handleText is GroupWorker._handle_text. Python runs it as one long
 // method; here each stage returns done=true where Python returned.
-func (w *GroupWorker) handleText(ev *Event) error {
+func (w *GroupWorker) handleText(ev *store.Event) error {
 	t := w.newTextTurn(ev)
 	stages := []func(*textTurn) (bool, error){
 		w.textExplicitImagegen,
@@ -73,7 +75,7 @@ func (w *GroupWorker) handleText(ev *Event) error {
 // newTextTurn notes the sender's activity and reads the mention. An
 // explicit mention supersedes the sender's pending trigger and takes their
 // recent image burst.
-func (w *GroupWorker) newTextTurn(ev *Event) *textTurn {
+func (w *GroupWorker) newTextTurn(ev *store.Event) *textTurn {
 	t := &textTurn{ev: ev, name: pyrt.Repr(w.chatName), sender: ev.SenderUsername}
 	w.v3144NoteSenderActivity(t.sender)
 	t.explicit = w.v313TrueMention(ev)

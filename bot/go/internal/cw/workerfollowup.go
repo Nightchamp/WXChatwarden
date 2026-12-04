@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -20,7 +22,7 @@ func (w *GroupWorker) v3144NoteSenderActivity(sender string) int64 {
 	return w.followupGateGen[sender]
 }
 
-func (w *GroupWorker) v3144SubmitFollowupGate(ev *Event) bool {
+func (w *GroupWorker) v3144SubmitFollowupGate(ev *store.Event) bool {
 	sender := pystr.Strip(ev.SenderUsername)
 	name := pyrt.Repr(w.chatName)
 	if sender == "" {
@@ -64,7 +66,7 @@ func (w *GroupWorker) gateStale(sender string, generation int64) bool {
 
 func (w *GroupWorker) v3144FollowupGateRun() {
 	for !w.Stopped() {
-		var item *Event
+		var item *store.Event
 		select {
 		case item = <-w.followupGateQueue:
 		case <-time.After(250 * time.Millisecond):
@@ -77,7 +79,7 @@ func (w *GroupWorker) v3144FollowupGateRun() {
 	}
 }
 
-func (w *GroupWorker) followupGateOne(item *Event) {
+func (w *GroupWorker) followupGateOne(item *store.Event) {
 	name := pyrt.Repr(w.chatName)
 	sender := item.GetString("_gate_sender_key")
 	generation, _ := item.Get("_gate_generation").(int64)
@@ -147,7 +149,7 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 			}
 		}
 		if !stale && !w.Stopped() {
-			ctl := &Event{}
+			ctl := &store.Event{}
 			ctl.Set("_v3144_control", "followup_gate_result")
 			ctl.Set("event", ev)
 			ctl.Set("sender_key", sender)
@@ -168,8 +170,8 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 	}
 }
 
-func (w *GroupWorker) v3144ResumeFollowupGate(control *Event) error {
-	ev, _ := control.Get("event").(*Event)
+func (w *GroupWorker) v3144ResumeFollowupGate(control *store.Event) error {
+	ev, _ := control.Get("event").(*store.Event)
 	sender := control.GetString("sender_key")
 	generation, _ := control.Get("generation").(int64)
 	if ev == nil || sender == "" {
@@ -234,7 +236,7 @@ func (w *GroupWorker) followupState(sender string) *followupLease {
 
 func (w *GroupWorker) followupNoteIntervening(string) { w.followupPrune(pyrt.Monotonic()) }
 
-func (w *GroupWorker) v315FollowupPrompt(ev *Event, base string) string {
+func (w *GroupWorker) v315FollowupPrompt(ev *store.Event, base string) string {
 	if ev.GetString("_v36_trigger_kind") != "followup" || ev.Get("_v324_followup_gate_passed") == true {
 		return base
 	}
@@ -257,7 +259,7 @@ func (w *GroupWorker) v315IsNoReply(reply string) bool {
 	return v == _V315_NO_REPLY_MARKER || v == "`"+_V315_NO_REPLY_MARKER+"`"
 }
 
-func (w *GroupWorker) followupAfterSuccess(ev *Event) {
+func (w *GroupWorker) followupAfterSuccess(ev *store.Event) {
 	sender := ev.SenderUsername
 	if sender == "" {
 		return

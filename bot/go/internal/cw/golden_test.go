@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 )
 
@@ -196,9 +198,9 @@ var goldenFns = map[string]func(a []any) (any, string){
 		}
 		return t.Format("2006-01-02T15:04:05-07:00"), ""
 	},
-	"format_msg_type": func(a []any) (any, string) { return formatMsgType(gi(a, 0)), "" },
+	"format_msg_type": func(a []any) (any, string) { return store.FormatMsgType(gi(a, 0)), "" },
 	"split_type": func(a []any) (any, string) {
-		x, y := splitType(gi(a, 0))
+		x, y := store.SplitType(gi(a, 0))
 		return []int64{x, y}, ""
 	},
 	"md.parse_doc/member": func(a []any) (any, string) {
@@ -266,7 +268,7 @@ var goldenFns = map[string]func(a []any) (any, string){
 
 func init() {
 	goldenFns["emo._parse_meta"] = func(a []any) (any, string) {
-		m, err := parseEmoticonMeta(&Event{LocalType: gi(a, 0), RawContent: gs(a, 1)})
+		m, err := parseEmoticonMeta(&store.Event{LocalType: gi(a, 0), RawContent: gs(a, 1)})
 		if err != nil {
 			return nil, "RuntimeError"
 		}

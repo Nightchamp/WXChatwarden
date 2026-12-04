@@ -5,6 +5,8 @@ package cw
 import (
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyre"
@@ -162,7 +164,7 @@ func _v3172_profile_request(text string) (string, bool) {
 
 func lstripChars(s, chars string) string { return strings.TrimLeft(s, chars) }
 
-func _v3161_structured_own_mention_body(ev *Event, botWxid, text string) string {
+func _v3161_structured_own_mention_body(ev *store.Event, botWxid, text string) string {
 	value := text
 	own := pystr.Strip(botWxid)
 	found := false
@@ -306,14 +308,14 @@ type ImageRef struct {
 
 // PendingTrigger is a text trigger waiting for the sender's next image.
 type PendingTrigger struct {
-	Event   *Event
+	Event   *store.Event
 	Created float64
 }
 
 // FormalReplyWork is one immutable formal reply job.
 type FormalReplyWork struct {
 	Generation        int64
-	Event             *Event
+	Event             *store.Event
 	ImagePath         string
 	ProviderPrompt    string
 	Sender            string

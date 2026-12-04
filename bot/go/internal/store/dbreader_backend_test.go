@@ -1,4 +1,4 @@
-package cw
+package store
 
 import (
 	"errors"

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -133,7 +135,7 @@ func runJob(fn func(isCurrent func() bool) error) func(func() bool) {
 	}
 }
 
-func (w *GroupWorker) v3100QueueWelcome(ev *Event, newcomers []string) bool {
+func (w *GroupWorker) v3100QueueWelcome(ev *store.Event, newcomers []string) bool {
 	names := _v3100_clean_newcomer_names(newcomers)
 	if len(names) == 0 || !w.welcomeOn() {
 		return false
@@ -165,7 +167,7 @@ func (w *GroupWorker) v3100QueueWelcome(ev *Event, newcomers []string) bool {
 	return submitted
 }
 
-func (w *GroupWorker) v3100HandleSystemMessage(ev *Event) error {
+func (w *GroupWorker) v3100HandleSystemMessage(ev *store.Event) error {
 	newcomers := _v3100_newcomers_from_system_text(ev.Text)
 	if len(newcomers) == 0 {
 		return nil
@@ -318,7 +320,7 @@ func (w *GroupWorker) v3109PersistPersonality(value *string, restoreDefault bool
 
 var randomSummaryPrefixRe = pyre.MustCompile(`^(?:已随机切换本群人格|已切换本群人格|已随机切换为|已切换为|随机切换为)[：:\s]*`)
 
-func (w *GroupWorker) v3109HandlePersonalityCommand(ev *Event, explicit bool, intentText string) (bool, error) {
+func (w *GroupWorker) v3109HandlePersonalityCommand(ev *store.Event, explicit bool, intentText string) (bool, error) {
 	commandValue, isCommand := _v3109_personality_command_arg(intentText, ev.BotDisplayName)
 	bot := pystr.Strip(w.botWxid)
 	structured := false
@@ -408,7 +410,7 @@ func (w *GroupWorker) v3109HandlePersonalityCommand(ev *Event, explicit bool, in
 	return true, nil
 }
 
-func (w *GroupWorker) v3172HandleProfileRequest(ev *Event, explicit bool, text string) (bool, error) {
+func (w *GroupWorker) v3172HandleProfileRequest(ev *store.Event, explicit bool, text string) (bool, error) {
 	if !explicit {
 		return false, nil
 	}

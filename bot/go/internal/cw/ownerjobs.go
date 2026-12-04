@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -188,7 +190,7 @@ func ownerJobsEnsureStarted() {
 
 // ownerJobsSubmit is owner_jobs.submit. An empty string with ok=false is
 // Python's None (a duplicate ACK is suppressed).
-func ownerJobsSubmit(ev *Event, instruction, chatName string, privateChat bool, context []OwnerContextItem) (string, bool, error) {
+func ownerJobsSubmit(ev *store.Event, instruction, chatName string, privateChat bool, context []OwnerContextItem) (string, bool, error) {
 	owner := ownerWxid()
 	if !verifiedOwnerEvent(ev, owner, privateChat) {
 		return "", false, llmErr("owner_not_verified")

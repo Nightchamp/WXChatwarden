@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pybridge"
 
 	"wxchatwarden/bot/internal/pyrt"
@@ -85,7 +87,7 @@ func loadImageCodec() ImageCodec {
 
 // ImagePipeline is image_pipeline.ImagePipeline.
 type ImagePipeline struct {
-	db           *MessageDb
+	db           *store.MessageDb
 	CacheDir     string
 	maxAge       float64
 	resourceWait float64
@@ -95,7 +97,7 @@ type ImagePipeline struct {
 	sleep        func(float64)
 }
 
-func NewImagePipeline(db *MessageDb, cacheDir string) *ImagePipeline {
+func NewImagePipeline(db *store.MessageDb, cacheDir string) *ImagePipeline {
 	if cacheDir == "" {
 		cacheDir = "/var/lib/chatwarden/db-image-cache-v3"
 	}
@@ -143,7 +145,7 @@ func (p *ImagePipeline) Cleanup(path string) {
 	}
 }
 
-func (p *ImagePipeline) resourceToken(ev *Event) (string, error) {
+func (p *ImagePipeline) resourceToken(ev *store.Event) (string, error) {
 	deadline := pyrt.Monotonic() + p.resourceWait
 	attempt := 0
 	for pyrt.Monotonic() < deadline {
@@ -164,7 +166,7 @@ func (p *ImagePipeline) resourceToken(ev *Event) (string, error) {
 	return "", errors.New("message_resource token not ready before timeout")
 }
 
-func (p *ImagePipeline) lookupPacked(ev *Event) ([]byte, error) {
+func (p *ImagePipeline) lookupPacked(ev *store.Event) ([]byte, error) {
 	path, err := p.db.ResourceDBPath()
 	if err != nil {
 		return nil, err
@@ -217,16 +219,16 @@ func (p *ImagePipeline) lookupPacked(ev *Event) ([]byte, error) {
 	return b, nil
 }
 
-func (p *ImagePipeline) resourcePaths(ev *Event, token string) (string, string) {
+func (p *ImagePipeline) resourcePaths(ev *store.Event, token string) (string, string) {
 	chatHash := pyrt.Md5hex(ev.ChatUsername)
 	month := localStamp(float64(ev.Timestamp), "2006-01")
-	dir := filepath.Join(p.db.accountRootDir(), "msg", "attach", chatHash, month, "Img")
+	dir := filepath.Join(p.db.AccountRootDir(), "msg", "attach", chatHash, month, "Img")
 	return filepath.Join(dir, token+".dat"), filepath.Join(dir, token+"_t.dat")
 }
 
 func isFile(path string) bool { return pyrt.FileExists(path) }
 
-func (p *ImagePipeline) datPath(ev *Event, token string) (string, error) {
+func (p *ImagePipeline) datPath(ev *store.Event, token string) (string, error) {
 	original, thumbnail := p.resourcePaths(ev, token)
 	started := pyrt.Monotonic()
 	deadline := started + p.resourceWait
@@ -250,7 +252,7 @@ func (p *ImagePipeline) datPath(ev *Event, token string) (string, error) {
 	return "", fmt.Errorf("original image DAT not ready for token=%s", token)
 }
 
-func (p *ImagePipeline) waitForOriginalDat(ev *Event, token string, timeout float64) string {
+func (p *ImagePipeline) waitForOriginalDat(ev *store.Event, token string, timeout float64) string {
 	original, _ := p.resourcePaths(ev, token)
 	deadline := pyrt.Monotonic() + pyrt.MaxF(0, timeout)
 	for pyrt.Monotonic() < deadline {
@@ -487,7 +489,7 @@ func dimsRepr(w, h int, ok bool) string {
 }
 
 // DecodeEvent writes a fresh JPEG for Vision and returns its path.
-func (p *ImagePipeline) DecodeEvent(ev *Event, requireVisionQuality bool) (string, error) {
+func (p *ImagePipeline) DecodeEvent(ev *store.Event, requireVisionQuality bool) (string, error) {
 	p.GC(false)
 	token, err := p.resourceToken(ev)
 	if err != nil {

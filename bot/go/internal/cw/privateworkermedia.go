@@ -7,13 +7,15 @@ import (
 	"os"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
 
-func (pw *PrivateWorker) mediaRouteSnapshot(ev *Event, visualAvailable bool, visualSource string, explicitPrefix bool) *MediaRouteSnapshot {
+func (pw *PrivateWorker) mediaRouteSnapshot(ev *store.Event, visualAvailable bool, visualSource string, explicitPrefix bool) *MediaRouteSnapshot {
 	current := pystr.Strip(pyrt.OrStr(privateCurrentText(ev), ev.Text))
 	if current == "" {
 		return nil
@@ -37,7 +39,7 @@ func (pw *PrivateWorker) mediaRouteSnapshot(ev *Event, visualAvailable bool, vis
 	}
 }
 
-func (pw *PrivateWorker) mediaRouteActiveDecide(ev *Event, visualAvailable bool, visualSource string, explicitPrefix bool) string {
+func (pw *PrivateWorker) mediaRouteActiveDecide(ev *store.Event, visualAvailable bool, visualSource string, explicitPrefix bool) string {
 	if decisionModeOf("media_route_v3") != "active" {
 		return ""
 	}
@@ -54,7 +56,7 @@ func (pw *PrivateWorker) mediaRouteActiveDecide(ev *Event, visualAvailable bool,
 	return pyrt.OrStr(route, "host_fallback")
 }
 
-func (pw *PrivateWorker) mediaRouteShadowObserve(ev *Event, legacyRoute string, visualAvailable bool, visualSource string, explicitPrefix bool) bool {
+func (pw *PrivateWorker) mediaRouteShadowObserve(ev *store.Event, legacyRoute string, visualAvailable bool, visualSource string, explicitPrefix bool) bool {
 	if decisionModeOf("media_route_v3") != "shadow" {
 		return false
 	}
@@ -70,9 +72,9 @@ func (pw *PrivateWorker) mediaRouteShadowObserve(ev *Event, legacyRoute string, 
 	return queued
 }
 
-func privateIsImage(ev *Event) bool { return ev.LocalType == 3 || ev.MsgType == "图片" }
+func privateIsImage(ev *store.Event) bool { return ev.LocalType == 3 || ev.MsgType == "图片" }
 
-func (pw *PrivateWorker) appDetail(ev *Event) (int64, string) {
+func (pw *PrivateWorker) appDetail(ev *store.Event) (int64, string) {
 	if pw.imagePipeline == nil || pw.imagePipeline.db == nil {
 		return 0, ""
 	}
@@ -86,7 +88,7 @@ func (pw *PrivateWorker) appDetail(ev *Event) (int64, string) {
 }
 
 // privateCurrentText is PrivateWorker._current_text.
-func privateCurrentText(ev *Event) string {
+func privateCurrentText(ev *store.Event) string {
 	text := pystr.Strip(ev.Text)
 	if text != "" && !strings.Contains(text, "<msg") {
 		return text
@@ -103,13 +105,13 @@ func privateCurrentText(ev *Event) string {
 	return ""
 }
 
-func (pw *PrivateWorker) resolveQuoteTarget(meta *QuoteMeta) *Event {
+func (pw *PrivateWorker) resolveQuoteTarget(meta *QuoteMeta) *store.Event {
 	if pw.imagePipeline == nil || pw.imagePipeline.db == nil {
 		return nil
 	}
 	db := pw.imagePipeline.db
 	name := pw.name()
-	target, err := func() (*Event, error) {
+	target, err := func() (*store.Event, error) {
 		snap, err := db.Snapshot(false, nil, false, true)
 		if err != nil {
 			return nil, err
@@ -135,7 +137,7 @@ func (pw *PrivateWorker) resolveQuoteTarget(meta *QuoteMeta) *Event {
 	return target
 }
 
-func (pw *PrivateWorker) quotePrompt(currentText string, meta *QuoteMeta, target *Event) string {
+func (pw *PrivateWorker) quotePrompt(currentText string, meta *QuoteMeta, target *store.Event) string {
 	currentText = pystr.Strip(currentText)
 	if currentText == "" {
 		currentText = "请结合我引用的内容自然回复。"
@@ -178,7 +180,7 @@ func (pw *PrivateWorker) quotePrompt(currentText string, meta *QuoteMeta, target
 		"【当前消息】\n" + currentText
 }
 
-func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, referenceSource string) {
+func (pw *PrivateWorker) imagegenJob(ev *store.Event, prompt, aspect, referencePath, referenceSource string) {
 	name := pw.name()
 	started := pyrt.Monotonic()
 	localID := ev.LocalID
@@ -252,7 +254,7 @@ func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, r
 }
 
 // startImagegen is _v322_start_imagegen; promptOverride nil means routed.
-func (pw *PrivateWorker) startImagegen(ev *Event, currentText, routedReply string, promptOverride *string) (bool, error) {
+func (pw *PrivateWorker) startImagegen(ev *store.Event, currentText, routedReply string, promptOverride *string) (bool, error) {
 	name := pw.name()
 	var prompt string
 	if promptOverride != nil {
@@ -276,7 +278,7 @@ func (pw *PrivateWorker) startImagegen(ev *Event, currentText, routedReply strin
 	return true, nil
 }
 
-func (pw *PrivateWorker) startImageEdit(ev *Event, currentText, imagePath, referenceSource string) error {
+func (pw *PrivateWorker) startImageEdit(ev *store.Event, currentText, imagePath, referenceSource string) error {
 	if imagePath == "" {
 		return pyrt.NewErr("RuntimeError", "private image edit reference is unavailable")
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -28,7 +30,7 @@ type BackfillStats struct {
 	Oldest, Newest             float64
 }
 
-func v317ReplaceGroupMemoryFromEvents(chatName string, events []*Event) (BackfillStats, error) {
+func v317ReplaceGroupMemoryFromEvents(chatName string, events []*store.Event) (BackfillStats, error) {
 	chat := pystr.Strip(chatName)
 	var st BackfillStats
 	if chat == "" {

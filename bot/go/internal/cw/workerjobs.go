@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -14,7 +16,7 @@ import (
 
 type reachJob struct {
 	generation     int64
-	snapshot       *Event
+	snapshot       *store.Event
 	providerPrompt string
 	senderIdentity string
 }
@@ -26,7 +28,7 @@ type imagegenStart struct {
 	promptOverride  *string
 }
 
-func (w *GroupWorker) v3192ImagegenPromptWithQuotedText(ev *Event, prompt string) string {
+func (w *GroupWorker) v3192ImagegenPromptWithQuotedText(ev *store.Event, prompt string) string {
 	value := pystr.Strip(prompt)
 	if value == "" {
 		return value
@@ -46,7 +48,7 @@ func (w *GroupWorker) v3192ImagegenPromptWithQuotedText(ev *Event, prompt string
 	return value + "\n\n被引用的文字内容：\n" + quoted
 }
 
-func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, referenceSource string) {
+func (w *GroupWorker) v322ImagegenJob(ev *store.Event, prompt, aspect, referencePath, referenceSource string) {
 	name := pyrt.Repr(w.chatName)
 	started := pyrt.Monotonic()
 	var generated *ImageGenResult
@@ -133,7 +135,7 @@ func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, 
 
 // v322StartImagegen is _v322_start_imagegen. A send error of the ack is
 // raised in Python; here it is logged as the worker error it would become.
-func (w *GroupWorker) v322StartImagegen(ev *Event, opt imagegenStart) bool {
+func (w *GroupWorker) v322StartImagegen(ev *store.Event, opt imagegenStart) bool {
 	name := pyrt.Repr(w.chatName)
 	var prompt string
 	if opt.promptOverride != nil {
@@ -177,7 +179,7 @@ func (w *GroupWorker) v322StartImagegen(ev *Event, opt imagegenStart) bool {
 	return true
 }
 
-func (w *GroupWorker) v323StartImageEdit(ev *Event, ref *ImageRef, referenceSource, instructionOverride string) error {
+func (w *GroupWorker) v323StartImageEdit(ev *store.Event, ref *ImageRef, referenceSource, instructionOverride string) error {
 	if ref == nil || ref.Path == "" {
 		return pyrt.NewErr("RuntimeError", "image edit reference is unavailable")
 	}
@@ -315,7 +317,7 @@ func (w *GroupWorker) reachOne(job *reachJob) {
 	}
 }
 
-func (w *GroupWorker) startAgentReachAsync(ev *Event, providerPrompt, senderIdentity string) bool {
+func (w *GroupWorker) startAgentReachAsync(ev *store.Event, providerPrompt, senderIdentity string) bool {
 	if w.Stopped() {
 		return false
 	}

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyre"
@@ -47,7 +49,7 @@ func prefilterReactionOnly(text string) bool {
 	return _INTERJECTION_RE.Match(value) != nil || _PREFILTER_REACTIONS[value]
 }
 
-func prefilterOtherMentions(ev *Event, botWxid string) []string {
+func prefilterOtherMentions(ev *store.Event, botWxid string) []string {
 	own := pystr.Strip(botWxid)
 	var out []string
 	for _, item := range ev.MentionedWxids {
@@ -61,7 +63,7 @@ func prefilterOtherMentions(ev *Event, botWxid string) []string {
 
 // prefilterFollowupRule returns why the follow-up classifier can be
 // skipped, or "".
-func prefilterFollowupRule(ev *Event, botWxid string) string {
+func prefilterFollowupRule(ev *store.Event, botWxid string) string {
 	if ev == nil {
 		return ""
 	}

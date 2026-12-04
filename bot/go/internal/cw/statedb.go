@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
@@ -156,7 +158,7 @@ func v3171EnsureSchema(db dbq) error {
 		for i := range vals {
 			ptrs[i] = &vals[i]
 		}
-		if rows.Scan(ptrs...) == nil && len(vals) > 1 && anyStr(vals[1]) == "pinned_json" {
+		if rows.Scan(ptrs...) == nil && len(vals) > 1 && store.AnyStr(vals[1]) == "pinned_json" {
 			has = true
 		}
 	}

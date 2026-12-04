@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pyre"
@@ -19,7 +21,7 @@ var bareMentionResidueRe = pyre.MustCompile(`[@＠\s    ⁠]+`)
 // answerTurn is the state of one answer as it moves through the stages of
 // answer.
 type answerTurn struct {
-	ev      *Event
+	ev      *store.Event
 	name    string // repr of the chat name
 	sender  string
 	display string
@@ -42,7 +44,7 @@ type answerTurn struct {
 
 // answer is GroupWorker._answer; ref may be nil. Python runs it as one
 // long method; here each stage returns done=true where Python returned.
-func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
+func (w *GroupWorker) answer(ev *store.Event, ref *ImageRef) error {
 	t := &answerTurn{ev: ev, name: pyrt.Repr(w.chatName), sender: ev.SenderUsername, ref: ref}
 	t.display = pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(t.sender, "未识别群成员"))
 	t.legacy = w.legacySender(t.sender, t.display)
@@ -101,7 +103,7 @@ func (w *GroupWorker) answerPrompt(t *answerTurn) (bool, error) {
 		}
 		return false, nil
 	}
-	pendingEdit, _ := ev.Get("_v323_pending_edit_event").(*Event)
+	pendingEdit, _ := ev.Get("_v323_pending_edit_event").(*store.Event)
 	ev.Del("_v323_pending_edit_event")
 	if pendingEdit != nil {
 		if pr := w.v38QuoteImageRef(pendingEdit); pr != nil {

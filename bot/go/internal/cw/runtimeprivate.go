@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
 	"wxchatwarden/bot/internal/pyrt"
 
 	"wxchatwarden/bot/internal/pystr"
 )
 
-func (r *Runtime) baselinePrivate(snap *Snapshot, reason string) error {
+func (r *Runtime) baselinePrivate(snap *store.Snapshot, reason string) error {
 	if !r.privateEnabled {
 		return nil
 	}
@@ -28,7 +30,7 @@ func (r *Runtime) baselinePrivate(snap *Snapshot, reason string) error {
 	return nil
 }
 
-func (r *Runtime) privateWorkerFor(resolved *ResolvedPrivate) *PrivateWorker {
+func (r *Runtime) privateWorkerFor(resolved *store.ResolvedPrivate) *PrivateWorker {
 	w := r.privateWorkers[resolved.ChatUsername]
 	if w == nil {
 		w = NewPrivateWorker(resolved, r.images, nil, r.selfWxid())
@@ -41,7 +43,7 @@ func (r *Runtime) privateWorkerFor(resolved *ResolvedPrivate) *PrivateWorker {
 }
 
 // pollPrivate is _v310_poll_private.
-func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
+func (r *Runtime) pollPrivate(snap *store.Snapshot) (int, error) {
 	if !r.privateEnabled {
 		return 0, nil
 	}
@@ -77,7 +79,7 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 			previousTimestamp = previous.lastTimestamp
 			sameSecond = item.LastTimestamp == previousTimestamp
 		}
-		if r.db.directQueryEnabled && !refreshed {
+		if r.db.DirectQueryEnabled && !refreshed {
 			s, err := r.db.Snapshot(false, nil, false, true)
 			if err != nil {
 				return total, err
@@ -85,8 +87,8 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 			snap = s
 			refreshed = true
 		}
-		var resolved *ResolvedPrivate
-		var events []*Event
+		var resolved *store.ResolvedPrivate
+		var events []*store.Event
 		err := catchErr(func() error {
 			var err error
 			resolved, err = r.db.V310ResolvePrivate(username, snap)
@@ -142,7 +144,7 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 			pyrt.Log(fmt.Sprintf("[v3.10-private] peer=%s chat=%s reply_suppressed=yes reason=%s", pyrt.Repr(username), pyrt.Repr(resolved.ChatName), resolved.SendSafeReason))
 			continue
 		}
-		var incoming []*Event
+		var incoming []*store.Event
 		for _, ev := range events {
 			if ev.SenderUsername != username {
 				continue
