@@ -55,12 +55,16 @@ func (pw *PrivateWorker) handle(ev *Event) error {
 	if ev.SenderUsername != pw.peerWxid {
 		return nil
 	}
+	// The labels are taken before the gate, as Python reads them on entry.
+	t := &privateTurn{ev: ev, name: pw.name(), peer: repr(pw.peerWxid)}
 	if done, err := pw.gateTurn(ev); done || err != nil {
 		return err
 	}
-	t := pw.classifyTurn(ev)
+	pw.classifyText(t)
 	stages := []func(*privateTurn) (bool, error){
-		pw.turnExplicitImagegen,
+		pw.turnExplicitPrompt,
+		pw.turnClassifyMedia,
+		pw.turnStandaloneImagegen,
 		pw.turnTrackRecentImage,
 		pw.turnPrepareInput,
 		pw.turnRouteMedia,
@@ -99,38 +103,49 @@ func (pw *PrivateWorker) gateTurn(ev *Event) (bool, error) {
 	return false, nil
 }
 
-// classifyTurn reads what kind of message this is.
-func (pw *PrivateWorker) classifyTurn(ev *Event) *privateTurn {
-	t := &privateTurn{ev: ev, name: pw.name(), peer: repr(pw.peerWxid)}
+// classifyText reads the message text, its quote and any "生成图片：" prompt.
+func (pw *PrivateWorker) classifyText(t *privateTurn) {
+	ev := t.ev
 	t.currentText = privateCurrentText(ev)
 	t.quoteMeta = v37ParseQuotePayload(ev.RawContent)
 	t.explicitPrompt, t.explicitImagegen = imageGenExplicitPrompt(t.currentText, ev.BotDisplayName, pw.botWxid)
+}
+
+// turnExplicitPrompt answers an empty "生成图片：" at once, and records
+// whether a quoted message must provide the reference image.
+func (pw *PrivateWorker) turnExplicitPrompt(t *privateTurn) (bool, error) {
+	if !t.explicitImagegen {
+		return false, nil
+	}
+	if t.explicitPrompt == "" {
+		return true, pw.sendNotice("请在“生成图片：”后面写上你想生成或修改的内容。")
+	}
+	t.ev.Set("_v3153_explicit_imagegen_prompt", t.explicitPrompt)
+	var referType int64
+	if t.quoteMeta != nil {
+		referType = t.quoteMeta.ReferType
+	}
+	t.referenceExpected = referType == 3 || referType == 47
+	if referType == 49 && t.quoteMeta != nil {
+		t.referenceExpected = quotedIsEmoticon(t.quoteMeta)
+	}
+	return false, nil
+}
+
+// turnClassifyMedia reads what kind of media the message carries.
+func (pw *PrivateWorker) turnClassifyMedia(t *privateTurn) (bool, error) {
+	ev := t.ev
 	t.directImage = privateIsImage(ev)
 	t.directEmoticon = isEmoticonEvent(ev)
 	t.directVoice = ev.LocalType == 34
 	t.ordinaryText = ev.LocalType == 1 && t.currentText != ""
 	t.appType, t.appDetail = pw.appDetail(ev)
-	return t
+	return false, nil
 }
 
-// turnExplicitImagegen handles "生成图片：…" without a quote, and records
-// whether a quoted message must provide the reference image.
-func (pw *PrivateWorker) turnExplicitImagegen(t *privateTurn) (bool, error) {
+// turnStandaloneImagegen handles "生成图片：…" without a quote.
+func (pw *PrivateWorker) turnStandaloneImagegen(t *privateTurn) (bool, error) {
 	ev := t.ev
-	if t.explicitImagegen {
-		if t.explicitPrompt == "" {
-			return true, pw.sendNotice("请在“生成图片：”后面写上你想生成或修改的内容。")
-		}
-		ev.Set("_v3153_explicit_imagegen_prompt", t.explicitPrompt)
-		var referType int64
-		if t.quoteMeta != nil {
-			referType = t.quoteMeta.ReferType
-		}
-		t.referenceExpected = referType == 3 || referType == 47
-		if referType == 49 && t.quoteMeta != nil {
-			t.referenceExpected = quotedIsEmoticon(t.quoteMeta)
-		}
-	}
 	if !t.explicitImagegen || t.quoteMeta != nil {
 		return false, nil
 	}
@@ -540,7 +555,9 @@ func (pw *PrivateWorker) turnDeliver(t *privateTurn) (bool, error) {
 		if len(chunks) == 0 {
 			return true, newErr("RuntimeError", "Agent Reach reply became empty before private send")
 		}
-		sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), prefixedChunks(chunks), pw.isCurrent)
+		// Chunks are prefixed before the chat name is read, as in Python.
+		finals := prefixedChunks(chunks)
+		sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), finals, pw.isCurrent)
 		if err != nil || !ok {
 			return true, err
 		}
@@ -555,7 +572,9 @@ func (pw *PrivateWorker) turnDeliver(t *privateTurn) (bool, error) {
 	if len(chunks) == 0 {
 		return true, newErr("RuntimeError", "private formal reply became empty before send")
 	}
-	sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), prefixedChunks(chunks), pw.isCurrent)
+	// Chunks are prefixed before the chat name is read, as in Python.
+	finals := prefixedChunks(chunks)
+	sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), finals, pw.isCurrent)
 	if err != nil {
 		return true, err
 	}
