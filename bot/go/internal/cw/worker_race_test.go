@@ -5,6 +5,10 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // TestPersonalityPersistRace changes the personality while other goroutines
@@ -22,8 +26,8 @@ func TestPersonalityPersistRace(t *testing.T) {
 	oldLoops := startWorkerLoops
 	startWorkerLoops = false
 	defer func() { startWorkerLoops = oldLoops }()
-	cfg := GroupCfg{"name": "测试群A", "enabled": true, "chat_username": "20000000001@chatroom", "personality": "原人格"}
-	resolved := &ResolvedGroup{ChatName: "测试群A", ChatUsername: "20000000001@chatroom", TableName: "Msg_demo", GroupCfg: cfg}
+	cfg := pyrt.GroupCfg{"name": "测试群A", "enabled": true, "chat_username": "20000000001@chatroom", "personality": "原人格"}
+	resolved := &store.ResolvedGroup{ChatName: "测试群A", ChatUsername: "20000000001@chatroom", TableName: "Msg_demo", GroupCfg: cfg}
 	w := NewGroupWorker(resolved, nil, nil, "wxid_demo_bot", "wxid_demo_owner")
 	defer w.setStopped()
 
@@ -40,7 +44,7 @@ func TestPersonalityPersistRace(t *testing.T) {
 				default:
 				}
 				_ = w.cfg()["muted"]
-				_ = copyMap(w.cfg())
+				_ = pyrt.CopyMap(w.cfg())
 				_ = resolved.GroupCfg["personality"] // the runtime's copy
 			}
 		}()
@@ -53,10 +57,10 @@ func TestPersonalityPersistRace(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	if got := cfgString(w.cfg(), "personality"); got != "新人格" {
+	if got := pyrt.CfgString(w.cfg(), "personality"); got != "新人格" {
 		t.Fatalf("personality = %q", got)
 	}
-	if got := cfgString(w.cfg(), "default_personality"); got != "原人格" {
+	if got := pyrt.CfgString(w.cfg(), "default_personality"); got != "原人格" {
 		t.Fatalf("default_personality = %q", got)
 	}
 }

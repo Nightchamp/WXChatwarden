@@ -13,6 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -24,7 +28,7 @@ var (
 	ojSafeFile               = pyre.MustCompile(`[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z`)
 	ojMaxFileBytes     int64 = 20 * 1024 * 1024
 	ojIdentifier             = pyre.MustCompile(`owner-[a-f0-9]{32}\Z`)
-	ojTerminal               = strSet("succeeded", "failed", "interrupted")
+	ojTerminal               = pyrt.StrSet("succeeded", "failed", "interrupted")
 	ojInterval               = 3 * time.Second
 	ojLock             sync.Mutex
 	ojStarted          bool
@@ -76,7 +80,7 @@ func ownerJobsUnregisterGroupWorker(w OwnerGroupWorker) {
 
 func ojFile(rid string) (string, error) {
 	if ojIdentifier.FullMatch(rid) == nil {
-		return "", newErr("ValueError", "invalid owner task id")
+		return "", pyrt.NewErr("ValueError", "invalid owner task id")
 	}
 	return filepath.Join(OWNER_OUTBOX, rid+".json"), nil
 }
@@ -152,7 +156,7 @@ func ojLoad() {
 		delivery := ojStr(item, "delivery")
 		scope := ojStr(item, "scope")
 		if ojStr(item, "request_id") != rid || (scope != "group" && scope != "private") ||
-			!strSet("pending", "sending", "sent", "uncertain")[delivery] {
+			!pyrt.StrSet("pending", "sending", "sent", "uncertain")[delivery] {
 			continue
 		}
 		// A pre-crash send attempt may have reached WeChat; never duplicate
@@ -181,12 +185,12 @@ func ownerJobsEnsureStarted() {
 	ojLoad()
 	go ojMonitor()
 	ojStarted = true
-	log(fmt.Sprintf("[wechat-owner-async] delivery_monitor=ready retained=%d", len(ojOutstanding)))
+	pyrt.Log(fmt.Sprintf("[wechat-owner-async] delivery_monitor=ready retained=%d", len(ojOutstanding)))
 }
 
 // ownerJobsSubmit is owner_jobs.submit. An empty string with ok=false is
 // Python's None (a duplicate ACK is suppressed).
-func ownerJobsSubmit(ev *Event, instruction, chatName string, privateChat bool, context []OwnerContextItem) (string, bool, error) {
+func ownerJobsSubmit(ev *store.Event, instruction, chatName string, privateChat bool, context []OwnerContextItem) (string, bool, error) {
 	owner := ownerWxid()
 	if !verifiedOwnerEvent(ev, owner, privateChat) {
 		return "", false, llmErr("owner_not_verified")
@@ -198,7 +202,7 @@ func ownerJobsSubmit(ev *Event, instruction, chatName string, privateChat bool, 
 	if err != nil {
 		return "", false, err
 	}
-	rid := pyStr(accepted["request_id"])
+	rid := pyrt.PyStr(accepted["request_id"])
 	target, err := ojFile(rid)
 	if err != nil {
 		return "", false, err
@@ -219,7 +223,7 @@ func ownerJobsSubmit(ev *Event, instruction, chatName string, privateChat bool, 
 			Set("scope", scope).
 			Set("chat", chatName).
 			Set("delivery", "pending").
-			Set("started_at", pyjson.Float(now())).
+			Set("started_at", pyjson.Float(pyrt.Now())).
 			Set("last_notice", 0).
 			Set("last_notice_tool_count", 0).
 			Set("ack_claimed", false)
@@ -229,7 +233,7 @@ func ownerJobsSubmit(ev *Event, instruction, chatName string, privateChat bool, 
 		}
 		ojPut(rid, item)
 	}
-	if v, _ := item.Get("ack_claimed"); truthy(v) {
+	if v, _ := item.Get("ack_claimed"); pyrt.Truthy(v) {
 		ojLock.Unlock()
 		return "", false, nil
 	}
@@ -282,13 +286,13 @@ func ojStop(instruction, chatName string, privateChat bool) string {
 	state, err := ownerCancel(rid)
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log("[wechat-owner-async] cancel_failed=" + e.Kind)
+			pyrt.Log("[wechat-owner-async] cancel_failed=" + e.Kind)
 			return "停止管理员任务 #" + pystr.Tail(rid, 6) + " 的请求没有发送成功，请稍后再试。"
 		}
-		log("[wechat-owner-async] cancel_failed=" + errName(err))
+		pyrt.Log("[wechat-owner-async] cancel_failed=" + pyrt.ErrName(err))
 		return "停止管理员任务 #" + pystr.Tail(rid, 6) + " 的请求没有发送成功，请稍后再试。"
 	}
-	log("[wechat-owner-async] cancel_requested=yes state=" + pyStrAny(state["state"]))
+	pyrt.Log("[wechat-owner-async] cancel_requested=yes state=" + pyStrAny(state["state"]))
 	if state["state"] == "succeeded" {
 		return "管理员任务 #" + pystr.Tail(rid, 6) + " 已经完成，结果马上发出。"
 	}
@@ -320,7 +324,7 @@ func ojClaim(rid string, terminal bool) *pyjson.Object {
 		if err := ojSave(item); err != nil {
 			// Python's _save raises here and nothing is sent; the record
 			// stays "sending" in memory so this process never sends it.
-			log("[wechat-owner-async] claim_save_failed=" + errName(err))
+			pyrt.Log("[wechat-owner-async] claim_save_failed=" + pyrt.ErrName(err))
 			return nil
 		}
 	}
@@ -342,12 +346,12 @@ func ojDelivered(rid string) {
 func ojDeliver(item *pyjson.Object, message string) error {
 	chat := ojStr(item, "chat")
 	if chat == "" || pystr.Len(chat) > 160 {
-		return newErr("ValueError", "invalid delivery chat")
+		return pyrt.NewErr("ValueError", "invalid delivery chat")
 	}
 	prefix := BOT_PREFIX
 	chunks := splitFormalReply(message)
 	if len(chunks) == 0 {
-		return newErr("ValueError", "empty owner final")
+		return pyrt.NewErr("ValueError", "empty owner final")
 	}
 	outgoing := make([]string, len(chunks))
 	for i, part := range chunks {
@@ -386,8 +390,8 @@ func ojDeliver(item *pyjson.Object, message string) error {
 func ojProgress(item *pyjson.Object, state map[string]any) {
 	rid := ojStr(item, "request_id")
 	startedV, _ := item.Get("started_at")
-	started, _ := num(startedV)
-	elapsed := maxF(0, now()-started)
+	started, _ := pyrt.Num(startedV)
+	elapsed := pyrt.MaxF(0, pyrt.Now()-started)
 	milestone := 0
 	if elapsed >= float64(ojFirstNoticeS) {
 		milestone = ojFirstNoticeS
@@ -396,27 +400,27 @@ func ojProgress(item *pyjson.Object, state map[string]any) {
 		milestone = int(elapsed/float64(ojNoticeEveryS)) * ojNoticeEveryS
 	}
 	lastV, _ := item.Get("last_notice")
-	last, _ := num(lastV)
+	last, _ := pyrt.Num(lastV)
 	if milestone == 0 || last >= float64(milestone) {
 		return
 	}
 	toolCount := int64(0)
-	if truthy(state["tool_count"]) {
-		toolCount, _ = pyInt(state["tool_count"])
+	if pyrt.Truthy(state["tool_count"]) {
+		toolCount, _ = pyrt.PyInt(state["tool_count"])
 	}
 	phase := ""
-	if truthy(state["phase"]) {
-		phase = pyStr(state["phase"])
+	if pyrt.Truthy(state["phase"]) {
+		phase = pyrt.PyStr(state["phase"])
 	}
 	lastToolV, _ := item.Get("last_notice_tool_count")
-	lastTool, _ := num(lastToolV)
+	lastTool, _ := pyrt.Num(lastToolV)
 	if float64(toolCount) <= lastTool && phase == "starting" {
 		return
 	}
-	minutes := maxI(1, int(elapsed/60))
+	minutes := pyrt.MaxI(1, int(elapsed/60))
 	step := ""
-	if truthy(state["last_tool"]) {
-		step = ojToolLabels[pyStr(state["last_tool"])]
+	if pyrt.Truthy(state["last_tool"]) {
+		step = ojToolLabels[pyrt.PyStr(state["last_tool"])]
 	}
 	status := "仍在处理中"
 	switch phase {
@@ -436,7 +440,7 @@ func ojProgress(item *pyjson.Object, state map[string]any) {
 	}
 	msg += "停止任务 #" + pystr.Tail(rid, 6) + "」。"
 	if err := ojDeliver(item, msg); err != nil {
-		log("[wechat-owner-async] progress_delivery_failed=" + errName(err))
+		pyrt.Log("[wechat-owner-async] progress_delivery_failed=" + pyrt.ErrName(err))
 		return
 	}
 	ojLock.Lock()
@@ -531,7 +535,7 @@ func ojDeliverFiles(item *pyjson.Object, files []ojTaskFile) {
 		states.Set(name, "sending")
 		// durable before the only UI attempt for this file
 		if err := ojSave(record); err != nil {
-			log("[wechat-owner-files] save_failed=" + errName(err) + " remaining=skipped")
+			pyrt.Log("[wechat-owner-files] save_failed=" + pyrt.ErrName(err) + " remaining=skipped")
 			return
 		}
 		upload, err := ojSendOneFile(item, name)
@@ -542,13 +546,13 @@ func ojDeliverFiles(item *pyjson.Object, files []ojTaskFile) {
 			result = "uncertain"
 		case err != nil:
 			result = "failed"
-			log("[wechat-owner-files] send_failed=" + errName(err))
+			pyrt.Log("[wechat-owner-files] send_failed=" + pyrt.ErrName(err))
 		case upload == "failed":
 			result = "upload_failed"
 		}
 		states.Set(name, result)
 		if err := ojSave(record); err != nil {
-			log("[wechat-owner-files] save_failed=" + errName(err) + " remaining=skipped")
+			pyrt.Log("[wechat-owner-files] save_failed=" + pyrt.ErrName(err) + " remaining=skipped")
 			return
 		}
 		switch result {
@@ -560,18 +564,18 @@ func ojDeliverFiles(item *pyjson.Object, files []ojTaskFile) {
 			problems = append(problems, name+" 未能发送")
 		}
 	}
-	log(fmt.Sprintf("[wechat-owner-files] task=%s files=%d problems=%d", pystr.Tail(rid, 6), len(files), len(problems)))
+	pyrt.Log(fmt.Sprintf("[wechat-owner-files] task=%s files=%d problems=%d", pystr.Tail(rid, 6), len(files), len(problems)))
 	if len(problems) > 0 {
 		if err := ojDeliver(item, "管理员任务 #"+pystr.Tail(rid, 6)+" 的附件："+strings.Join(problems, "；")+"。"); err != nil {
-			log("[wechat-owner-files] notice_failed=" + errName(err))
+			pyrt.Log("[wechat-owner-files] notice_failed=" + pyrt.ErrName(err))
 		}
 	}
 }
 
 func ojFailureText(rid string, task map[string]any) string {
 	errText := "执行失败"
-	if truthy(task["error"]) {
-		errText = pyStr(task["error"])
+	if pyrt.Truthy(task["error"]) {
+		errText = pyrt.PyStr(task["error"])
 	}
 	errText = pystr.Head(errText, 45)
 	count := ""
@@ -608,7 +612,7 @@ func ojFinish(item *pyjson.Object, task map[string]any) {
 	var text string
 	switch state {
 	case "succeeded":
-		answer := pyStr(task["text"])
+		answer := pyrt.PyStr(task["text"])
 		if task["stopped"] == true {
 			text = "管理员任务 #" + pystr.Tail(rid, 6) + " 已按你的指令停止，停止前的情况：\n" + answer
 		} else {
@@ -634,11 +638,11 @@ func ojFinish(item *pyjson.Object, task map[string]any) {
 		// WeChat send may have happened before an unconfirmed
 		// acknowledgement. Keep 'sending'; on restart it becomes
 		// 'uncertain', never replayed.
-		log("[wechat-owner-async] final_delivery_uncertain=" + errName(err))
+		pyrt.Log("[wechat-owner-async] final_delivery_uncertain=" + pyrt.ErrName(err))
 		return
 	}
 	ojDelivered(rid)
-	log("[wechat-owner-async] task_completed=yes state=" + pyStrAny(state) +
+	pyrt.Log("[wechat-owner-async] task_completed=yes state=" + pyStrAny(state) +
 		" duration_ms=" + pyStrAny(task["duration_ms"]) + " tools=" + pyStrAny(task["tool_count"]))
 	if len(files) > 0 {
 		ojDeliverFiles(item, files)
@@ -663,17 +667,17 @@ func ojMonitor() {
 			if err != nil {
 				if e, ok := asLLMError(err); ok {
 					if e.Kind != "owner_status_transport" && e.Kind != "owner_status_http" {
-						log("[wechat-owner-async] status_error=" + e.Kind)
+						pyrt.Log("[wechat-owner-async] status_error=" + e.Kind)
 					}
 				} else {
-					log("[wechat-owner-async] status_error=" + errName(err))
+					pyrt.Log("[wechat-owner-async] status_error=" + pyrt.ErrName(err))
 				}
 				continue
 			}
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						log(fmt.Sprintf("[wechat-owner-async] monitor_error=RuntimeError: %v", r))
+						pyrt.Log(fmt.Sprintf("[wechat-owner-async] monitor_error=RuntimeError: %v", r))
 					}
 				}()
 				if st, _ := state["state"].(string); ojTerminal[st] {

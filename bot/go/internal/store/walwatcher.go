@@ -1,6 +1,6 @@
 // Port of bot/chatwarden/wal_watcher.py: a small Linux inotify watcher that
 // only wakes the DB-native parser. It never copies or archives data.
-package cw
+package store
 
 import (
 	"os"
@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 const (
@@ -40,7 +42,7 @@ type inotifyHandle interface {
 	close()
 }
 
-func normaliseRelKey(value string) string {
+func NormaliseRelKey(value string) string {
 	return strings.TrimLeft(strings.ReplaceAll(value, `\`, "/"), "./")
 }
 
@@ -65,12 +67,12 @@ type WalChangeWatcher struct {
 
 func NewWalChangeWatcher(dbDir string, relKeys []string, settle float64) *WalChangeWatcher {
 	w := &WalChangeWatcher{
-		DBDir: filepath.Clean(dbDir), SettleSeconds: maxF(0, settle), RelKeys: map[string]bool{},
+		DBDir: filepath.Clean(dbDir), SettleSeconds: pyrt.MaxF(0, settle), RelKeys: map[string]bool{},
 		watchByDir: map[string]int{}, dirByWatch: map[int]string{}, stamps: map[string][5]walStamp{},
 	}
 	h, err := newInotify()
 	if err != nil {
-		w.Error = errName(err) + ": " + err.Error()
+		w.Error = pyrt.ErrName(err) + ": " + err.Error()
 		return w
 	}
 	w.h = h
@@ -127,7 +129,7 @@ func (w *WalChangeWatcher) stamp(relKey string) [5]walStamp {
 
 func (w *WalChangeWatcher) UpdateRelKeys(relKeys []string) {
 	for _, rk := range relKeys {
-		norm := normaliseRelKey(rk)
+		norm := NormaliseRelKey(rk)
 		if norm == "" {
 			continue
 		}
@@ -137,7 +139,7 @@ func (w *WalChangeWatcher) UpdateRelKeys(relKeys []string) {
 		}
 		if w.Available() {
 			if err := w.addDir(filepath.Join(w.DBDir, filepath.FromSlash(path.Dir(norm)))); err != nil {
-				w.Error = errName(err) + ": " + err.Error()
+				w.Error = pyrt.ErrName(err) + ": " + err.Error()
 				w.ForceFullScan = true
 			}
 		}
@@ -145,7 +147,7 @@ func (w *WalChangeWatcher) UpdateRelKeys(relKeys []string) {
 	// A newly created numeric shard can appear between key refreshes.
 	if w.Available() {
 		if err := w.addDir(filepath.Join(w.DBDir, "message")); err != nil {
-			w.Error = errName(err) + ": " + err.Error()
+			w.Error = pyrt.ErrName(err) + ": " + err.Error()
 			w.ForceFullScan = true
 		}
 	}
@@ -176,7 +178,7 @@ func (w *WalChangeWatcher) relKeyForEvent(dir, name string) string {
 	if err != nil || parent == ".." || strings.HasPrefix(parent, ".."+string(filepath.Separator)) {
 		return ""
 	}
-	rel := normaliseRelKey(filepath.ToSlash(filepath.Join(parent, name)))
+	rel := NormaliseRelKey(filepath.ToSlash(filepath.Join(parent, name)))
 	if w.RelKeys[rel] {
 		return rel
 	}
@@ -194,7 +196,7 @@ func (w *WalChangeWatcher) drain() map[string]bool {
 	for {
 		events, err := w.h.read()
 		if err != nil {
-			w.Error = errName(err) + ": " + err.Error()
+			w.Error = pyrt.ErrName(err) + ": " + err.Error()
 			w.ForceFullScan = true
 			w.Close()
 			break
@@ -247,7 +249,7 @@ func (w *WalChangeWatcher) ScanForChanges() map[string]bool {
 
 // Wait blocks up to timeout seconds and returns the changed rel keys.
 func (w *WalChangeWatcher) Wait(timeout float64) map[string]bool {
-	timeout = maxF(0, timeout)
+	timeout = pyrt.MaxF(0, timeout)
 	d := time.Duration(timeout * float64(time.Second))
 	if !w.Available() {
 		if timeout > 0 {

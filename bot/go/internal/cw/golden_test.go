@@ -11,6 +11,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // goldenCase is one call recorded by tools/golden/gen_pure.py.
@@ -71,7 +75,7 @@ func errResult(err error) (any, string) {
 	if e, ok := err.(*MemoryDocError); ok {
 		return nil, "MemoryDocError:" + e.Kind
 	}
-	return nil, errName(err)
+	return nil, pyrt.ErrName(err)
 }
 
 func toStrMap(v any) map[string]string {
@@ -194,9 +198,9 @@ var goldenFns = map[string]func(a []any) (any, string){
 		}
 		return t.Format("2006-01-02T15:04:05-07:00"), ""
 	},
-	"format_msg_type": func(a []any) (any, string) { return formatMsgType(gi(a, 0)), "" },
+	"format_msg_type": func(a []any) (any, string) { return store.FormatMsgType(gi(a, 0)), "" },
 	"split_type": func(a []any) (any, string) {
-		x, y := splitType(gi(a, 0))
+		x, y := store.SplitType(gi(a, 0))
 		return []int64{x, y}, ""
 	},
 	"md.parse_doc/member": func(a []any) (any, string) {
@@ -264,7 +268,7 @@ var goldenFns = map[string]func(a []any) (any, string){
 
 func init() {
 	goldenFns["emo._parse_meta"] = func(a []any) (any, string) {
-		m, err := parseEmoticonMeta(&Event{LocalType: gi(a, 0), RawContent: gs(a, 1)})
+		m, err := parseEmoticonMeta(&store.Event{LocalType: gi(a, 0), RawContent: gs(a, 1)})
 		if err != nil {
 			return nil, "RuntimeError"
 		}
@@ -277,7 +281,7 @@ func init() {
 	goldenFns["emo.b64loose"] = func(a []any) (any, string) {
 		out, err := pyB64DecodeLoose(gs(a, 0) + "===")
 		if err != nil {
-			return nil, errName(err)
+			return nil, pyrt.ErrName(err)
 		}
 		return hex.EncodeToString(out), ""
 	}
@@ -320,7 +324,7 @@ func normJSON(t *testing.T, v any) any {
 }
 
 func TestGoldenPure(t *testing.T) {
-	time.Local = mustZone("Asia/Shanghai")
+	time.Local = pyrt.MustZone("Asia/Shanghai")
 	f, err := os.Open("testdata/golden_pure.json.gz")
 	if err != nil {
 		t.Fatal(err)

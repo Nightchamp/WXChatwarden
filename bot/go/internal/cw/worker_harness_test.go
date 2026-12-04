@@ -6,6 +6,10 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // The worker harness drives GroupWorker/PrivateWorker synchronously, as
@@ -30,16 +34,16 @@ type syncDispatcher struct {
 
 func (d *syncDispatcher) Submit(job *ReplyJob) (bool, error) {
 	if job.QueuedAt == 0 {
-		job.QueuedAt = monotonic()
+		job.QueuedAt = pyrt.Monotonic()
 	}
-	log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s job_wait=%.2fs started=yes",
-		repr(d.name), job.LocalID, job.Lane, maxF(0, *d.clock-job.QueuedAt)))
+	pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s job_wait=%.2fs started=yes",
+		pyrt.Repr(d.name), job.LocalID, job.Lane, pyrt.MaxF(0, *d.clock-job.QueuedAt)))
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				err := panicErr(r)
-				log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s uncaught=%s: %s",
-					repr(d.name), job.LocalID, job.Lane, errName(err), err.Error()))
+				err := pyrt.PanicErr(r)
+				pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s uncaught=%s: %s",
+					pyrt.Repr(d.name), job.LocalID, job.Lane, pyrt.ErrName(err), err.Error()))
 			}
 		}()
 		job.Run(func() bool { return true })
@@ -48,9 +52,9 @@ func (d *syncDispatcher) Submit(job *ReplyJob) (bool, error) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					err := panicErr(r)
-					log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d cleanup_error=%s: %s",
-						repr(d.name), job.LocalID, errName(err), err.Error()))
+					err := pyrt.PanicErr(r)
+					pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d cleanup_error=%s: %s",
+						pyrt.Repr(d.name), job.LocalID, pyrt.ErrName(err), err.Error()))
 				}
 			}()
 			job.Cleanup()
@@ -122,16 +126,16 @@ func (h *workerHarness) group(name string) *GroupWorker {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	var cfg GroupCfg
+	var cfg pyrt.GroupCfg
 	for _, c := range groups {
-		if cfgString(c, "name") == name {
+		if pyrt.CfgString(c, "name") == name {
 			cfg = c
 		}
 	}
 	if cfg == nil {
 		h.t.Fatalf("no group %s", name)
 	}
-	w := NewGroupWorker(&ResolvedGroup{ChatName: name, ChatUsername: cfgString(cfg, "chat_username"),
+	w := NewGroupWorker(&store.ResolvedGroup{ChatName: name, ChatUsername: pyrt.CfgString(cfg, "chat_username"),
 		TableName: "Msg_demo", GroupCfg: cfg}, nil, nil, "wxid_demo_bot", "wxid_demo_owner")
 	h.groups[name] = w
 	return w
@@ -141,17 +145,17 @@ func (h *workerHarness) private(peer, display string) *PrivateWorker {
 	if pw := h.privates[peer]; pw != nil {
 		return pw
 	}
-	pw := NewPrivateWorker(&ResolvedPrivate{ChatName: display, ChatUsername: peer, TableName: "Msg_private", SendSafe: true},
+	pw := NewPrivateWorker(&store.ResolvedPrivate{ChatName: display, ChatUsername: peer, TableName: "Msg_private", SendSafe: true},
 		nil, nil, "wxid_demo_bot")
 	h.privates[peer] = pw
 	return pw
 }
 
 // event mirrors make_event in gen_scenarios.py.
-func (h *workerHarness) event(cfg GroupCfg, m map[string]any) *Event {
-	ev := &Event{
-		ChatName: cfgString(cfg, "name"), ChatUsername: cfgString(cfg, "chat_username"),
-		ChatDisplayName: cfgString(cfg, "name"), TableName: "Msg_demo", SourceDB: "message/message_0.db",
+func (h *workerHarness) event(cfg pyrt.GroupCfg, m map[string]any) *store.Event {
+	ev := &store.Event{
+		ChatName: pyrt.CfgString(cfg, "name"), ChatUsername: pyrt.CfgString(cfg, "chat_username"),
+		ChatDisplayName: pyrt.CfgString(cfg, "name"), TableName: "Msg_demo", SourceDB: "message/message_0.db",
 		LocalType: 1, Timestamp: int64(*h.clockT), BotDisplayName: "机器人",
 		MentionedWxids: []string{},
 	}
@@ -242,11 +246,11 @@ func (h *workerHarness) fire() {
 	}
 }
 
-func (h *workerHarness) privateDispatch(pw *PrivateWorker, ev *Event) {
+func (h *workerHarness) privateDispatch(pw *PrivateWorker, ev *store.Event) {
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = panicErr(r)
+				err = pyrt.PanicErr(r)
 			}
 		}()
 		return pw.handle(ev)
@@ -256,10 +260,10 @@ func (h *workerHarness) privateDispatch(pw *PrivateWorker, ev *Event) {
 	}
 	var ve *VisionGenerationError
 	if asErr(err, &ve) {
-		log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=skipped", repr(pw.ChatName())))
+		pyrt.Log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=skipped", pyrt.Repr(pw.ChatName())))
 		return
 	}
-	log(fmt.Sprintf("[v3.10-private] chat=%s worker_error=%s: %s", repr(pw.ChatName()), errName(err), err.Error()))
+	pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s worker_error=%s: %s", pyrt.Repr(pw.ChatName()), pyrt.ErrName(err), err.Error()))
 }
 
 func asErr[T error](err error, target *T) bool { return errors.As(err, target) }

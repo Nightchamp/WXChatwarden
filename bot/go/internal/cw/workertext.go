@@ -5,6 +5,10 @@ package cw
 import (
 	"strings"
 
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -160,7 +164,7 @@ func _v3172_profile_request(text string) (string, bool) {
 
 func lstripChars(s, chars string) string { return strings.TrimLeft(s, chars) }
 
-func _v3161_structured_own_mention_body(ev *Event, botWxid, text string) string {
+func _v3161_structured_own_mention_body(ev *store.Event, botWxid, text string) string {
 	value := text
 	own := pystr.Strip(botWxid)
 	found := false
@@ -249,7 +253,7 @@ func _v3211_burst_image_ask(residue string) bool {
 
 func _v3100_clean_newcomer_names(values []string) []string {
 	out := []string{}
-	seen := set{}
+	seen := pyrt.Set{}
 	for _, v := range values {
 		name := pystr.Strip(v)
 		if name == "" || name == "你" || name == "我" || seen[name] {
@@ -304,21 +308,21 @@ type ImageRef struct {
 
 // PendingTrigger is a text trigger waiting for the sender's next image.
 type PendingTrigger struct {
-	Event   *Event
+	Event   *store.Event
 	Created float64
 }
 
 // FormalReplyWork is one immutable formal reply job.
 type FormalReplyWork struct {
 	Generation        int64
-	Event             *Event
+	Event             *store.Event
 	ImagePath         string
 	ProviderPrompt    string
 	Sender            string
 	HasSender         bool
 	Display           string
 	LegacySender      string
-	GroupCfg          GroupCfg
+	GroupCfg          pyrt.GroupCfg
 	ContextSnapshot   *ContextSnapshot
 	QueuedAt          float64
 	ImageLocalID      int64

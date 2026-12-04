@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 )
 
@@ -117,11 +119,11 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	entry := queue[0].(map[string]any)
 	g.llm[kind] = queue[1:]
 	if status, ok := entry["status"].(float64); ok {
-		send(int(status), map[string]any{"error": map[string]any{"kind": orAny(entry["kind"], "upstream")}})
+		send(int(status), map[string]any{"error": map[string]any{"kind": pyrt.OrAny(entry["kind"], "upstream")}})
 		return
 	}
-	turn := orAny(entry["session_turn"], 1.0)
-	text := orAny(entry["text"], "")
+	turn := pyrt.OrAny(entry["session_turn"], 1.0)
+	text := pyrt.OrAny(entry["text"], "")
 	if _, ok := entry["text"]; ok {
 		text = entry["text"]
 	}
@@ -139,7 +141,7 @@ func (g *fakeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func dumpStateDB(t *testing.T, path string) map[string][]map[string]any {
-	db, err := sql.Open("sqlite", sqliteDSN(path, 5000, true))
+	db, err := sql.Open("sqlite", pyrt.SqliteDSN(path, 5000, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,13 +260,13 @@ func runScenario(t *testing.T, sc scenarioFile) scenarioResult {
 	defer func() { LLM_ENDPOINT, LLM_ADMIN_BASE, LLM_KEY_FILE = oldEndpoint, oldAdmin, oldKey }()
 
 	clockT, mono := scenarioFrozenTime, scenarioMonoStart
-	oldNow := now
-	now = func() float64 { return clockT }
-	defer func() { now = oldNow }()
+	oldNow := pyrt.Now
+	pyrt.Now = func() float64 { return clockT }
+	defer func() { pyrt.Now = oldNow }()
 	if sc.WorkerMode {
-		oldMono := monotonic
-		monotonic = func() float64 { return mono }
-		defer func() { monotonic = oldMono }()
+		oldMono := pyrt.Monotonic
+		pyrt.Monotonic = func() float64 { return mono }
+		defer func() { pyrt.Monotonic = oldMono }()
 		t.Setenv("CW_V392_STATE_DB", DB_FILE)
 	}
 	oldImageKey := IMAGE_GEN_KEY_FILE
@@ -273,11 +275,11 @@ func runScenario(t *testing.T, sc scenarioFile) scenarioResult {
 	t.Setenv("CW_DECISION_SHADOW", "0")
 	t.Setenv("CW_MEMORY_DOCS_SCHEDULER", "0")
 	var logBuf strings.Builder
-	oldOut := logOutput
-	logOutput = func(line string) { logBuf.WriteString(line) }
-	defer func() { logOutput = oldOut }()
+	oldOut := pyrt.LogOutput
+	pyrt.LogOutput = func(line string) { logBuf.WriteString(line) }
+	defer func() { pyrt.LogOutput = oldOut }()
 
-	workers := strSet(sc.Workers...)
+	workers := pyrt.StrSet(sc.Workers...)
 	var replies []string
 	settings := NewOwnerSettings(func(s string) { replies = append(replies, s) },
 		func(name string) OwnerSettingsWorker {
@@ -322,8 +324,8 @@ func runScenario(t *testing.T, sc scenarioFile) scenarioResult {
 			evMap := step["event"].(map[string]any)
 			peer := evMap["sender_username"].(string)
 			display, _ := step["display"].(string)
-			pw := h.private(peer, orStr(display, peer))
-			ev := h.event(GroupCfg{"name": pw.ChatName(), "chat_username": peer}, evMap)
+			pw := h.private(peer, pyrt.OrStr(display, peer))
+			ev := h.event(pyrt.GroupCfg{"name": pw.ChatName(), "chat_username": peer}, evMap)
 			h.privateDispatch(pw, ev)
 		case "fire":
 			h.fire()
@@ -382,7 +384,7 @@ func diffLines(want, got []string) string {
 }
 
 func TestScenarios(t *testing.T) {
-	time.Local = mustZone("Asia/Shanghai")
+	time.Local = pyrt.MustZone("Asia/Shanghai")
 	raw, err := os.ReadFile("testdata/scenarios.json")
 	if err != nil {
 		t.Fatal(err)

@@ -1,10 +1,14 @@
-package cw
+package store
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // failingBackend is a plain store whose error-aware calls fail, as a
@@ -34,7 +38,7 @@ func (f *failingBackend) PathWithStatusErr(relKey string) (string, bool, string,
 func TestSnapshotBackendFailure(t *testing.T) {
 	store := filepath.Join(t.TempDir(), "wxid_demo_bot", "db_storage")
 	os.MkdirAll(filepath.Join(store, "message"), 0o755)
-	conn, err := openSQLite(filepath.Join(store, "message", "message_0.db"))
+	conn, err := pyrt.OpenSQLite(filepath.Join(store, "message", "message_0.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +47,7 @@ func TestSnapshotBackendFailure(t *testing.T) {
 	t.Setenv("CW_PLAIN_DB_DIR", store)
 	t.Setenv("CW_ACCOUNT_ID", "wxid_demo_bot")
 	t.Setenv("CW_DB_BACKEND", "")
-	db, err := NewMessageDb()
+	db, err := NewMessageDb(NameSink{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +55,7 @@ func TestSnapshotBackendFailure(t *testing.T) {
 	if err != nil || snap == nil || len(snap.DBs) == 0 {
 		t.Fatalf("plain snapshot: %v, %+v", err, snap)
 	}
-	boom := &BridgeError{Type: "OSError", Message: "store not ready"}
+	boom := &pybridge.Error{Type: "OSError", Message: "store not ready"}
 	for _, fb := range []*failingBackend{{Backend: db.backend, shardsErr: boom}, {Backend: db.backend, pathErr: boom}} {
 		db.backend = fb
 		if _, err := db.Snapshot(true, nil, false, true); !errors.Is(err, boom) {

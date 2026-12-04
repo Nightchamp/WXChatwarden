@@ -16,6 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -39,9 +43,9 @@ func (ConsoleSink) emit(kind, chat string, private bool, payload string) {
 	if private {
 		scope = "private"
 	}
-	logMu.Lock()
-	logOutput("[sink] " + kind + " -> " + scope + " " + repr(chat) + ": " + payload + "\n")
-	logMu.Unlock()
+	pyrt.LogMu.Lock()
+	pyrt.LogOutput("[sink] " + kind + " -> " + scope + " " + pyrt.Repr(chat) + ": " + payload + "\n")
+	pyrt.LogMu.Unlock()
 }
 
 func (s ConsoleSink) SendText(chat, text string, private bool) error {
@@ -66,7 +70,7 @@ type JsonlSink struct {
 
 func NewJsonlSink(path string) *JsonlSink {
 	if path == "" {
-		path = orStr(os.Getenv("CW_SINK_JSONL"), "outbox.jsonl")
+		path = pyrt.OrStr(os.Getenv("CW_SINK_JSONL"), "outbox.jsonl")
 	}
 	return &JsonlSink{path: path}
 }
@@ -74,7 +78,7 @@ func NewJsonlSink(path string) *JsonlSink {
 func (*JsonlSink) Name() string { return "jsonl" }
 
 func (s *JsonlSink) appendRecord(kind, chat string, private bool, field, value string) error {
-	rec := pyjson.NewObject().Set("ts", pyjson.Float(now())).Set("kind", kind).Set("chat", chat).
+	rec := pyjson.NewObject().Set("ts", pyjson.Float(pyrt.Now())).Set("kind", kind).Set("chat", chat).
 		Set("private", private).Set(field, value)
 	line := pyjson.MustDumps(rec, pyjson.Options{})
 	s.mu.Lock()
@@ -106,16 +110,16 @@ type bridgeSink struct{ name string }
 func (b *bridgeSink) Name() string { return b.name }
 
 func (b *bridgeSink) SendText(chat, text string, private bool) error {
-	return bridgeCall("sink.send_text", map[string]any{"chat": chat, "value": text, "private": private}, 0, nil)
+	return pybridge.Call("sink.send_text", map[string]any{"chat": chat, "value": text, "private": private}, 0, nil)
 }
 
 func (b *bridgeSink) SendImage(chat, path string, private bool) error {
-	return bridgeCall("sink.send_image", map[string]any{"chat": chat, "value": path, "private": private}, 0, nil)
+	return pybridge.Call("sink.send_image", map[string]any{"chat": chat, "value": path, "private": private}, 0, nil)
 }
 
 func (b *bridgeSink) SendFile(chat, path string, private bool) (string, error) {
 	var out any
-	err := bridgeCall("sink.send_file", map[string]any{"chat": chat, "value": path, "private": private}, 0, &out)
+	err := pybridge.Call("sink.send_file", map[string]any{"chat": chat, "value": path, "private": private}, 0, &out)
 	return pyStrAny(out), err
 }
 
@@ -123,7 +127,7 @@ func pyStrAny(v any) string {
 	if v == nil {
 		return "None"
 	}
-	return pyStr(v)
+	return pyrt.PyStr(v)
 }
 
 var (
@@ -133,14 +137,14 @@ var (
 )
 
 func sinkDefaultName() (string, error) {
-	if !bridgeHasLocalModule("deploy_local") {
+	if !pybridge.HasLocalModule("deploy_local") {
 		return "console", nil
 	}
 	var name string
-	if err := bridgeCall("sink.default_name", nil, 0, &name); err != nil {
+	if err := pybridge.Call("sink.default_name", nil, 0, &name); err != nil {
 		return "", err
 	}
-	return orStr(name, "console"), nil
+	return pyrt.OrStr(name, "console"), nil
 }
 
 func loadSink() (Sink, error) {
@@ -162,15 +166,15 @@ func loadSink() (Sink, error) {
 	}
 	module, class, _ := strings.Cut(name, ":")
 	if module == "" || class == "" {
-		return nil, newErr("ValueError", "CW_SINK must be console, jsonl, agent_wechat or 'package.module:ClassName'")
+		return nil, pyrt.NewErr("ValueError", "CW_SINK must be console, jsonl, agent_wechat or 'package.module:ClassName'")
 	}
 	var info struct {
 		Name string `json:"name"`
 	}
-	if err := bridgeCall("sink.load", map[string]any{"spec": name}, 0, &info); err != nil {
+	if err := pybridge.Call("sink.load", map[string]any{"spec": name}, 0, &info); err != nil {
 		return nil, err
 	}
-	return &bridgeSink{name: orStr(info.Name, "custom")}, nil
+	return &bridgeSink{name: pyrt.OrStr(info.Name, "custom")}, nil
 }
 
 // messageSink is core.message_sink: a nil Sink means the built-in UI path.
@@ -191,7 +195,7 @@ func messageSink() (Sink, error) {
 	if s != nil {
 		label = s.Name()
 	}
-	log("[sink] outgoing=" + label)
+	pyrt.Log("[sink] outgoing=" + label)
 	return s, nil
 }
 
@@ -221,7 +225,7 @@ func (e *FileSendUnconfirmedError) PyName() string { return "FileSendUnconfirmed
 
 // uiErr maps Python exception names coming back from the bridge.
 func uiErr(err error) error {
-	var be *BridgeError
+	var be *pybridge.Error
 	if !errors.As(err, &be) {
 		return err
 	}
@@ -249,9 +253,9 @@ func noteRecentOutgoingText(chatName, text string) string {
 	if chat == "" || normalized == "" {
 		return ""
 	}
-	digest := sha256hex(chat + "\x00" + normalized)
+	digest := pyrt.Sha256hex(chat + "\x00" + normalized)
 	recentOutgoingMu.Lock()
-	recentOutgoing[digest] = monotonic() + _RECENT_OUTGOING_TEXT_TTL_SEC
+	recentOutgoing[digest] = pyrt.Monotonic() + _RECENT_OUTGOING_TEXT_TTL_SEC
 	recentOutgoingMu.Unlock()
 	return digest
 }
@@ -271,8 +275,8 @@ func looksLikeOurMessage(chatName, text string) bool {
 	if chat == "" || normalized == "" {
 		return false
 	}
-	digest := sha256hex(chat + "\x00" + normalized)
-	t := monotonic()
+	digest := pyrt.Sha256hex(chat + "\x00" + normalized)
+	t := pyrt.Monotonic()
 	recentOutgoingMu.Lock()
 	defer recentOutgoingMu.Unlock()
 	for k, exp := range recentOutgoing {
@@ -340,10 +344,10 @@ func uiGroupCall(op, chat string, extra map[string]any, timeout time.Duration) (
 	var rep uiGroupReply
 	logical := pystr.Strip(chat)
 	before := previousTitle(logical)
-	if err := bridgeCall(op, args, timeout, &rep); err != nil {
+	if err := pybridge.Call(op, args, timeout, &rep); err != nil {
 		// resolve_group_send_title may have changed the previous title
 		// before the send failed; Python keeps that change.
-		var be *BridgeError
+		var be *pybridge.Error
 		if errors.As(err, &be) && be.HasPrevious {
 			setPreviousTitleIf(logical, before, be.Previous)
 		}
@@ -375,7 +379,7 @@ func setPreviousTitleIf(logical, before string, previous *string) {
 	}
 	_GROUP_UI_TITLES_LOCK.Unlock()
 	if skipped {
-		log(fmt.Sprintf("[go-bridge] group=%s previous_title_writeback=skipped reason=renamed-during-send", repr(logical)))
+		pyrt.Log(fmt.Sprintf("[go-bridge] group=%s previous_title_writeback=skipped reason=renamed-during-send", pyrt.Repr(logical)))
 	}
 }
 
@@ -391,7 +395,7 @@ func setPreviousTitle(logical string, previous *string) {
 
 func uiPrivateCall(op string, args map[string]any, timeout time.Duration) (any, error) {
 	var out any
-	if err := bridgeCall(op, args, timeout, &out); err != nil {
+	if err := pybridge.Call(op, args, timeout, &out); err != nil {
 		return nil, uiErr(err)
 	}
 	return out, nil
@@ -403,20 +407,17 @@ func uiTitleChanged(string) {}
 
 // uiGroupCleared drops the bridge's exact window binding for a group.
 func uiGroupCleared(logical string) {
-	bridgeMu.Lock()
-	started := bridgeInst != nil
-	bridgeMu.Unlock()
-	if !started {
+	if !pybridge.Started() {
 		return
 	}
 	if sink, err := messageSink(); err != nil || sink != nil {
 		return
 	}
-	bridgeCall("ui.clear_group", map[string]any{"chat": logical}, 10*time.Second, nil)
+	pybridge.Call("ui.clear_group", map[string]any{"chat": logical}, 10*time.Second, nil)
 }
 
 func asSeconds(v any) float64 {
-	f, _ := num(v)
+	f, _ := pyrt.Num(v)
 	return f
 }
 
@@ -426,10 +427,10 @@ const uiTimeout = 5 * time.Minute
 
 func focusAndSendUnlocked(chatName, text string) (float64, error) {
 	if groupMuted(chatName) {
-		return 0, &GroupMutedError{"refusing to send: group " + repr(chatName) + " is muted"}
+		return 0, &GroupMutedError{"refusing to send: group " + pyrt.Repr(chatName) + " is muted"}
 	}
 	normalized := _normalize_outgoing_bot_text(text)
-	started := monotonic()
+	started := pyrt.Monotonic()
 	digest := noteRecentOutgoingText(chatName, normalized)
 	sink, err := messageSink()
 	if err != nil {
@@ -440,13 +441,13 @@ func focusAndSendUnlocked(chatName, text string) (float64, error) {
 			forgetRecentOutgoingText(digest)
 			return 0, err
 		}
-		return monotonic() - started, nil
+		return pyrt.Monotonic() - started, nil
 	}
 	if _, err := uiGroupCall("ui.group_text", chatName, map[string]any{"text": text}, uiTimeout); err != nil {
 		forgetRecentOutgoingText(digest)
 		return 0, err
 	}
-	return monotonic() - started, nil
+	return pyrt.Monotonic() - started, nil
 }
 
 // focusAndSend is core.focus_and_send.
@@ -462,11 +463,11 @@ func privateFocusAndSendUnlocked(chatName, text string) (float64, error) {
 		return 0, err
 	}
 	if sink != nil {
-		started := monotonic()
+		started := pyrt.Monotonic()
 		if err := sink.SendText(chatName, _normalize_outgoing_bot_text(text), true); err != nil {
 			return 0, err
 		}
-		return monotonic() - started, nil
+		return pyrt.Monotonic() - started, nil
 	}
 	out, err := uiPrivateCall("ui.private_text", map[string]any{"chat": chatName, "text": text}, uiTimeout)
 	return asSeconds(out), err
@@ -516,7 +517,7 @@ func focusAndSendImage(chatName, imagePath string) (float64, error) {
 	defer uiLock.Unlock()
 	chatName = pystr.Strip(chatName)
 	if groupMuted(chatName) {
-		return 0, &GroupMutedError{"refusing image send: group " + repr(chatName) + " is muted"}
+		return 0, &GroupMutedError{"refusing image send: group " + pyrt.Repr(chatName) + " is muted"}
 	}
 	if chatName == "" {
 		return 0, errors.New("refusing image send: exact chat name is empty")
@@ -530,11 +531,11 @@ func focusAndSendImage(chatName, imagePath string) (float64, error) {
 		return 0, err
 	}
 	if sink != nil {
-		started := monotonic()
+		started := pyrt.Monotonic()
 		if err := sink.SendImage(chatName, imagePath, false); err != nil {
 			return 0, err
 		}
-		return monotonic() - started, nil
+		return pyrt.Monotonic() - started, nil
 	}
 	out, err := uiGroupCall("ui.group_image", chatName, map[string]any{"path": imagePath}, uiTimeout)
 	return asSeconds(out), err
@@ -548,11 +549,11 @@ func privateFocusAndSendImage(chatName, imagePath string) (float64, error) {
 		return 0, err
 	}
 	if sink != nil {
-		started := monotonic()
+		started := pyrt.Monotonic()
 		if err := sink.SendImage(chatName, imagePath, true); err != nil {
 			return 0, err
 		}
-		return monotonic() - started, nil
+		return pyrt.Monotonic() - started, nil
 	}
 	out, err := uiPrivateCall("ui.private_image", map[string]any{"chat": chatName, "path": imagePath}, uiTimeout)
 	return asSeconds(out), err
@@ -568,7 +569,7 @@ func stageSendFile(source, batch string) (string, error) {
 		base = base[i+1:]
 	}
 	if _SAFE_FILE_NAME.FullMatch(base) == nil || _SAFE_FILE_BATCH.FullMatch(batch) == nil {
-		return "", newErr("ValueError", "unsafe file name or batch")
+		return "", pyrt.NewErr("ValueError", "unsafe file name or batch")
 	}
 	sink, err := messageSink()
 	if err != nil {
@@ -577,10 +578,10 @@ func stageSendFile(source, batch string) (string, error) {
 	if sink != nil {
 		info, err := os.Lstat(source)
 		if err != nil || !info.Mode().IsRegular() {
-			return "", newErr("ValueError", "source is not a regular file")
+			return "", pyrt.NewErr("ValueError", "source is not a regular file")
 		}
 		if info.Size() <= 0 || info.Size() > int64(MAX_SEND_FILE_BYTES) {
-			return "", newErr("ValueError", "invalid file size")
+			return "", pyrt.NewErr("ValueError", "invalid file size")
 		}
 		return source, nil
 	}
@@ -588,7 +589,7 @@ func stageSendFile(source, batch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pyStr(out), nil
+	return pyrt.PyStr(out), nil
 }
 
 func unstageSendFile(staged string) {
@@ -606,7 +607,7 @@ func focusAndSendFile(chatName, stagedPath string) (string, error) {
 		return "", errors.New("refusing file send: exact chat name is empty")
 	}
 	if groupMuted(chatName) {
-		return "", &GroupMutedError{"refusing file send: group " + repr(chatName) + " is muted"}
+		return "", &GroupMutedError{"refusing file send: group " + pyrt.Repr(chatName) + " is muted"}
 	}
 	sink, err := messageSink()
 	if err != nil {
@@ -641,9 +642,9 @@ func privateFocusAndSendFile(chatName, stagedPath string) (string, error) {
 // ingest and rebaseline away the messages that arrived meanwhile.
 func wechatUIReady() bool {
 	var ok bool
-	if err := bridgeCall("ui.main_file_exists", nil, 5*time.Second, &ok); err != nil {
-		log(fmt.Sprintf("[go-bridge] ui_probe_failed=%s fallback=marker-file", errName(err)))
-		return fileExists(UI_MAIN_MARKER_FILE)
+	if err := pybridge.Call("ui.main_file_exists", nil, 5*time.Second, &ok); err != nil {
+		pyrt.Log(fmt.Sprintf("[go-bridge] ui_probe_failed=%s fallback=marker-file", pyrt.ErrName(err)))
+		return pyrt.FileExists(UI_MAIN_MARKER_FILE)
 	}
 	return ok
 }

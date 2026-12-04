@@ -6,6 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/store"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -18,9 +22,9 @@ func (w *GroupWorker) v3144NoteSenderActivity(sender string) int64 {
 	return w.followupGateGen[sender]
 }
 
-func (w *GroupWorker) v3144SubmitFollowupGate(ev *Event) bool {
+func (w *GroupWorker) v3144SubmitFollowupGate(ev *store.Event) bool {
 	sender := pystr.Strip(ev.SenderUsername)
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	if sender == "" {
 		w.v39NoteOrdinaryHuman(ev)
 		return false
@@ -28,8 +32,8 @@ func (w *GroupWorker) v3144SubmitFollowupGate(ev *Event) bool {
 	select {
 	case w.followupGateSlot <- struct{}{}:
 	default:
-		log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=no reason=gate-busy fail_closed=yes send=no",
-			name, repr(sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=no reason=gate-busy fail_closed=yes send=no",
+			name, pyrt.Repr(sender), ev.LocalID))
 		w.v39NoteOrdinaryHuman(ev)
 		return false
 	}
@@ -43,13 +47,13 @@ func (w *GroupWorker) v3144SubmitFollowupGate(ev *Event) bool {
 	case w.followupGateQueue <- item:
 	default:
 		<-w.followupGateSlot
-		log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=no reason=queue-full fail_closed=yes send=no",
-			name, repr(sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=no reason=queue-full fail_closed=yes send=no",
+			name, pyrt.Repr(sender), ev.LocalID))
 		w.v39NoteOrdinaryHuman(ev)
 		return false
 	}
-	log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=yes group_worker_blocked=no deadline=4s fail_closed=yes",
-		name, repr(sender), ev.LocalID))
+	pyrt.Log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d queued=yes group_worker_blocked=no deadline=4s fail_closed=yes",
+		name, pyrt.Repr(sender), ev.LocalID))
 	return true
 }
 
@@ -62,7 +66,7 @@ func (w *GroupWorker) gateStale(sender string, generation int64) bool {
 
 func (w *GroupWorker) v3144FollowupGateRun() {
 	for !w.Stopped() {
-		var item *Event
+		var item *store.Event
 		select {
 		case item = <-w.followupGateQueue:
 		case <-time.After(250 * time.Millisecond):
@@ -75,8 +79,8 @@ func (w *GroupWorker) v3144FollowupGateRun() {
 	}
 }
 
-func (w *GroupWorker) followupGateOne(item *Event) {
-	name := repr(w.chatName)
+func (w *GroupWorker) followupGateOne(item *store.Event) {
+	name := pyrt.Repr(w.chatName)
 	sender := item.GetString("_gate_sender_key")
 	generation, _ := item.Get("_gate_generation").(int64)
 	ev := item.Copy()
@@ -106,7 +110,7 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 		switch {
 		case !stale && !w.Stopped() && rule != "" && pmode == "active":
 			addressed = false
-			log(fmt.Sprintf("[v3.205-prefilter] kind=followup group=%s local_id=%d rule=no reason=%s model_call=skipped", name, ev.LocalID, rule))
+			pyrt.Log(fmt.Sprintf("[v3.205-prefilter] kind=followup group=%s local_id=%d rule=no reason=%s model_call=skipped", name, ev.LocalID, rule))
 			stale = w.gateStale(sender, generation)
 		case !stale && !w.Stopped():
 			if decisionMode == "active" {
@@ -115,14 +119,14 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 					defer func() {
 						if r := recover(); r != nil {
 							action = "host_fallback"
-							log("[v3.167-decision-active] kind=followup_v2 error=RuntimeError fallback=legacy")
+							pyrt.Log("[v3.167-decision-active] kind=followup_v2 error=RuntimeError fallback=legacy")
 						}
 					}()
 					snap := freezeFollowupSnapshot(cfg, text, sender, w.botWxid, ev.BotDisplayName)
 					a, err := decisionDecideFollowup(snap, DecisionMeta{LocalID: &localID, Generation: generation})
 					if err != nil {
 						action = "host_fallback"
-						log("[v3.167-decision-active] kind=followup_v2 error=" + errName(err) + " fallback=legacy")
+						pyrt.Log("[v3.167-decision-active] kind=followup_v2 error=" + pyrt.ErrName(err) + " fallback=legacy")
 						return
 					}
 					action = a
@@ -140,12 +144,12 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 			}
 			stale = w.gateStale(sender, generation)
 			if rule != "" {
-				log(fmt.Sprintf("[v3.205-prefilter] kind=followup group=%s local_id=%d rule=no reason=%s model=%s agree=%s mode=shadow",
-					name, ev.LocalID, rule, yesNo(addressed), yesNo(!addressed)))
+				pyrt.Log(fmt.Sprintf("[v3.205-prefilter] kind=followup group=%s local_id=%d rule=no reason=%s model=%s agree=%s mode=shadow",
+					name, ev.LocalID, rule, pyrt.YesNo(addressed), pyrt.YesNo(!addressed)))
 			}
 		}
 		if !stale && !w.Stopped() {
-			ctl := &Event{}
+			ctl := &store.Event{}
 			ctl.Set("_v3144_control", "followup_gate_result")
 			ctl.Set("event", ev)
 			ctl.Set("sender_key", sender)
@@ -158,7 +162,7 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 		func() {
 			defer func() {
 				if recover() != nil {
-					log("[v3.162-decision-shadow] enqueue_failed=yes behavior=legacy")
+					pyrt.Log("[v3.162-decision-shadow] enqueue_failed=yes behavior=legacy")
 				}
 			}()
 			decisionSubmitFollowup(capture.Snapshot, addressed, DecisionMeta{LocalID: &localID, Generation: generation, Stale: stale})
@@ -166,30 +170,30 @@ func (w *GroupWorker) followupGateOne(item *Event) {
 	}
 }
 
-func (w *GroupWorker) v3144ResumeFollowupGate(control *Event) error {
-	ev, _ := control.Get("event").(*Event)
+func (w *GroupWorker) v3144ResumeFollowupGate(control *store.Event) error {
+	ev, _ := control.Get("event").(*store.Event)
 	sender := control.GetString("sender_key")
 	generation, _ := control.Get("generation").(int64)
 	if ev == nil || sender == "" {
 		return nil
 	}
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	w.gateStateMu.Lock()
 	if g, ok := w.followupGateGen[sender]; !ok || g != generation {
 		w.gateStateMu.Unlock()
-		log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d result_dropped=yes reason=stale", name, repr(sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.144-followup-async-gate] group=%s sender=%s local_id=%d result_dropped=yes reason=stale", name, pyrt.Repr(sender), ev.LocalID))
 		return nil
 	}
 	delete(w.followupGateGen, sender)
 	w.gateStateMu.Unlock()
 	if control.Get("addressed") != true {
-		log(fmt.Sprintf("[v3.24-followup-gate] group=%s sender=%s local_id=%d addressed_to_bot=no send=no full_reply_skipped=yes lease_anchor=unchanged async=yes",
-			name, repr(sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.24-followup-gate] group=%s sender=%s local_id=%d addressed_to_bot=no send=no full_reply_skipped=yes lease_anchor=unchanged async=yes",
+			name, pyrt.Repr(sender), ev.LocalID))
 		w.v39NoteOrdinaryHuman(ev)
 		return nil
 	}
 	ev.Set("_v324_followup_gate_passed", true)
-	log(fmt.Sprintf("[v3.24-followup-gate] group=%s sender=%s local_id=%d addressed_to_bot=yes full_reply=yes async=yes", name, repr(sender), ev.LocalID))
+	pyrt.Log(fmt.Sprintf("[v3.24-followup-gate] group=%s sender=%s local_id=%d addressed_to_bot=yes full_reply=yes async=yes", name, pyrt.Repr(sender), ev.LocalID))
 	if prev := w.v396PreviousVisionImageRef(ev); prev != nil {
 		return w.answer(ev, prev)
 	}
@@ -200,7 +204,7 @@ func (w *GroupWorker) v3144ResumeFollowupGate(control *Event) error {
 func (w *GroupWorker) followupDropLocked(sender, reason string) {
 	if _, ok := w.followups[sender]; ok {
 		delete(w.followups, sender)
-		log(fmt.Sprintf("[v3.6-followup] group=%s sender=%s lease closed reason=%s", repr(w.chatName), repr(sender), reason))
+		pyrt.Log(fmt.Sprintf("[v3.6-followup] group=%s sender=%s lease closed reason=%s", pyrt.Repr(w.chatName), pyrt.Repr(sender), reason))
 	}
 }
 
@@ -211,7 +215,7 @@ func (w *GroupWorker) followupPrune(t float64) {
 }
 
 func (w *GroupWorker) followupPruneLocked(t float64) {
-	for _, sender := range w.orderedKeys("f:", sortedKeys(w.followups)) {
+	for _, sender := range w.orderedKeys("f:", pyrt.SortedKeys(w.followups)) {
 		st := w.followups[sender]
 		if t-st.lastSuccess <= w.followupTTL {
 			continue
@@ -226,13 +230,13 @@ func (w *GroupWorker) followupState(sender string) *followupLease {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.followupPruneLocked(monotonic())
+	w.followupPruneLocked(pyrt.Monotonic())
 	return w.followups[sender]
 }
 
-func (w *GroupWorker) followupNoteIntervening(string) { w.followupPrune(monotonic()) }
+func (w *GroupWorker) followupNoteIntervening(string) { w.followupPrune(pyrt.Monotonic()) }
 
-func (w *GroupWorker) v315FollowupPrompt(ev *Event, base string) string {
+func (w *GroupWorker) v315FollowupPrompt(ev *store.Event, base string) string {
 	if ev.GetString("_v36_trigger_kind") != "followup" || ev.Get("_v324_followup_gate_passed") == true {
 		return base
 	}
@@ -255,21 +259,21 @@ func (w *GroupWorker) v315IsNoReply(reply string) bool {
 	return v == _V315_NO_REPLY_MARKER || v == "`"+_V315_NO_REPLY_MARKER+"`"
 }
 
-func (w *GroupWorker) followupAfterSuccess(ev *Event) {
+func (w *GroupWorker) followupAfterSuccess(ev *store.Event) {
 	sender := ev.SenderUsername
 	if sender == "" {
 		return
 	}
 	kind := ev.GetString("_v36_trigger_kind")
-	t := monotonic()
-	name := repr(w.chatName)
+	t := pyrt.Monotonic()
+	name := pyrt.Repr(w.chatName)
 	if kind == "explicit" || kind == "quote" {
 		w.mu.Lock()
 		_, exists := w.followups[sender]
 		w.noteInsertLocked("f:", sender, exists)
 		w.followups[sender] = &followupLease{lastSuccess: t}
 		w.mu.Unlock()
-		log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s lease opened reason=%s ttl=%.0fs turn_limit=none", name, repr(sender), kind, w.followupTTL))
+		pyrt.Log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s lease opened reason=%s ttl=%.0fs turn_limit=none", name, pyrt.Repr(sender), kind, w.followupTTL))
 		return
 	}
 	if kind != "followup" {
@@ -284,7 +288,7 @@ func (w *GroupWorker) followupAfterSuccess(ev *Event) {
 	if st == nil {
 		return
 	}
-	log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s lease refreshed ttl=%.0fs turn_limit=none", name, repr(sender), w.followupTTL))
+	pyrt.Log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s lease refreshed ttl=%.0fs turn_limit=none", name, pyrt.Repr(sender), w.followupTTL))
 }
 
 var _ = strings.TrimSpace

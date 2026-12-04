@@ -1,4 +1,4 @@
-package cw
+package store
 
 // Event is one message row as the reader hands it to the workers (the
 // Python event dict). Workers attach their own annotations in Extra, as

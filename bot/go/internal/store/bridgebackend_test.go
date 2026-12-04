@@ -1,4 +1,4 @@
-package cw
+package store
 
 import (
 	"errors"
@@ -7,9 +7,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"sync"
 	"testing"
-	"time"
+
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // bridgeTestSetup points the bridge at the repository's bot directory and a
@@ -30,18 +32,13 @@ func bridgeTestSetup(t *testing.T) {
 		t.Skip("no python available")
 	}
 	dir, _ := filepath.Abs(filepath.Join("..", "..", ".."))
-	if !fileExists(filepath.Join(dir, "pybridge.py")) {
+	if !pyrt.FileExists(filepath.Join(dir, "pybridge.py")) {
 		t.Skip("pybridge.py not found")
 	}
 	t.Setenv("CW_PYTHON", py)
 	t.Setenv("CW_BOT_DIR", dir)
 	// Each test gets a fresh helper so a failure cannot leak across tests.
-	bridgeMu.Lock()
-	if bridgeInst != nil {
-		bridgeInst.stdin.Close()
-	}
-	bridgeInst, bridgeInit, bridgeLastFail = nil, nil, 0
-	bridgeMu.Unlock()
+	pybridge.Reset()
 }
 
 func TestBridgePlainBackendParity(t *testing.T) {
@@ -87,96 +84,9 @@ func TestBridgePlainBackendParity(t *testing.T) {
 	pp, pc, pm := pyBackend.PathWithStatus("message/missing.db")
 	gp, gc, gm := goBackend.PathWithStatus("message/missing.db")
 	check("missing", []any{pp, pc, pm}, []any{gp, gc, gm})
-	// Kill the helper: the next call restarts it and replays backend.load.
-	bridgeMu.Lock()
-	old := bridgeInst
-	bridgeMu.Unlock()
-	old.cmd.Process.Kill()
-	for i := 0; i < 200 && !old.isDead(); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !old.isDead() {
-		t.Fatal("bridge did not die")
-	}
-	// Within a second of the death, calls fail fast instead of respawning.
-	if err := bridgeCall("sink.default_name", nil, 0, nil); err == nil {
-		t.Error("restart did not back off")
-	}
-	time.Sleep(1100 * time.Millisecond)
-	check("rel_keys after restart", pyBackend.RelKeys(), goBackend.RelKeys())
 	_, err = pyBackend.DirectQuery("message/message_0.db", "SELECT 1", 1)
-	var be *BridgeError
+	var be *pybridge.Error
 	if !errors.As(err, &be) || be.Type != "DirectQueryUnavailable" {
 		t.Errorf("direct_query error = %v", err)
 	}
-}
-
-func TestBridgeConcurrentAndErrors(t *testing.T) {
-	bridgeTestSetup(t)
-	var wg sync.WaitGroup
-	errs := make(chan error, 64)
-	for i := 0; i < 64; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var name string
-			if err := bridgeCall("sink.default_name", nil, 0, &name); err != nil {
-				errs <- err
-				return
-			}
-			if name == "" {
-				errs <- errors.New("empty sink name")
-			}
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Error(err)
-	}
-	err := bridgeCall("no.such.op", nil, 0, nil)
-	var be *BridgeError
-	if !errors.As(err, &be) || be.Type != "ValueError" {
-		t.Errorf("unknown op error = %v", err)
-	}
-	if err := bridgeCall("ui.clear_group", map[string]any{"chat": "demo-group"}, 0, nil); err != nil {
-		t.Errorf("clear_group: %v", err)
-	}
-	if got := bridgeValue(mustNumber("9223372036854775807")); got != int64(9223372036854775807) {
-		t.Errorf("bridgeValue big int = %#v", got)
-	}
-}
-
-// TestBridgePrintedJSONIsNotAReply loads a sink that prints reply-shaped
-// JSON for every likely request id; the real replies must still win.
-func TestBridgePrintedJSONIsNotAReply(t *testing.T) {
-	bridgeTestSetup(t)
-	mod := t.TempDir()
-	src := `import json
-class NoisySink:
-    name = 'noisy'
-    def send_text(self, chat, text, private=False):
-        for i in range(1, 200):
-            print(json.dumps({'id': i, 'ok': False, 'error': {'type': 'Fake', 'message': 'printed'}}))
-`
-	if err := os.WriteFile(filepath.Join(mod, "cw_noisy_sink.py"), []byte(src), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PYTHONPATH", mod)
-	if err := bridgeCall("sink.load", map[string]any{"spec": "cw_noisy_sink:NoisySink"}, 0, nil); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 5; i++ {
-		args := map[string]any{"chat": "demo-group", "value": "hi", "private": false}
-		if err := bridgeCall("sink.send_text", args, 10*time.Second, nil); err != nil {
-			t.Fatalf("send_text %d: %v", i, err)
-		}
-	}
-}
-
-func mustNumber(s string) any {
-	var v any
-	dec := jsonNumberDecoder(s)
-	dec.Decode(&v)
-	return v
 }

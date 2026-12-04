@@ -1,10 +1,12 @@
 // Port of bot/chatwarden/msgfmt.py.
-package cw
+package store
 
 import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"wxchatwarden/bot/internal/pyrt"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -54,17 +56,17 @@ var _CALL_STATUS = map[string]string{
 
 var _MINI_PROGRAM_TYPES = map[int]bool{33: true, 36: true, 44: true}
 
-// splitType is msgfmt.split_type.
-func splitType(value int64) (int64, int64) {
+// SplitType is msgfmt.split_type.
+func SplitType(value int64) (int64, int64) {
 	if value > 0xFFFFFFFF {
 		return value & 0xFFFFFFFF, value >> 32
 	}
 	return value, 0
 }
 
-// formatMsgType is msgfmt.format_msg_type.
-func formatMsgType(value int64) string {
-	base, _ := splitType(value)
+// FormatMsgType is msgfmt.format_msg_type.
+func FormatMsgType(value int64) string {
+	base, _ := SplitType(value)
 	if label, ok := _TYPE_LABELS[int(base)]; ok && int64(int(base)) == base {
 		return label
 	}
@@ -81,7 +83,7 @@ type Body struct {
 	Null   bool
 }
 
-func bodyOf(v any) Body {
+func BodyOf(v any) Body {
 	switch x := v.(type) {
 	case nil:
 		return Body{Null: true}
@@ -94,8 +96,8 @@ func bodyOf(v any) Body {
 	}
 }
 
-// decompressContent is msgfmt.decompress_content; ok is false for None.
-func decompressContent(content Body, compression int64) (string, bool) {
+// DecompressContent is msgfmt.decompress_content; ok is false for None.
+func DecompressContent(content Body, compression int64) (string, bool) {
 	if content.Null {
 		return "", false
 	}
@@ -170,7 +172,7 @@ func _app_text(content string, localType int64) (string, bool) {
 	if app == nil {
 		return "", false
 	}
-	_, subType := splitType(localType)
+	_, subType := SplitType(localType)
 	title := _squash(app.Text0("title"))
 	kind := _to_int(pystr.Strip(app.Text0("type")), subType)
 
@@ -184,7 +186,7 @@ func _app_text(content string, localType int64) (string, bool) {
 		if pystr.Len(quoted) > 160 {
 			quoted = pystr.Head(quoted, 160) + "..."
 		}
-		text := orStr(title, "[引用消息]")
+		text := pyrt.OrStr(title, "[引用消息]")
 		if quoted != "" {
 			lead := "回复: "
 			if quotedFrom != "" {
@@ -253,7 +255,7 @@ func formatMessageTextBase(localType int64, content string, present bool, isByte
 		}
 	}
 
-	base, _ := splitType(localType)
+	base, _ := SplitType(localType)
 	if p, ok := _PLACEHOLDERS[int(base)]; ok {
 		return sender, p
 	}
@@ -278,7 +280,7 @@ func formatMessageTextBase(localType int64, content string, present bool, isByte
 				}
 			}
 		}
-		label := formatMsgType(localType)
+		label := FormatMsgType(localType)
 		if text != "" {
 			return sender, "[" + label + "] " + text
 		}
@@ -289,7 +291,7 @@ func formatMessageTextBase(localType int64, content string, present bool, isByte
 		}
 		return "", "[撤回]"
 	}
-	label := formatMsgType(localType)
+	label := FormatMsgType(localType)
 	if text != "" {
 		return sender, "[" + label + "] " + text
 	}
@@ -298,7 +300,7 @@ func formatMessageTextBase(localType int64, content string, present bool, isByte
 
 // loadContactNames is msgfmt.load_contact_names.
 func loadContactNames(path string) (map[string]string, error) {
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +320,7 @@ func loadContactNames(path string) (map[string]string, error) {
 		if _, seen := names[username.String]; !seen {
 			order = append(order, username.String)
 		}
-		names[username.String] = orStr(orStr(remark.String, nick.String), username.String)
+		names[username.String] = pyrt.OrStr(pyrt.OrStr(remark.String, nick.String), username.String)
 	}
 	rows.Close()
 
@@ -357,7 +359,7 @@ func loadContactNames(path string) (map[string]string, error) {
 				continue
 			}
 			if len(shown) < 5 {
-				shown = append(shown, pystr.Head(orStr(orStr(r.String, n.String), u.String), 10))
+				shown = append(shown, pystr.Head(pyrt.OrStr(pyrt.OrStr(r.String, n.String), u.String), 10))
 			}
 		}
 		members.Close()
