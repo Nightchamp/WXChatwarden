@@ -16,11 +16,12 @@ import time
 import weakref
 
 from . import llm_client, core
+from .paths import DATA_DIR
 
 
-OUTBOX = Path("/var/lib/chatwarden/owner-agent-outbox")
+OUTBOX = DATA_DIR / "owner-agent-outbox"
 # v3.186: validated owner deliverables handed over by the Gateway.
-HANDOFF = Path("/var/lib/chatwarden/owner-files")
+HANDOFF = DATA_DIR / "owner-files"
 _SAFE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 _MAX_FILE_BYTES = 20 * 1024 * 1024
 IDENTIFIER = re.compile(r"owner-[a-f0-9]{32}\Z")

@@ -367,9 +367,9 @@ func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string
 		return "", err
 	}
 	if privateChat {
-		result, err = executePrivate(cfg, prepared, explicit)
+		result, err = executePrivate(cfg, prepared, explicit, referenceURLs(current))
 	} else {
-		result, err = executeFormal(cfg, prepared, explicit)
+		result, err = executeFormal(cfg, prepared, explicit, referenceURLs(current))
 	}
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
@@ -391,7 +391,7 @@ func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string
 		"fallback=" + pyrt.YesNo(fallback) + " " +
 		"provider=" + provider + " " +
 		"model=" + pyModel(result) + " " +
-		"primary_error=" + orPy(result, "primary_error_kind"))
+		"primary_error=" + orPy(result, "primary_error_kind") + linksLogField(result))
 	normalized := _normalize_wechat_chat_reply(result.Str("text"), current)
 	_log_wechat_human_style(pyrt.CfgString(cfg, "name"), normalized)
 	return normalized, nil

@@ -5,11 +5,13 @@ import threading
 import time
 from pathlib import Path
 
+from .paths import DATA_DIR
+
 
 class StateStore:
     def __init__(
         self,
-        path="/var/lib/chatwarden/bot.sqlite3",
+        path=str(DATA_DIR / "bot.sqlite3"),
     ):
         self.path = Path(path)
         self._lock = threading.RLock()

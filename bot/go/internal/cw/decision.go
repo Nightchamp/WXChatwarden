@@ -31,8 +31,19 @@ import (
 var (
 	DECISION_ENDPOINT        = pyrt.EnvStr("CW_DECISION_ENDPOINT", "http://127.0.0.1:8645/v1/decide")
 	DECISION_HEALTH_ENDPOINT = pyrt.EnvStr("CW_DECISION_HEALTH_ENDPOINT", "http://127.0.0.1:8645/healthz")
-	DECISION_KEY_FILE        = "/etc/chatwarden/secrets/decision_gateway.key"
-	CURRENT_DECISIONS        = []string{"followup_v2", "history_intent_v1", "media_route_v3"}
+	DECISION_KEY_FILE        = secretFile("CW_DECISION_KEY_FILE", "decision_gateway.key")
+	// DECISION_ALLOWED_HOSTS are the hosts the decision endpoints may name;
+	// the service must stay local.
+	DECISION_ALLOWED_HOSTS = func() map[string]bool {
+		out := map[string]bool{}
+		for _, h := range strings.Split(pyrt.EnvStr("CW_DECISION_ALLOWED_HOSTS", "127.0.0.1"), ",") {
+			if h = pystr.Strip(h); h != "" {
+				out[h] = true
+			}
+		}
+		return out
+	}()
+	CURRENT_DECISIONS = []string{"followup_v2", "history_intent_v1", "media_route_v3"}
 )
 
 // FollowupSnapshot is decision_client.FollowupSnapshot.
@@ -309,7 +320,7 @@ func validateDecisionResponse(data map[string]any, req *pyjson.Object) (map[stri
 
 func localEndpointOK(endpoint, path string) bool {
 	u, err := url.Parse(endpoint)
-	return err == nil && u.Scheme == "http" && u.Hostname() == "127.0.0.1" && u.Path == path &&
+	return err == nil && u.Scheme == "http" && DECISION_ALLOWED_HOSTS[u.Hostname()] && u.Path == path &&
 		u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 

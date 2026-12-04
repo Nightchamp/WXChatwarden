@@ -9,9 +9,12 @@ exact group name + chat_username, so an index shift can never retarget it.
 """
 import difflib
 import hashlib
+import json
+import os
 import re
 import threading
 import time
+from pathlib import Path
 
 from . import llm_client, core, memory_docs
 
@@ -102,31 +105,153 @@ _MODEL_REASONS = {
 }
 
 
-# Channel label for a model id: the provider prefix before the first "/".
+# Channel labels for the "/设置 模型" menu. By default a model id's label is its
+# provider prefix (the part before the first "/"). A deployment can describe
+# its channels in a JSON file named by CW_MODEL_MENU_FILE; every key is
+# optional:
+#   default_model          shown as the default in the policy header
+#   search_hint            completes "也可…" when a search finds nothing
+#   direct_labels          [{"prefix", "rank", "label"}] for ids outside
+#                          routed_prefix; first matching prefix wins
+#   routed_prefix          ids behind a router that reports each id's source
+#                          and prefix through /v1/admin/models
+#   source_names           {source: name}; source_order ranks the sources
+#   prefix_names           {prefix: name}; source_prefix_names
+#                          [[source, prefix, name]] overrides one pair
+#   unsourced_label        label base for routed ids with no live source
+#   no_prefix_label        name for routed ids without a prefix
+#   notes                  [{"prefix", "note"}] appended to matching ids
+#   source_ttl_seconds     how long live sources are reused (default 300)
+def _load_model_menu():
+    path = os.environ.get("CW_MODEL_MENU_FILE", "").strip()
+    if not path:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _menu_str(key, default):
+    value = _MENU.get(key)
+    return value if isinstance(value, str) and value else default
+
+
+def _menu_map(key):
+    value = _MENU.get(key)
+    if not isinstance(value, dict):
+        return {}
+    return {k: v for k, v in value.items() if isinstance(v, str)}
+
+
+def _menu_list(key):
+    value = _MENU.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _menu_int(value, default):
+    return value if type(value) is int else default
+
+
+_MENU = _load_model_menu()
+MODEL_MENU_DEFAULT = _menu_str("default_model", "网关默认模型")
+MODEL_MENU_SEARCH_HINT = _menu_str("search_hint", "按渠道前缀搜")
+_ROUTED_PREFIX = _menu_str("routed_prefix", "")
+_SOURCE_NAMES = _menu_map("source_names")
+_SOURCE_ORDER = tuple(v for v in _menu_list("source_order") if isinstance(v, str))
+_PREFIX_NAMES = _menu_map("prefix_names")
+_PAIR_NAMES = {
+    (item[0], item[1]): item[2]
+    for item in _menu_list("source_prefix_names")
+    if isinstance(item, list) and len(item) == 3 and all(isinstance(v, str) for v in item)
+}
+_DIRECT_LABELS = [
+    (item["prefix"], _menu_int(item.get("rank"), 0), item["label"])
+    for item in _menu_list("direct_labels")
+    if isinstance(item, dict) and isinstance(item.get("prefix"), str) and isinstance(item.get("label"), str)
+]
+_NOTES = [
+    (item["prefix"], item["note"])
+    for item in _menu_list("notes")
+    if isinstance(item, dict) and isinstance(item.get("prefix"), str) and isinstance(item.get("note"), str)
+]
+_UNSOURCED_LABEL = _menu_str("unsourced_label", "其他")
+_NO_PREFIX_LABEL = _menu_str("no_prefix_label", "无前缀")
+_SOURCE_TTL_SECONDS = _menu_int(_MENU.get("source_ttl_seconds"), 300)
+_model_sources = {"at": None, "map": {}}
+_model_sources_lock = threading.Lock()
+
+
 def _base_id(model_id):
     return str(model_id or "").partition("@")[0]
 
 
 def remember_model_sources(items, clock=time.monotonic):
-    """Hook for gateways that report richer channel metadata; unused by default."""
-    del items, clock
-    return False
+    """Keep the latest (source, prefix) per routed id; an empty result keeps the old one."""
+    if not _ROUTED_PREFIX:
+        return False
+    found = {}
+    for item in items or ():
+        mid = str(item.get("id") or "") if isinstance(item, dict) else ""
+        source = item.get("source") if isinstance(item, dict) else None
+        if mid.startswith(_ROUTED_PREFIX) and isinstance(source, str) and source:
+            found[_base_id(mid)] = (source, str(item.get("prefix") or ""))
+    if found:
+        with _model_sources_lock:
+            _model_sources["map"] = found
+            _model_sources["at"] = clock()
+    return bool(found)
 
 
 def refresh_model_sources(loader, clock=time.monotonic):
-    del loader, clock
+    """Best-effort refresh at most every source_ttl_seconds; failures keep the snapshot."""
+    if not _ROUTED_PREFIX:
+        return
+    with _model_sources_lock:
+        at = _model_sources["at"]
+    if at is not None and clock() - at < _SOURCE_TTL_SECONDS:
+        return
+    try:
+        remember_model_sources(loader(), clock)
+    except Exception:
+        pass
+
+
+def _raw_prefix(model_id):
+    rest = _base_id(model_id)[len(_ROUTED_PREFIX):]
+    return rest.split("/", 1)[0] if "/" in rest else ""
 
 
 def model_channel(model_id):
     """(rank, channel label) for one catalog id."""
-    base = _base_id(model_id)
-    if "/" not in base:
-        return 0, "默认渠道"
-    return 10, base.split("/", 1)[0]
+    mid = str(model_id or "")
+    if not _ROUTED_PREFIX or not mid.startswith(_ROUTED_PREFIX):
+        for prefix, rank, label in _DIRECT_LABELS:
+            if mid.startswith(prefix):
+                return rank, label
+        base = _base_id(model_id)
+        if "/" not in base:
+            return 0, "默认渠道"
+        return 10, base.split("/", 1)[0]
+    with _model_sources_lock:
+        hit = _model_sources["map"].get(_base_id(mid))
+    source, prefix = hit if hit else (None, _raw_prefix(mid))
+    name = (_PAIR_NAMES.get((source, prefix)) or _PREFIX_NAMES.get(prefix) or prefix
+            if prefix else _NO_PREFIX_LABEL)
+    if not source:
+        return 90, f"{_UNSOURCED_LABEL} · {name}"
+    rank = 10 + (_SOURCE_ORDER.index(source) if source in _SOURCE_ORDER
+                 else len(_SOURCE_ORDER))
+    return rank, f"{_SOURCE_NAMES.get(source, source)} · {name}"
 
 
 def _model_note(model_id):
-    del model_id
+    """Extra hint for ids that are aliases of another listed route."""
+    mid = str(model_id or "")
+    for prefix, note in _NOTES:
+        if mid.startswith(prefix):
+            return note
     return ""
 
 
@@ -143,6 +268,14 @@ def _model_group_rank(item):
 
 def model_with_channel(model_id):
     return f"{model_id}（{model_channel(model_id)[1]}）"
+
+# Two group names for the natural-language examples in HELP
+# (CW_SETTINGS_EXAMPLE_GROUPS="first,second").
+_HELP_GROUPS = [
+    part.strip() for part in os.environ.get("CW_SETTINGS_EXAMPLE_GROUPS", "").split(",") if part.strip()
+]
+if len(_HELP_GROUPS) != 2:
+    _HELP_GROUPS = ["小卫士群", "小明同学"]
 
 HELP = (
     "私聊设置命令（仅主人可用）：\n"
@@ -177,7 +310,7 @@ HELP = (
     "/设置 模型 <功能>、<功能>… <编号|模型名> —— 多个功能一起换，逐项实测，只换通过的\n"
     "/设置 模型 <功能>[、<功能>…]|全部 默认 —— 恢复默认模型（需确认）\n"
     "功能：聊天 搜索 研究 主动 识图 语音 判定 记忆 人设\n"
-    "/设置 <自然语言> —— 直接描述，如“/设置 把小卫士群的主动发言关掉”“/设置 看看小明同学里graceless的画像”；"
+    f"/设置 <自然语言> —— 直接描述，如“/设置 把{_HELP_GROUPS[0]}的主动发言关掉”“/设置 看看{_HELP_GROUPS[1]}里graceless的画像”；"
     "群名、成员名有错别字也能认；查看类直接执行，修改类列出后回复“确认”执行\n"
     "确认 / 取消 —— 处理待确认操作（2分钟内有效）\n"
     "时长示例：2400、40分钟、1小时"
@@ -1200,7 +1333,7 @@ class OwnerSettings:
     def _model_policy_text():
         policy = llm_client.admin_model_policy()
         refresh_model_sources(lambda: llm_client.admin_models(""))
-        lines = ["各功能模型（全局，默认=网关默认模型）："]
+        lines = [f"各功能模型（全局，默认={MODEL_MENU_DEFAULT}）："]
         for name in MODEL_FUNCTIONS:
             value = str(policy.get(name) or "default")
             lines.append(f"{name}：" + ("默认" if value == "default" else model_with_channel(value)))
@@ -1220,7 +1353,7 @@ class OwnerSettings:
         ]
         items.sort(key=_model_group_rank)
         if not items:
-            return "没有匹配的模型，换个关键词试试（也可按渠道前缀搜）"
+            return f"没有匹配的模型，换个关键词试试（也可{MODEL_MENU_SEARCH_HINT}）"
         shown = items[:MODEL_LIST_LIMIT]
         with self._lock:
             self._model_list = {"ids": [i["id"] for i in shown], "created": self._clock()}

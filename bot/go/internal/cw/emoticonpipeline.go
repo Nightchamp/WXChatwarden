@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -71,10 +72,10 @@ type EmoticonPipeline struct {
 
 func NewEmoticonPipeline(cacheDir, runtimeDir string) *EmoticonPipeline {
 	if cacheDir == "" {
-		cacheDir = "/var/lib/chatwarden/v312-emoticon-cache"
+		cacheDir = path.Join(DATA_DIR, "v312-emoticon-cache")
 	}
 	if runtimeDir == "" {
-		runtimeDir = "/var/lib/chatwarden/v312-emoticon-runtime"
+		runtimeDir = path.Join(DATA_DIR, "v312-emoticon-runtime")
 	}
 	for _, d := range []string{cacheDir, runtimeDir} {
 		os.MkdirAll(d, 0o755)

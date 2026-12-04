@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import core
 from .image_codec import load_codec
+from .paths import DATA_DIR
 
 
 TOKEN_RE = re.compile(
@@ -44,10 +45,7 @@ class ImagePipeline:
     def __init__(
         self,
         db,
-        cache_dir=(
-            "/var/lib/chatwarden/"
-            "db-image-cache-v3"
-        ),
+        cache_dir=str(DATA_DIR / "db-image-cache-v3"),
     ):
         self.db = db
         self.cache_dir = Path(

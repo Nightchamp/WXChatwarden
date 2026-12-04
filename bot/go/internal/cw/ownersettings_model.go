@@ -16,20 +16,25 @@ func modelBaseID(modelID string) string {
 	return base
 }
 
-// modelChannel is owner_settings.model_channel: (rank, channel label).
-func modelChannel(modelID string) (int, string) {
-	base := modelBaseID(modelID)
-	if !strings.Contains(base, "/") {
-		return 0, "默认渠道"
-	}
-	ch, _, _ := strings.Cut(base, "/")
-	return 10, ch
-}
-
 func modelWithChannel(modelID string) string {
 	_, ch := modelChannel(modelID)
 	return modelID + "（" + ch + "）"
 }
+
+// osHelpGroups are the two group names in the natural-language examples of
+// the help text (CW_SETTINGS_EXAMPLE_GROUPS="first,second").
+var osHelpGroups = func() []string {
+	var out []string
+	for _, part := range strings.Split(pyrt.EnvStr("CW_SETTINGS_EXAMPLE_GROUPS", ""), ",") {
+		if p := pyrt.Strip(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) != 2 {
+		return []string{"小卫士群", "小明同学"}
+	}
+	return out
+}()
 
 var OWNER_SETTINGS_HELP = "私聊设置命令（仅主人可用）：\n" +
 	"/设置 状态 —— 总览和群编号\n" +
@@ -63,7 +68,7 @@ var OWNER_SETTINGS_HELP = "私聊设置命令（仅主人可用）：\n" +
 	"/设置 模型 <功能>、<功能>… <编号|模型名> —— 多个功能一起换，逐项实测，只换通过的\n" +
 	"/设置 模型 <功能>[、<功能>…]|全部 默认 —— 恢复默认模型（需确认）\n" +
 	"功能：聊天 搜索 研究 主动 识图 语音 判定 记忆 人设\n" +
-	"/设置 <自然语言> —— 直接描述，如“/设置 把小卫士群的主动发言关掉”“/设置 看看小明同学里graceless的画像”；" +
+	"/设置 <自然语言> —— 直接描述，如“/设置 把" + osHelpGroups[0] + "的主动发言关掉”“/设置 看看" + osHelpGroups[1] + "里graceless的画像”；" +
 	"群名、成员名有错别字也能认；查看类直接执行，修改类列出后回复“确认”执行\n" +
 	"确认 / 取消 —— 处理待确认操作（2分钟内有效）\n" +
 	"时长示例：2400、40分钟、1小时"
@@ -158,7 +163,8 @@ func osModelPolicyText() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	lines := []string{"各功能模型（全局，默认=网关默认模型）："}
+	refreshModelSources(func() ([]map[string]any, error) { return adminModels("") })
+	lines := []string{"各功能模型（全局，默认=" + MODEL_MENU_DEFAULT + "）："}
 	for _, name := range MODEL_FUNCTIONS {
 		value := "default"
 		if pyrt.Truthy(policy[name]) {
@@ -180,6 +186,7 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	rememberModelSources(catalog)
 	var items []map[string]any
 	for _, i := range catalog {
 		id := pyrt.PyStr(i["id"])
@@ -220,7 +227,7 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 		return a.effort < b.effort
 	})
 	if len(items) == 0 {
-		return "没有匹配的模型，换个关键词试试（也可按渠道前缀搜）", nil
+		return "没有匹配的模型，换个关键词试试（也可" + MODEL_MENU_SEARCH_HINT + "）", nil
 	}
 	shown := items[:pyrt.MinI(OS_MODEL_LIST_LIMIT, len(items))]
 	var ids []string
@@ -242,7 +249,7 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 			channel = current
 			lines = append(lines, "【"+channel+"】")
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s", n+1, id))
+		lines = append(lines, fmt.Sprintf("%d. %s%s", n+1, id, modelNote(id)))
 	}
 	if len(items) > len(shown) {
 		lines = append(lines, fmt.Sprintf("……只显示前 %d 个，加关键词缩小范围，如 /设置 模型 列表 gmail", len(shown)))

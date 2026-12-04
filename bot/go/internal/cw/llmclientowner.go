@@ -111,7 +111,10 @@ func adminSetModel(function, model string, dryRun bool) (map[string]any, error) 
 }
 
 var (
-	OWNER_KEY_FILE = "/etc/chatwarden/secrets/owner-agent.key"
+	OWNER_KEY_FILE = secretFile("CW_OWNER_KEY_FILE", "owner-agent.key")
+	// SERVER_NAME is the owner's server name for one owner-intent example;
+	// empty keeps the generic wording.
+	SERVER_NAME    = pystr.Strip(pyrt.EnvStr("CW_SERVER_NAME", ""))
 	OWNER_ENDPOINT = LLM_ADMIN_BASE + "/v1/owner-agent"
 )
 
@@ -191,7 +194,12 @@ func isOwnerTaskRequest(instruction string, context []OwnerContextItem) bool {
 		"when uncertain, task=false. " +
 		"Examples: '哦耶耶 @bot' => false; '给我喷他' => false; " +
 		"'总结一下今晚的消息' => false; " +
-		"'查一下服务器的服务状态' => true; " +
+		"'查一下" + func() string {
+		if SERVER_NAME != "" {
+			return " " + SERVER_NAME + " "
+		}
+		return "服务器"
+	}() + "的服务状态' => true; " +
 		"'做一个带 SVG 动画的 HTML 文件发过来' => true.\n" +
 		"[RECENT OWNER/BOT DATA]\n" + recentText +
 		"\n[CURRENT MESSAGE]\n" + current

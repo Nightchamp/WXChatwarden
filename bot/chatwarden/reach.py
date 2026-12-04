@@ -181,13 +181,15 @@ def call_agent_reach(
     try:
         result = core.llm_client.execute_research(
             policy + '\n\n' + core._AGENT_REACH_CHINA_SOURCE_DIVERSITY_POLICY + '\n\n' + prepared,
+            urls=core.llm_client.reference_urls(prompt),
         )
     except core.llm_client.LLMExecutionError as exc:
         core.log(f'[v3.133-llm-research] failed=yes kind={exc.kind} fallback=no')
         raise
     core.log(f'[v3.133-llm-research] request_id={result["request_id"]} completed=yes '
         f'duration_ms={result.get("duration_ms")} tools={result.get("tool_count")} '
-        f'web_used={result.get("web_used")} session=no fallback=no')
+        f'web_used={result.get("web_used")} session=no fallback=no'
+        + core.llm_client.links_log_field(result))
     return result['text']
 
 

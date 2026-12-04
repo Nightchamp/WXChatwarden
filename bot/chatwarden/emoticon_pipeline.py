@@ -16,6 +16,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from . import core
+from .paths import DATA_DIR
 from .rust_accel import accelerator
 
 
@@ -42,8 +43,8 @@ class EmoticonPipeline:
 
     def __init__(
         self,
-        cache_dir="/var/lib/chatwarden/v312-emoticon-cache",
-        runtime_dir="/var/lib/chatwarden/v312-emoticon-runtime",
+        cache_dir=str(DATA_DIR / "v312-emoticon-cache"),
+        runtime_dir=str(DATA_DIR / "v312-emoticon-runtime"),
     ):
         self.cache_dir = Path(cache_dir)
         self.runtime_dir = Path(runtime_dir)

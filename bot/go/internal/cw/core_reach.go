@@ -131,7 +131,7 @@ func callAgentReach(cfg pyrt.GroupCfg, prompt, senderIdentity string, snap *Cont
 		"证据足够即收敛，不机械重复检索；只输出最后结论、证据和限制，不输出过程性旁白。" +
 		"正文以[1][2]编号引用，末尾“来源”区给出对应具体标题和URL；不要只给网站首页。" +
 		"约3500中文字符是表达目标而非硬截断，保留完整必要结论和来源。"
-	result, err := executeResearch(policy + "\n\n" + _AGENT_REACH_CHINA_SOURCE_DIVERSITY_POLICY + "\n\n" + prepared)
+	result, err := executeResearch(policy+"\n\n"+_AGENT_REACH_CHINA_SOURCE_DIVERSITY_POLICY+"\n\n"+prepared, referenceURLs(prompt))
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
 			pyrt.Log("[v3.133-llm-research] failed=yes kind=" + e.Kind + " fallback=no")
@@ -140,7 +140,7 @@ func callAgentReach(cfg pyrt.GroupCfg, prompt, senderIdentity string, snap *Cont
 	}
 	pyrt.Log("[v3.133-llm-research] request_id=" + result.Py("request_id") + " completed=yes " +
 		"duration_ms=" + result.Py("duration_ms") + " tools=" + result.Py("tool_count") + " " +
-		"web_used=" + result.Py("web_used") + " session=no fallback=no")
+		"web_used=" + result.Py("web_used") + " session=no fallback=no" + linksLogField(result))
 	return result.Str("text"), nil
 }
 

@@ -139,3 +139,9 @@ is read as SILK from `VoiceInfo` and converted to WAV with ffmpeg.
 
 Environment variables (see `.env.example`) plus `groups.json` in the data
 directory, which is hot-reloaded and can be edited with `bot/groupsctl.py`.
+
+A deployment that does not use the default layout can move the data
+directory (`CW_DATA_DIR`), the key files (`CW_SECRETS_DIR` or one file at a
+time), and name its own gateway hosts, owner name, server name and model
+menu labels; `.env.example` lists these options. Both bots read them the same
+way, and `TestDeployOptionsMatchPython` checks that.

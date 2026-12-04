@@ -15,9 +15,13 @@ import time
 import urllib.error
 import urllib.request
 
+from .paths import secret_file
+
 
 ENDPOINT = os.environ.get('CW_LLM_ENDPOINT', 'http://127.0.0.1:8643/v1/execute')
-KEY_FILE = Path('/etc/chatwarden/secrets/gateway.key')
+KEY_FILE = secret_file('CW_LLM_KEY_FILE', 'gateway.key')
+# The gateway's install directory; a reply that names it leaked internals.
+GATEWAY_DIR = os.environ.get('CW_GATEWAY_DIR', '').strip() or '/opt/chatwarden/gateway'
 # v3.176: a primary turn may run 0.7x budget + 45s wrap-up grace, then one
 # bounded (>=30s) provider fallback; client deadlines cover that worst case.
 TIMEOUT = 130  # 60s formal: 42s soft + 45s grace + 30s fallback + headroom.
@@ -79,30 +83,63 @@ def busy():
         return _ACTIVE > 0
 
 
-def execute_formal(group_cfg, prompt, *, explicit=True):
+# Optional link reading (CW_LLM_REFERENCE_URLS=1; the gateway must accept
+# ``urls``): formal, private and research requests name up to two links of
+# the *current* message and its quote, and the gateway reads them and
+# appends the text as untrusted reference data. Extraction is deliberately a
+# strict subset of such a gateway's request check (lowercase scheme, no
+# whitespace/control, <=2000 chars, unique, <=2).
+REFERENCE_URLS = os.environ.get('CW_LLM_REFERENCE_URLS', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+LINK_LIMIT = 2
+_LINK_RE = re.compile(
+    r'https?://[^\s\x00-\x1f\x7f<>"\'`，。！？；：、（）【】《》「」『』“”‘’…]+')
+_LINK_TRAILING = '.,;:!?)]}\'"*_~'
+
+
+def reference_urls(text, limit=LINK_LIMIT):
+    if not REFERENCE_URLS:
+        return []
+    urls = []
+    for match in _LINK_RE.finditer(str(text or '')):
+        url = match.group(0).rstrip(_LINK_TRAILING)
+        if len(url) <= 2000 and '.' in url.split('/', 3)[2] and url not in urls:
+            urls.append(url)
+            if len(urls) >= limit:
+                break
+    return urls
+
+
+def links_log_field(result):
+    """`` links=…`` for a request log line when link reading is on."""
+    return f' links={result.get("links") or "-"}' if REFERENCE_URLS else ''
+
+
+def execute_formal(group_cfg, prompt, *, explicit=True, urls=()):
     """One HTTP attempt; the exact pinned group owns the disposable session."""
     chat = str(group_cfg.get('chat_username') or '').strip()
     if not chat.endswith('@chatroom') or not chat[:-9].isdigit():
         raise LLMExecutionError('unpinned_group')
-    return _execute_text('formal', chat, prompt, explicit=explicit)
+    return _execute_text('formal', chat, prompt, explicit=explicit, urls=urls)
 
 
-def execute_private(private_cfg, prompt, *, explicit=True):
+def execute_private(private_cfg, prompt, *, explicit=True, urls=()):
     """A private task is bound to the resolved peer, never its display name."""
     peer = str(private_cfg.get('chat_username') or '')
     if (not re.fullmatch(r'wxid_[A-Za-z0-9_-]{1,100}', peer)
             or private_cfg.get('name') != 'private:' + peer):
         raise LLMExecutionError('invalid_private_identity')
-    return _execute_text('private', 'private:' + peer, prompt, explicit=explicit)
+    return _execute_text('private', 'private:' + peer, prompt, explicit=explicit, urls=urls)
 
 
-def _execute_text(task_kind, scope, prompt, *, explicit):
+def _execute_text(task_kind, scope, prompt, *, explicit, urls=()):
     request_id = 'bot-' + secrets.token_hex(16)
     payload = {
         'task_kind': task_kind, 'request_id': request_id,
         'session_key': 'chatwarden:' + _EPOCH + ':' + scope,
         'prompt': prompt, 'explicit': bool(explicit),
     }
+    if urls:
+        payload['urls'] = list(urls)[:LINK_LIMIT]
     return _execute(payload, TIMEOUT, structured=False)
 
 
@@ -118,7 +155,7 @@ def validate_auxiliary(task_kind, data):
         transcript = data.get('transcript')
         if type(speech) is not bool or not isinstance(transcript, str):
             return False
-        if len(transcript) > 20000 or '<think>' in transcript.lower() or '/opt/chatwarden/gateway' in transcript:
+        if len(transcript) > 20000 or '<think>' in transcript.lower() or GATEWAY_DIR in transcript:
             return False
         return bool(transcript.strip()) if speech else not transcript.strip()
     if not all(isinstance(v, str) for v in data.values()):
@@ -126,9 +163,9 @@ def validate_auxiliary(task_kind, data):
     if task_kind == 'settings_intent':
         return (len(data['commands']) <= 3000 and bool(data['reply'].strip())
                 and len(data['reply']) <= 600
-                and not any('<think>' in v.lower() or '/opt/chatwarden/gateway' in v
+                and not any('<think>' in v.lower() or GATEWAY_DIR in v
                             for v in data.values()))
-    if any('<think>' in v.lower() or '/opt/chatwarden/gateway' in v for v in data.values()):
+    if any('<think>' in v.lower() or GATEWAY_DIR in v for v in data.values()):
         return False
     if task_kind == 'history_metadata':
         if data['mode'] not in {'none', 'window', 'previous_window', 'all_history'}:
@@ -228,10 +265,12 @@ def execute_voice_transcript(audio_path):
     return _execute(payload, 65, structured=True)
 
 
-def execute_research(prompt):
+def execute_research(prompt, urls=()):
     """Independent high-effort long task; never reuse a formal conversation."""
     payload = {'task_kind': 'research', 'request_id': 'bot-' + secrets.token_hex(16),
                'prompt': prompt, 'explicit': True}
+    if urls:
+        payload['urls'] = list(urls)[:LINK_LIMIT]
     return _execute(payload, 320, structured=False)
 
 
@@ -332,6 +371,9 @@ def _execute(payload, timeout, *, structured):
 # candidate with a real probe turn; these helpers never choose a model for a
 # business request.
 ADMIN_BASE = ENDPOINT.rsplit('/v1/', 1)[0]
+# The owner's server name, used in one owner-intent example; empty keeps
+# the generic wording.
+SERVER_NAME = os.environ.get('CW_SERVER_NAME', '').strip()
 MODEL_PROBE_TIMEOUT = 260  # research probe budget is 192s plus queueing headroom.
 
 
@@ -387,7 +429,7 @@ def admin_set_model(function, model, *, dry_run):
 
 # Independent owner-only native root lane. Never use the ordinary 8643 bearer.
 # This is evaluated using native DB provenance before any model prompt exists.
-OWNER_KEY_FILE = Path('/etc/chatwarden/secrets/owner-agent.key')
+OWNER_KEY_FILE = secret_file('CW_OWNER_KEY_FILE', 'owner-agent.key')
 OWNER_ENDPOINT = ADMIN_BASE + '/v1/owner-agent'
 
 
@@ -447,7 +489,7 @@ def is_owner_task_request(instruction, *, context=None):
         "when uncertain, task=false. "
         "Examples: '哦耶耶 @bot' => false; '给我喷他' => false; "
         "'总结一下今晚的消息' => false; "
-        "'查一下服务器的服务状态' => true; "
+        "'查一下" + (f' {SERVER_NAME} ' if SERVER_NAME else '服务器') + "的服务状态' => true; "
         "'做一个带 SVG 动画的 HTML 文件发过来' => true.\n"
         "[RECENT OWNER/BOT DATA]\n" +
         ("\n".join(recent) if recent else "(none)") +

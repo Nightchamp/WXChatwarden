@@ -128,7 +128,7 @@ func (w *GroupWorker) initProactive() {
 	p.debounce = pyrt.MaxF(2.0, pyrt.EnvFloat("CW_V39_PROACTIVE_DEBOUNCE_SEC", "8"))
 	p.silentRearmMessages = pyrt.MaxI(1, pyrt.EnvInt("CW_V39_PROACTIVE_SILENT_REARM_MESSAGES", "6"))
 	p.silentRearmSec = pyrt.MaxF(15.0, pyrt.EnvFloat("CW_V39_PROACTIVE_SILENT_REARM_SEC", "90"))
-	p.stateDB = pyrt.OrStr(pyrt.EnvStr("CW_V392_STATE_DB", "/var/lib/chatwarden/bot.sqlite3"), "/var/lib/chatwarden/bot.sqlite3")
+	p.stateDB = pyrt.OrStr(pyrt.EnvStr("CW_V392_STATE_DB", DB_FILE), DB_FILE)
 	p.stateReady = true
 	name := pyrt.Repr(w.chatName)
 	if p.enabled.Load() {

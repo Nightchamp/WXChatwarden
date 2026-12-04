@@ -330,7 +330,7 @@ func (w *GroupWorker) legacySender(senderWxid, display string) string {
 	if senderWxid != "" && senderWxid == w.ownerWxid {
 		return "me"
 	}
-	if senderWxid == "" && display == pyrt.EnvStr("CW_OWNER_DISPLAY", "Owner") {
+	if senderWxid == "" && display == OWNER_DISPLAY {
 		return "me"
 	}
 	if senderWxid != "" || display != "" {
