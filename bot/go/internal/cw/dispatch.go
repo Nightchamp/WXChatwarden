@@ -228,7 +228,7 @@ type StateStore struct {
 
 func NewStateStore(path string) (*StateStore, error) {
 	if path == "" {
-		path = "/var/lib/chatwarden/bot.sqlite3"
+		path = DB_FILE
 	}
 	db, err := sql.Open("sqlite", pyrt.SqliteDSN(path, 20000, false))
 	if err != nil {

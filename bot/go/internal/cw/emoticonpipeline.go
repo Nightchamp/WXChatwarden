@@ -71,10 +71,10 @@ type EmoticonPipeline struct {
 
 func NewEmoticonPipeline(cacheDir, runtimeDir string) *EmoticonPipeline {
 	if cacheDir == "" {
-		cacheDir = "/var/lib/chatwarden/v312-emoticon-cache"
+		cacheDir = pyJoin(DATA_DIR, "v312-emoticon-cache")
 	}
 	if runtimeDir == "" {
-		runtimeDir = "/var/lib/chatwarden/v312-emoticon-runtime"
+		runtimeDir = pyJoin(DATA_DIR, "v312-emoticon-runtime")
 	}
 	for _, d := range []string{cacheDir, runtimeDir} {
 		os.MkdirAll(d, 0o755)

@@ -15,12 +15,32 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+from .paths import secret_file
+
 ENDPOINT = os.environ.get('CW_DECISION_ENDPOINT', 'http://127.0.0.1:8645/v1/decide')
 HEALTH_ENDPOINT = os.environ.get(
     'CW_DECISION_HEALTH_ENDPOINT',
     'http://127.0.0.1:8645/healthz',
 )
-KEY_FILE = Path('/etc/chatwarden/secrets/decision_gateway.key')
+KEY_FILE = secret_file('CW_DECISION_KEY_FILE', 'decision_gateway.key')
+def _private_ipv4(host):
+    """A loopback or RFC 1918 IPv4 literal: the decision service stays on
+    this machine or its private network."""
+    parts = host.split('.')
+    # Plain decimal parts only: "010" would be octal to the C resolver.
+    if len(parts) != 4 or not all(p.isascii() and p.isdigit() and len(p) <= 3 and int(p) <= 255
+                                  and (p == '0' or p[0] != '0') for p in parts):
+        return False
+    a, b = int(parts[0]), int(parts[1])
+    return a in (10, 127) or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)
+
+
+# Hosts the decision endpoints may name: 127.0.0.1, plus the private IPv4
+# literals listed in CW_DECISION_ALLOWED_HOSTS (anything else is ignored).
+ALLOWED_HOSTS = frozenset(
+    {'127.0.0.1'}
+    | {h.strip() for h in os.environ.get('CW_DECISION_ALLOWED_HOSTS', '').split(',') if _private_ipv4(h.strip())}
+)
 CONFIG_FILE = Path(__file__).resolve().parents[1] / 'decision-shadow.json'
 CURRENT_DECISIONS = ('followup_v2', 'history_intent_v1', 'media_route_v3')
 
@@ -248,7 +268,7 @@ def validate_response(data, request):
 
 def execute(payload, key, endpoint=ENDPOINT):
     parts = urlsplit(endpoint)
-    if (parts.scheme != 'http' or parts.hostname not in {'127.0.0.1', '127.0.0.1'}
+    if (parts.scheme != 'http' or parts.hostname not in ALLOWED_HOSTS
             or parts.path != '/v1/decide' or parts.username or parts.password or parts.query or parts.fragment):
         raise DecisionClientError('invalid_endpoint')
     request = urllib.request.Request(endpoint, data=json.dumps(payload, allow_nan=False).encode(),
@@ -272,7 +292,7 @@ def execute(payload, key, endpoint=ENDPOINT):
 
 def discover_modes(endpoint=HEALTH_ENDPOINT):
     parts = urlsplit(endpoint)
-    if (parts.scheme != 'http' or parts.hostname not in {'127.0.0.1', '127.0.0.1'}
+    if (parts.scheme != 'http' or parts.hostname not in ALLOWED_HOSTS
             or parts.path != '/healthz' or parts.username or parts.password
             or parts.query or parts.fragment):
         raise DecisionClientError('invalid_endpoint')

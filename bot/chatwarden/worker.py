@@ -421,9 +421,9 @@ class GroupWorker(
         self._v392_state_db = str(
             os.environ.get(
                 "CW_V392_STATE_DB",
-                "/var/lib/chatwarden/bot.sqlite3",
+                str(core.DB_FILE),
             )
-            or "/var/lib/chatwarden/bot.sqlite3"
+            or str(core.DB_FILE)
         )
         self._v392_state_ready = True
         if self.proactive_shadow_enabled:
@@ -641,7 +641,7 @@ class GroupWorker(
 
         if (
             not sender_wxid
-            and display == os.environ.get("CW_OWNER_DISPLAY", "Owner")
+            and display == core.owner_display()
         ):
             return "me"
 

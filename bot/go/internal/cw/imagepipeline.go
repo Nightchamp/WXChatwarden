@@ -99,7 +99,7 @@ type ImagePipeline struct {
 
 func NewImagePipeline(db *store.MessageDb, cacheDir string) *ImagePipeline {
 	if cacheDir == "" {
-		cacheDir = "/var/lib/chatwarden/db-image-cache-v3"
+		cacheDir = pyJoin(DATA_DIR, "db-image-cache-v3")
 	}
 	os.MkdirAll(cacheDir, 0o755)
 	os.Chmod(cacheDir, 0o700)

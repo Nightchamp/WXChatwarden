@@ -2,6 +2,9 @@
 package cw
 
 import (
+	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
@@ -17,11 +20,90 @@ var BUS_FILE = `/run/wechat-dbus-address`
 
 var UI_MAIN_MARKER_FILE = pyrt.EnvStr(`CW_UI_MAIN_MARKER`, `/home/wechat/.cache/wechat-atspi/ui-main.ready`)
 
-var GROUPS_FILE = `/var/lib/chatwarden/groups.json`
+// pyPath is str(pathlib.PurePosixPath(s)): repeated slashes and "."
+// segments go, ".." stays (the file system resolves it), and a leading
+// "//" is kept as POSIX allows.
+func pyPath(s string) string {
+	root := ""
+	switch {
+	case strings.HasPrefix(s, "//") && !strings.HasPrefix(s, "///"):
+		root = "//"
+	case strings.HasPrefix(s, "/"):
+		root = "/"
+	}
+	var parts []string
+	for _, p := range strings.Split(s, "/") {
+		if p != "" && p != "." {
+			parts = append(parts, p)
+		}
+	}
+	if root == "" && len(parts) == 0 {
+		return "."
+	}
+	return root + strings.Join(parts, "/")
+}
 
-var PAUSE_FILE = `/var/lib/chatwarden/bot.pause`
+// pyJoin is str(Path(dir) / name) for a plain file name.
+func pyJoin(dir, name string) string {
+	switch {
+	case dir == ".":
+		return name
+	case strings.HasSuffix(dir, "/"):
+		return dir + name
+	}
+	return dir + "/" + name
+}
 
-var DB_FILE = `/var/lib/chatwarden/bot.sqlite3`
+// envDir is paths._env_dir: a leading "//" becomes "/", and a ".." stops
+// the bot (past a symlink, joining names under it and the file system's
+// own lookup would reach different directories).
+func envDir(name, def string) string {
+	value := pystr.Strip(pyrt.EnvStr(name, ""))
+	if value == "" {
+		value = def
+	}
+	path := value
+	if strings.HasPrefix(path, "//") {
+		path = "/" + strings.TrimLeft(path, "/")
+	}
+	path = pyPath(path)
+	for _, part := range strings.Split(path, "/") {
+		if part == ".." {
+			fmt.Fprintln(os.Stderr, name+` must not contain "..": `+value)
+			os.Exit(1)
+		}
+	}
+	return path
+}
+
+// DATA_DIR holds state, caches and runtime files; SECRETS_DIR holds the
+// gateway key files (paths.py).
+var DATA_DIR = envDir("CW_DATA_DIR", "/var/lib/chatwarden")
+
+var SECRETS_DIR = envDir("CW_SECRETS_DIR", "/etc/chatwarden/secrets")
+
+// secretFile is paths.secret_file: its own variable if set, else name in
+// SECRETS_DIR.
+func secretFile(envName, name string) string {
+	if v := pystr.Strip(pyrt.EnvStr(envName, "")); v != "" {
+		return pyPath(v)
+	}
+	return pyJoin(SECRETS_DIR, name)
+}
+
+var GROUPS_FILE = pyJoin(DATA_DIR, "groups.json")
+
+var PAUSE_FILE = pyJoin(DATA_DIR, "bot.pause")
+
+var DB_FILE = pyJoin(DATA_DIR, "bot.sqlite3")
+
+// ownerDisplay is config.owner_display: the owner's display name, read on
+// every call like the legacy sender check always did.
+func ownerDisplay() string { return pyrt.EnvStr("CW_OWNER_DISPLAY", "Owner") }
+
+// MODEL_BRAND is an optional model family name for prompts that mention
+// the model; empty keeps the generic wording. Read at start.
+var MODEL_BRAND = pystr.Strip(pyrt.EnvStr("CW_MODEL_BRAND", ""))
 
 var FOLLOWUP_GATE_CONTEXT_MESSAGES = pyrt.MaxI(1, pyrt.MinI(6, pyrt.EnvInt(`CW_V315_GATE_CONTEXT_MESSAGES`, `4`)))
 
@@ -96,9 +178,9 @@ var IMAGE_GEN_ACK = `我画一下～`
 
 var IMAGE_EDIT_ACK = `我改一下～`
 
-var IMAGE_GEN_DISABLE_FILE = `/var/lib/chatwarden/imagegen.disabled`
+var IMAGE_GEN_DISABLE_FILE = pyJoin(DATA_DIR, "imagegen.disabled")
 
-var IMAGE_GEN_KEY_FILE = pyrt.EnvStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, `/etc/chatwarden/secrets/imagegen_gateway.key`)
+var IMAGE_GEN_KEY_FILE = pyrt.EnvStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, pyJoin(SECRETS_DIR, "imagegen_gateway.key"))
 
 var IMAGE_GEN_ENDPOINT = pystr.Strip(pyrt.EnvStr(`CW_IMAGEGEN_ENDPOINT`, `http://127.0.0.1:8652/v1/generate`))
 
@@ -341,7 +423,31 @@ var OWNER_CONTEXT_LIMIT = 6
 
 var OWNER_CONTEXT_WINDOW = 600
 
-var _OWNER_OPS_TARGET_RE = pyre.MustCompile(`(?:服务器|服务|日志|配置|容器|进程|端口|代码|脚本|文件|部署|安装|额度|账号|证书|VPS|docker|nginx|systemd)`, pyre.I)
+// pyEscape is Python's re.escape: a backslash before each character that
+// re treats as special, so the term matches itself.
+func pyEscape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// A deployment can add its own host or service names: literal words
+// separated by "," or "|" (CW_OWNER_OPS_EXTRA_TERMS).
+var _OWNER_OPS_TARGET_RE = pyre.MustCompile(`(?:服务器|服务|日志|配置|容器|进程|端口|代码|脚本|文件|部署|安装|`+
+	`额度|账号|证书|VPS|docker|nginx|systemd`+func() string {
+	var extra strings.Builder
+	for _, term := range strings.FieldsFunc(pyrt.EnvStr("CW_OWNER_OPS_EXTRA_TERMS", ""), func(r rune) bool { return r == ',' || r == '|' }) {
+		if term = pystr.Strip(term); term != "" {
+			extra.WriteString("|" + pyEscape(term))
+		}
+	}
+	return extra.String()
+}()+`)`, pyre.I)
 
 var _OWNER_EXPLICIT_TASK_RE = pyre.MustCompile(`^\s*(?:@\S+\s*)*(?:(?:执行|运行|开始)?管理员任务|(?:执行|运行)任务|タスクを?実行(?:して)?|/task)\s*[:：]\s*\S`, pyre.I)
 

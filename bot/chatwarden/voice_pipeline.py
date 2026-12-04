@@ -12,6 +12,7 @@ import pysilk
 
 from . import core
 from .db_reader import VoiceMediaNotFound
+from .paths import DATA_DIR
 
 
 class VoicePipeline:
@@ -29,7 +30,7 @@ class VoicePipeline:
     # exact not-found is retried; each attempt re-reads the WAL-aware cache.
     MEDIA_RETRY_DELAYS = (0.5, 1.0, 1.5, 2.0, 3.0)
 
-    def __init__(self, db, cache_dir="/var/lib/chatwarden/db-voice-cache-v1"):
+    def __init__(self, db, cache_dir=str(DATA_DIR / "db-voice-cache-v1")):
         self.db = db
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(parents=True, exist_ok=True)

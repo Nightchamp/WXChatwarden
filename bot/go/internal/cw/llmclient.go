@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +24,11 @@ import (
 )
 
 var (
-	LLM_ENDPOINT       = pyrt.EnvStr("CW_LLM_ENDPOINT", "http://127.0.0.1:8643/v1/execute")
-	LLM_KEY_FILE       = "/etc/chatwarden/secrets/gateway.key"
+	LLM_ENDPOINT = pyrt.EnvStr("CW_LLM_ENDPOINT", "http://127.0.0.1:8643/v1/execute")
+	LLM_KEY_FILE = secretFile("CW_LLM_KEY_FILE", "gateway.key")
+	// GATEWAY_DIR is the gateway's install directory; a reply naming it
+	// leaked internals.
+	GATEWAY_DIR        = pyrt.OrStr(pystr.Strip(pyrt.EnvStr("CW_GATEWAY_DIR", "")), "/opt/chatwarden/gateway")
 	LLM_TIMEOUT        = 130
 	LLM_VISION_TIMEOUT = 140
 	LLM_MAX_RESPONSE   = 2 * 1024 * 1024
@@ -126,32 +130,84 @@ func llmBusy() bool {
 	return _LLM_ACTIVE > 0
 }
 
+// REFERENCE_URLS is the optional link reading (CW_LLM_REFERENCE_URLS=1; the
+// gateway must accept "urls"): formal, private and research requests name
+// up to two links of the current message and its quote, and the gateway
+// reads them and appends the text as untrusted reference data.
+var REFERENCE_URLS = pyrt.StrSet("1", "true", "yes", "on")[strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_LLM_REFERENCE_URLS", "")))]
+
+const LINK_LIMIT = 2
+
+// linkRe and linkTrailing are llm_client._LINK_RE and _LINK_TRAILING, a
+// strict subset of such a gateway's request check.
+var linkRe = pyre.MustCompile(`https?://[^\s\x00-\x1f\x7f<>"'` + "`" + `，。！？；：、（）【】《》「」『』“”‘’…]+`)
+
+const linkTrailing = ".,;:!?)]}'\"*_~"
+
+// referenceURLs is llm_client.reference_urls.
+func referenceURLs(text string) []string {
+	if !REFERENCE_URLS {
+		return nil
+	}
+	var urls []string
+	for _, url := range linkRe.FindAll(text) {
+		url = strings.TrimRight(url, linkTrailing)
+		parts := strings.SplitN(url, "/", 4)
+		if pystr.Len(url) <= 2000 && len(parts) > 2 && strings.Contains(parts[2], ".") && !slices.Contains(urls, url) {
+			urls = append(urls, url)
+			if len(urls) >= LINK_LIMIT {
+				break
+			}
+		}
+	}
+	return urls
+}
+
+// linksLogField is llm_client.links_log_field.
+func linksLogField(result LLMResult) string {
+	if !REFERENCE_URLS {
+		return ""
+	}
+	links := orPy(result, "links")
+	if links == "" {
+		links = "-"
+	}
+	return " links=" + links
+}
+
+func withURLs(payload *pyjson.Object, urls []string) *pyjson.Object {
+	if len(urls) > 0 && REFERENCE_URLS {
+		payload.Set("urls", urls[:pyrt.MinI(LINK_LIMIT, len(urls))])
+	}
+	return payload
+}
+
 // executeFormal is llm_client.execute_formal.
-func executeFormal(cfg pyrt.GroupCfg, prompt string, explicit bool) (LLMResult, error) {
+func executeFormal(cfg pyrt.GroupCfg, prompt string, explicit bool, urls []string) (LLMResult, error) {
 	chat := pystr.Strip(pyrt.CfgString(cfg, "chat_username"))
 	if !strings.HasSuffix(chat, "@chatroom") || !pystr.IsDigit(chat[:len(chat)-9]) {
 		return nil, llmErr("unpinned_group")
 	}
-	return executeText("formal", chat, prompt, explicit)
+	return executeText("formal", chat, prompt, explicit, urls)
 }
 
 // executePrivate is llm_client.execute_private.
-func executePrivate(cfg pyrt.GroupCfg, prompt string, explicit bool) (LLMResult, error) {
+func executePrivate(cfg pyrt.GroupCfg, prompt string, explicit bool, urls []string) (LLMResult, error) {
 	peer := pyrt.CfgString(cfg, "chat_username")
 	if privatePeerRe.FullMatch(peer) == nil || cfg["name"] != "private:"+peer {
 		return nil, llmErr("invalid_private_identity")
 	}
-	return executeText("private", "private:"+peer, prompt, explicit)
+	return executeText("private", "private:"+peer, prompt, explicit, urls)
 }
 
-func executeText(kind, scope, prompt string, explicit bool) (LLMResult, error) {
+func executeText(kind, scope, prompt string, explicit bool, urls []string) (LLMResult, error) {
 	payload := pyjson.NewObject().
 		Set("task_kind", kind).
 		Set("request_id", "bot-"+tokenHex(16)).
 		Set("session_key", "chatwarden:"+_LLM_EPOCH+":"+scope).
 		Set("prompt", prompt).
 		Set("explicit", explicit)
-	return llmExecute(payload, LLM_TIMEOUT, false)
+	return llmExecute(withURLs(payload, urls), LLM_TIMEOUT, false)
 }
 
 func validateAuxiliary(kind string, raw any) bool {
@@ -181,7 +237,7 @@ func validateAuxiliary(kind string, raw any) bool {
 		if !ok1 || !ok2 {
 			return false
 		}
-		if pystr.Len(transcript) > 20000 || strings.Contains(strings.ToLower(transcript), "<think>") || strings.Contains(transcript, "/opt/chatwarden/gateway") {
+		if pystr.Len(transcript) > 20000 || strings.Contains(strings.ToLower(transcript), "<think>") || strings.Contains(transcript, GATEWAY_DIR) {
 			return false
 		}
 		if speech {
@@ -198,7 +254,7 @@ func validateAuxiliary(kind string, raw any) bool {
 		values[k] = s
 	}
 	bad := func(v string) bool {
-		return strings.Contains(strings.ToLower(v), "<think>") || strings.Contains(v, "/opt/chatwarden/gateway")
+		return strings.Contains(strings.ToLower(v), "<think>") || strings.Contains(v, GATEWAY_DIR)
 	}
 	if kind == "settings_intent" {
 		if !(pystr.Len(values["commands"]) <= 3000 && pystr.Strip(values["reply"]) != "" && pystr.Len(values["reply"]) <= 600) {
@@ -346,13 +402,13 @@ func executeVoiceTranscript(audioPath string) (LLMResult, error) {
 }
 
 // executeResearch is llm_client.execute_research.
-func executeResearch(prompt string) (LLMResult, error) {
+func executeResearch(prompt string, urls []string) (LLMResult, error) {
 	payload := pyjson.NewObject().
 		Set("task_kind", "research").
 		Set("request_id", "bot-"+tokenHex(16)).
 		Set("prompt", prompt).
 		Set("explicit", true)
-	return llmExecute(payload, 320, false)
+	return llmExecute(withURLs(payload, urls), 320, false)
 }
 
 func readKey(path string, minLen int, kind string) (string, error) {

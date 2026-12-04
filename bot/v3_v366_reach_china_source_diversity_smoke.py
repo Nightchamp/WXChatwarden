@@ -14,7 +14,7 @@ from chatwarden import core
 def main() -> None:
     captured = []
     original_execute = core.llm_client.execute_research
-    def fake_execute(prompt):
+    def fake_execute(prompt, urls=()):  # v3.210: urls = links of the current message
         captured.append(prompt)
         return {'text': 'fixture reach result', 'request_id': 'source-policy-fixture',
                 'duration_ms': 1, 'tool_count': 2, 'web_used': True}

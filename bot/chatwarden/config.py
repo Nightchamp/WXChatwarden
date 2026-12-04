@@ -9,12 +9,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from .paths import DATA_DIR, SECRETS_DIR
+
 __all__ = [
     'BUS_FILE',
     'UI_MAIN_MARKER_FILE',
     'GROUPS_FILE',
     'PAUSE_FILE',
     'DB_FILE',
+    'owner_display',
+    'MODEL_BRAND',
     'FOLLOWUP_GATE_CONTEXT_MESSAGES',
     'FOLLOWUP_GATE_CONTEXT_CHARS',
     'AGENT_REACH_MARKER',
@@ -139,11 +143,21 @@ UI_MAIN_MARKER_FILE = Path(
     )
 )
 
-GROUPS_FILE = Path('/var/lib/chatwarden/groups.json')
+GROUPS_FILE = DATA_DIR / 'groups.json'
 
-PAUSE_FILE = Path('/var/lib/chatwarden/bot.pause')
+PAUSE_FILE = DATA_DIR / 'bot.pause'
 
-DB_FILE = Path('/var/lib/chatwarden/bot.sqlite3')
+DB_FILE = DATA_DIR / 'bot.sqlite3'
+
+def owner_display():
+    """The owner's display name, used where prompts and checks name the owner
+    (read on every call, like the legacy sender check always did)."""
+    return os.environ.get('CW_OWNER_DISPLAY', 'Owner')
+
+
+# Optional model family name for prompts that mention the model (e.g. the
+# private-chat voice rule); empty keeps the generic wording. Read at start.
+MODEL_BRAND = os.environ.get('CW_MODEL_BRAND', '').strip()
 
 # db-native-v3.24-followup-light-gate
 FOLLOWUP_GATE_CONTEXT_MESSAGES = max(
@@ -352,12 +366,12 @@ IMAGE_GEN_ACK = '我画一下～'
 
 IMAGE_EDIT_ACK = '我改一下～'
 
-IMAGE_GEN_DISABLE_FILE = Path('/var/lib/chatwarden/imagegen.disabled')
+IMAGE_GEN_DISABLE_FILE = DATA_DIR / 'imagegen.disabled'
 
 IMAGE_GEN_KEY_FILE = Path(
     os.environ.get(
         'CW_IMAGEGEN_AUTH_KEY_FILE',
-        '/etc/chatwarden/secrets/imagegen_gateway.key',
+        str(SECRETS_DIR / 'imagegen_gateway.key'),
     )
 )
 
@@ -722,7 +736,15 @@ OWNER_CONTEXT_WINDOW = 600
 
 _OWNER_OPS_TARGET_RE = re.compile(
     r'(?:服务器|服务|日志|配置|容器|进程|端口|代码|脚本|文件|部署|安装|'
-    r'额度|账号|证书|VPS|docker|nginx|systemd)',
+    r'额度|账号|证书|VPS|docker|nginx|systemd'
+    # A deployment can add its own host or service names: literal words
+    # separated by "," or "|" (CW_OWNER_OPS_EXTRA_TERMS).
+    + ''.join(
+        '|' + re.escape(term.strip())
+        for term in re.split(r'[,|]', os.environ.get('CW_OWNER_OPS_EXTRA_TERMS', ''))
+        if term.strip()
+    )
+    + ')',
     re.I,
 )
 
