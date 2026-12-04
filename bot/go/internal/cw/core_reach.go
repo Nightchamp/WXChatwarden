@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -27,7 +29,7 @@ func externalFeedbackAgentReachIntent(trigger, prompt string) bool {
 	if _CURRENT_EXTERNAL_URL_RE.Has(current) {
 		return true
 	}
-	return anyIn(prompt, _EXTERNAL_FEEDBACK_CARD_MARKERS)
+	return pyrt.AnyIn(prompt, _EXTERNAL_FEEDBACK_CARD_MARKERS)
 }
 
 func isAgentReachMarker(text string) bool { return pystr.Strip(text) == AGENT_REACH_MARKER }
@@ -95,7 +97,7 @@ func splitAgentReachReply(text string, maxChars int) []string {
 	if source != "" && strings.Contains(body, "\n\n") {
 		parts := strings.SplitN(body, "\n\n", 2)
 		first, remainder := pystr.Strip(parts[0]), pystr.Strip(parts[1])
-		conclusionLimit := minI(limit, 700)
+		conclusionLimit := pyrt.MinI(limit, 700)
 		if l := pystr.Len(first); l >= 20 && l <= conclusionLimit && remainder != "" {
 			chunks = append(chunks, _split_wechat_reply_text(first, limit)...)
 			chunks = append(chunks, _split_wechat_reply_text(remainder, limit)...)
@@ -111,8 +113,8 @@ func splitAgentReachReply(text string, maxChars int) []string {
 	return chunks
 }
 
-func callAgentReach(cfg GroupCfg, prompt, senderIdentity string, snap *ContextSnapshot) (string, error) {
-	privateChat := strings.HasPrefix(cfgString(cfg, "name"), "private:")
+func callAgentReach(cfg pyrt.GroupCfg, prompt, senderIdentity string, snap *ContextSnapshot) (string, error) {
+	privateChat := strings.HasPrefix(pyrt.CfgString(cfg, "name"), "private:")
 	if snap == nil {
 		snap = freezeLLMContextBounded(cfg, senderIdentity, prompt, nil)
 	}
@@ -132,11 +134,11 @@ func callAgentReach(cfg GroupCfg, prompt, senderIdentity string, snap *ContextSn
 	result, err := executeResearch(policy + "\n\n" + _AGENT_REACH_CHINA_SOURCE_DIVERSITY_POLICY + "\n\n" + prepared)
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log("[v3.133-llm-research] failed=yes kind=" + e.Kind + " fallback=no")
+			pyrt.Log("[v3.133-llm-research] failed=yes kind=" + e.Kind + " fallback=no")
 		}
 		return "", err
 	}
-	log("[v3.133-llm-research] request_id=" + result.Py("request_id") + " completed=yes " +
+	pyrt.Log("[v3.133-llm-research] request_id=" + result.Py("request_id") + " completed=yes " +
 		"duration_ms=" + result.Py("duration_ms") + " tools=" + result.Py("tool_count") + " " +
 		"web_used=" + result.Py("web_used") + " session=no fallback=no")
 	return result.Str("text"), nil

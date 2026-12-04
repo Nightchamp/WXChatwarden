@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -15,7 +17,7 @@ import (
 // resolved.
 type historyRequest struct {
 	chatName, trigger, requestText string
-	cfg                            GroupCfg
+	cfg                            pyrt.GroupCfg
 	nowT                           time.Time
 	nowDT                          time.Time
 	shadowCandidate                bool
@@ -30,7 +32,7 @@ func (h *historyRequest) observe(route string) {
 
 // groupHistorySummaryContext is history_summary.group_history_summary_context.
 // route receives the chosen route ("none", "clarify", "summary", ...).
-func groupHistorySummaryContext(chatName string, cfg GroupCfg, trigger, requestText string, nowT time.Time, route *string) string {
+func groupHistorySummaryContext(chatName string, cfg pyrt.GroupCfg, trigger, requestText string, nowT time.Time, route *string) string {
 	setRoute := func(r string) {
 		if route != nil {
 			*route = r
@@ -46,7 +48,7 @@ func groupHistorySummaryContext(chatName string, cfg GroupCfg, trigger, requestT
 	}
 	rows := historyRowsFor(chatName, sp, trigger, requestText)
 	total := len(rows)
-	historyRoute := orStr(h.activeRoute, "summary")
+	historyRoute := pyrt.OrStr(h.activeRoute, "summary")
 	setRoute(historyRoute)
 	baseLines := historyHeaderLines(sp, total, historyRoute)
 	selected, sampled := sampleHistoryLines(renderHistoryRows(rows, cfg), baseLines)
@@ -67,11 +69,11 @@ func groupHistorySummaryContext(chatName string, cfg GroupCfg, trigger, requestT
 	if pystr.Len(block) > _GROUP_HISTORY_MAX_CHARS {
 		block = pystr.Head(block, _GROUP_HISTORY_MAX_CHARS-1) + "…"
 	}
-	log("[v3.167-group-history-route] " +
-		"group=" + repr(chatName) + " range=" + sp.Source + " " +
+	pyrt.Log("[v3.167-group-history-route] " +
+		"group=" + pyrt.Repr(chatName) + " range=" + sp.Source + " " +
 		"route=" + historyRoute + " " +
 		fmt.Sprintf("total=%d injected=%d chars=%d ", total, len(selected), pystr.Len(block)) +
-		"sampled=" + yesNo(sampled))
+		"sampled=" + pyrt.YesNo(sampled))
 	_group_history_cursor_save(chatName, trigger, sp, h.nowDT)
 	if h.decisionMode == "shadow" {
 		h.observe("summary")
@@ -90,8 +92,8 @@ func (h *historyRequest) resolveSpec() (sp *HistorySpec, early, earlyRoute strin
 		r, err := decisionDecideHistoryIntent(snap)
 		if err != nil {
 			r = "host_fallback"
-			log("[v3.167-decision-active] kind=history_intent_v1 " +
-				"error=" + errName(err) + " fallback=legacy")
+			pyrt.Log("[v3.167-decision-active] kind=history_intent_v1 " +
+				"error=" + pyrt.ErrName(err) + " fallback=legacy")
 		}
 		if r == "none" {
 			return nil, "", "none"
@@ -219,7 +221,7 @@ func historyHeaderLines(sp *HistorySpec, total int, historyRoute string) []strin
 }
 
 // renderHistoryRows formats rows as "[HH:MM][sender] text".
-func renderHistoryRows(rows []histRow, cfg GroupCfg) []string {
+func renderHistoryRows(rows []histRow, cfg pyrt.GroupCfg) []string {
 	var rendered []string
 	for _, r := range rows {
 		msg := _group_history_sanitize_message(r.content)
@@ -244,14 +246,14 @@ func sampleHistoryLines(rendered, baseLines []string) (selected []string, sample
 		return selected, false
 	}
 	headerChars := pystr.Len(strings.Join(baseLines, "\n")) + 256
-	available := maxI(1000, _GROUP_HISTORY_MAX_CHARS-headerChars)
+	available := pyrt.MaxI(1000, _GROUP_HISTORY_MAX_CHARS-headerChars)
 	sum := 0
 	for _, l := range selected {
 		sum += pystr.Len(l) + 1
 	}
-	avg := maxF(1.0, float64(sum)/float64(len(selected)))
-	byChars := maxI(20, int(float64(available)/avg))
-	budget := minI(_GROUP_HISTORY_MAX_ROWS, byChars)
+	avg := pyrt.MaxF(1.0, float64(sum)/float64(len(selected)))
+	byChars := pyrt.MaxI(20, int(float64(available)/avg))
+	budget := pyrt.MinI(_GROUP_HISTORY_MAX_ROWS, byChars)
 	if len(selected) <= budget {
 		return selected, false
 	}
@@ -273,7 +275,7 @@ func sampleHistoryLines(rendered, baseLines []string) (selected []string, sample
 }
 
 // groupHistorySenderLabel is history_summary.group_history_sender_label.
-func groupHistorySenderLabel(personID string, cfg GroupCfg) string {
+func groupHistorySenderLabel(personID string, cfg pyrt.GroupCfg) string {
 	display := pystr.Strip(senderLabel(personID, cfg))
 	wxid := _v317_sender_wxid(pystr.Strip(personID))
 	if display == "" || strings.HasPrefix(display, "wxid_") || strings.HasPrefix(display, "dbwxid:") {

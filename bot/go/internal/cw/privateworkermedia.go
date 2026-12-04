@@ -7,16 +7,18 @@ import (
 	"os"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
 
 func (pw *PrivateWorker) mediaRouteSnapshot(ev *Event, visualAvailable bool, visualSource string, explicitPrefix bool) *MediaRouteSnapshot {
-	current := pystr.Strip(orStr(privateCurrentText(ev), ev.Text))
+	current := pystr.Strip(pyrt.OrStr(privateCurrentText(ev), ev.Text))
 	if current == "" {
 		return nil
 	}
-	source := orStr(visualSource, "none")
+	source := pyrt.OrStr(visualSource, "none")
 	if !mediaRouteSources[source] {
 		source = "none"
 		if visualAvailable {
@@ -30,7 +32,7 @@ func (pw *PrivateWorker) mediaRouteSnapshot(ev *Event, visualAvailable bool, vis
 		CurrentMessage: current,
 		Aliases: [][2]string{{pw.ChatName(), "CURRENT_SENDER"}, {pw.peerWxid, "CURRENT_SENDER"},
 			{ev.BotDisplayName, "BOT"}, {pw.botWxid, "BOT"}},
-		ChatIdentity: pw.peerWxid, SenderIdentity: pw.peerWxid, CreatedAt: now(),
+		ChatIdentity: pw.peerWxid, SenderIdentity: pw.peerWxid, CreatedAt: pyrt.Now(),
 		VisualAvailable: visualAvailable, VisualSource: source, ExplicitImagegenPrefix: explicitPrefix, ExplicitAddress: true,
 	}
 }
@@ -46,10 +48,10 @@ func (pw *PrivateWorker) mediaRouteActiveDecide(ev *Event, visualAvailable bool,
 	localID := ev.LocalID
 	route, err := decisionDecideMediaRoute(snap, DecisionMeta{LocalID: &localID})
 	if err != nil {
-		log("[v3.167-decision-active] kind=media_route_v3 private=yes error=" + errName(err) + " fallback=legacy")
+		pyrt.Log("[v3.167-decision-active] kind=media_route_v3 private=yes error=" + pyrt.ErrName(err) + " fallback=legacy")
 		return "host_fallback"
 	}
-	return orStr(route, "host_fallback")
+	return pyrt.OrStr(route, "host_fallback")
 }
 
 func (pw *PrivateWorker) mediaRouteShadowObserve(ev *Event, legacyRoute string, visualAvailable bool, visualSource string, explicitPrefix bool) bool {
@@ -63,7 +65,7 @@ func (pw *PrivateWorker) mediaRouteShadowObserve(ev *Event, legacyRoute string, 
 	localID := ev.LocalID
 	queued := decisionSubmitMediaRoute(snap, pyjson.NewObject().Set("legacy_route", legacyRoute), DecisionMeta{LocalID: &localID})
 	if !queued {
-		log("[v3.163-decision-media-shadow-private] queued=no behavior=legacy")
+		pyrt.Log("[v3.163-decision-media-shadow-private] queued=no behavior=legacy")
 	}
 	return queued
 }
@@ -119,15 +121,15 @@ func (pw *PrivateWorker) resolveQuoteTarget(meta *QuoteMeta) *Event {
 		return db.V310PrivateEventBySvrid(resolved, meta.Svrid, snap)
 	}()
 	if err != nil {
-		log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_lookup=failed error=%s: %s", name, meta.Svrid, errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_lookup=failed error=%s: %s", name, meta.Svrid, pyrt.ErrName(err), err.Error()))
 		return nil
 	}
 	if target == nil {
-		log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_target=unresolved", name, meta.Svrid))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_target=unresolved", name, meta.Svrid))
 		return nil
 	}
 	if target.ChatUsername != pw.peerWxid {
-		log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_target=rejected-scope", name, meta.Svrid))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s quote_svrid=%d quote_target=rejected-scope", name, meta.Svrid))
 		return nil
 	}
 	return target
@@ -149,17 +151,17 @@ func (pw *PrivateWorker) quotePrompt(currentText string, meta *QuoteMeta, target
 		case appDetail != "":
 			targetText = appDetail
 		default:
-			targetText = orStr(pystr.Strip(target.Text), "[无法解析的被引用消息]")
+			targetText = pyrt.OrStr(pystr.Strip(target.Text), "[无法解析的被引用消息]")
 		}
 		sender := pystr.Strip(target.SenderUsername)
 		if pw.botWxid != "" && sender == pw.botWxid {
 			label = "我之前的消息"
 		} else {
-			label = pystr.Strip(orStr(target.SenderDisplay, orStr(pw.ChatName(), pw.peerWxid)))
+			label = pystr.Strip(pyrt.OrStr(target.SenderDisplay, pyrt.OrStr(pw.ChatName(), pw.peerWxid)))
 		}
 	} else {
-		targetText = orStr(pystr.Strip(meta.Content), "[被引用消息无法从历史库精确解析]")
-		label = pystr.Strip(orStr(meta.Displayname, "被引用消息"))
+		targetText = pyrt.OrStr(pystr.Strip(meta.Content), "[被引用消息无法从历史库精确解析]")
+		label = pystr.Strip(pyrt.OrStr(meta.Displayname, "被引用消息"))
 	}
 	limit := 500
 	if appDetail != "" {
@@ -178,14 +180,14 @@ func (pw *PrivateWorker) quotePrompt(currentText string, meta *QuoteMeta, target
 
 func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, referenceSource string) {
 	name := pw.name()
-	started := monotonic()
+	started := pyrt.Monotonic()
 	localID := ev.LocalID
 	var generated *ImageGenResult
 	imageSent := false
 	defer func() {
 		if generated != nil && generated.Path != "" {
 			if err := os.Remove(generated.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d cleanup_error=%s: %s", name, localID, errName(err), err.Error()))
+				pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d cleanup_error=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 			}
 		}
 		if referencePath != "" {
@@ -195,7 +197,7 @@ func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, r
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = panicErr(r)
+				err = pyrt.PanicErr(r)
 			}
 		}()
 		generated, err = callImageGen(prompt, aspect, pw.ChatName(), referencePath)
@@ -203,7 +205,7 @@ func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, r
 			return err
 		}
 		if pw.Stopped() || !imageGenEnabled() {
-			log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d send_suppressed=yes reason=worker-stopping-or-runtime-disabled", name, localID))
+			pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d send_suppressed=yes reason=worker-stopping-or-runtime-disabled", name, localID))
 			return nil
 		}
 		sendSeconds, err := privateFocusAndSendImage(pw.ChatName(), generated.Path)
@@ -218,16 +220,16 @@ func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, r
 		if err := saveMessage(pw.contextName, "bot", BOT_PREFIX+label+pystr.Head(saved, 500)); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("%schat=%s peer=%s local_id=%d completed=yes image_sent=yes aspect=%s reference_source=%s provider=%s model=%s generate=%.2fs send=%.2fs total=%.2fs",
-			tag, name, repr(pw.peerWxid), localID, aspect, orStr(referenceSource, "none"), orStr(generated.Provider, "unknown"),
-			orStr(generated.Model, "unknown"), generated.Elapsed, sendSeconds, monotonic()-started))
+		pyrt.Log(fmt.Sprintf("%schat=%s peer=%s local_id=%d completed=yes image_sent=yes aspect=%s reference_source=%s provider=%s model=%s generate=%.2fs send=%.2fs total=%.2fs",
+			tag, name, pyrt.Repr(pw.peerWxid), localID, aspect, pyrt.OrStr(referenceSource, "none"), pyrt.OrStr(generated.Provider, "unknown"),
+			pyrt.OrStr(generated.Model, "unknown"), generated.Elapsed, sendSeconds, pyrt.Monotonic()-started))
 		return nil
 	}()
 	if err == nil {
 		return
 	}
 	if imageSent {
-		log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d post_send_error=%s: %s", name, localID, errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d post_send_error=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 		return
 	}
 	var unconfirmed *ImageSendUnconfirmedError
@@ -244,9 +246,9 @@ func (pw *PrivateWorker) imagegenJob(ev *Event, prompt, aspect, referencePath, r
 		message = "当前生图额度暂时不可用，稍后再试一次。"
 	}
 	if _, serr := pw.send(BOT_PREFIX + message); serr != nil {
-		log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d failure_notice_send_error=%s: %s", name, localID, errName(serr), serr.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d failure_notice_send_error=%s: %s", name, localID, pyrt.ErrName(serr), serr.Error()))
 	}
-	log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d failed=%s: %s", name, localID, errName(err), err.Error()))
+	pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d failed=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 }
 
 // startImagegen is _v322_start_imagegen; promptOverride nil means routed.
@@ -259,7 +261,7 @@ func (pw *PrivateWorker) startImagegen(ev *Event, currentText, routedReply strin
 		prompt = imageGenRoutedPrompt(routedReply, currentText)
 	}
 	if prompt == "" {
-		log(fmt.Sprintf("[v3.29-imagegen-marker-guard] chat=%s local_id=%d marker_suppressed=yes reason=empty-prompt private=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.29-imagegen-marker-guard] chat=%s local_id=%d marker_suppressed=yes reason=empty-prompt private=yes", name, ev.LocalID))
 		return false, nil
 	}
 	aspect := imageGenAspectRatio(prompt)
@@ -269,18 +271,18 @@ func (pw *PrivateWorker) startImagegen(ev *Event, currentText, routedReply strin
 	}
 	owned := ev.Copy()
 	goAsync(func() { pw.imagegenJob(owned, prompt, aspect, "", "") })
-	log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s peer=%s local_id=%d gate=yes ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
-		name, repr(pw.peerWxid), ev.LocalID, aspect, pystr.Len(prompt), ackSeconds))
+	pyrt.Log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s peer=%s local_id=%d gate=yes ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
+		name, pyrt.Repr(pw.peerWxid), ev.LocalID, aspect, pystr.Len(prompt), ackSeconds))
 	return true, nil
 }
 
 func (pw *PrivateWorker) startImageEdit(ev *Event, currentText, imagePath, referenceSource string) error {
 	if imagePath == "" {
-		return newErr("RuntimeError", "private image edit reference is unavailable")
+		return pyrt.NewErr("RuntimeError", "private image edit reference is unavailable")
 	}
 	prompt := imageEditPrompt(currentText)
 	if prompt == "" {
-		return newErr("RuntimeError", "private image edit request has no prompt")
+		return pyrt.NewErr("RuntimeError", "private image edit request has no prompt")
 	}
 	aspect := imageGenAspectRatio(prompt)
 	ackSeconds, err := pw.send(BOT_PREFIX + IMAGE_EDIT_ACK)
@@ -289,8 +291,8 @@ func (pw *PrivateWorker) startImageEdit(ev *Event, currentText, imagePath, refer
 	}
 	owned := ev.Copy()
 	goAsync(func() { pw.imagegenJob(owned, prompt, aspect, imagePath, referenceSource) })
-	log(fmt.Sprintf("[v3.23-image-edit-private] chat=%s peer=%s local_id=%d route=yes source=%s ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
-		pw.name(), repr(pw.peerWxid), ev.LocalID, referenceSource, aspect, pystr.Len(prompt), ackSeconds))
+	pyrt.Log(fmt.Sprintf("[v3.23-image-edit-private] chat=%s peer=%s local_id=%d route=yes source=%s ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
+		pw.name(), pyrt.Repr(pw.peerWxid), ev.LocalID, referenceSource, aspect, pystr.Len(prompt), ackSeconds))
 	return nil
 }
 

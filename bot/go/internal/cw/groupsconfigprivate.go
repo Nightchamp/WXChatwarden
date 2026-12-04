@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -49,7 +51,7 @@ func privateContactOverrides() map[string]PrivateOverride {
 		if !ok {
 			continue
 		}
-		out[pystr.Strip(wxid)] = PrivateOverride{Enabled: enabled, Name: pystr.Strip(cfgString(e, "name"))}
+		out[pystr.Strip(wxid)] = PrivateOverride{Enabled: enabled, Name: pystr.Strip(pyrt.CfgString(e, "name"))}
 	}
 	return out
 }
@@ -177,7 +179,7 @@ func groupMuted(chatName string) bool {
 	name := pystr.Strip(chatName)
 	groups, _ := _v3170_groups_raw_cached()["groups"].([]any)
 	for _, it := range groups {
-		if item, ok := it.(map[string]any); ok && pystr.Strip(cfgString(item, "name")) == name {
+		if item, ok := it.(map[string]any); ok && pystr.Strip(pyrt.CfgString(item, "name")) == name {
 			return item["muted"] == true
 		}
 	}
@@ -187,11 +189,11 @@ func groupMuted(chatName string) bool {
 func updateRuntimeSetting(key string, value any) error {
 	kind, ok := _V3170_RUNTIME_SETTING_KEYS[key]
 	if !ok {
-		return newErr("RuntimeError", "unsupported runtime setting %s", repr(key))
+		return pyrt.NewErr("RuntimeError", "unsupported runtime setting %s", pyrt.Repr(key))
 	}
 	if kind == "bool" {
 		if _, ok := value.(bool); !ok {
-			return newErr("RuntimeError", "%s must be a boolean", key)
+			return pyrt.NewErr("RuntimeError", "%s must be a boolean", key)
 		}
 	}
 	return _v3170_rewrite_groups_config(func(raw *pyjson.Object) error {
@@ -212,13 +214,13 @@ type MemberCandidate struct {
 	IsMember bool
 }
 
-func groupMemberCandidates(chatName string, cfg GroupCfg) map[string]MemberCandidate {
+func groupMemberCandidates(chatName string, cfg pyrt.GroupCfg) map[string]MemberCandidate {
 	chat := pystr.Strip(chatName)
 	if cfg == nil {
-		cfg = GroupCfg{}
+		cfg = pyrt.GroupCfg{}
 	}
-	labels, _ := orAny(cfg["member_labels"], map[string]any{}).(map[string]any)
-	verified, _ := orAny(cfg["verified_members"], map[string]any{}).(map[string]any)
+	labels, _ := pyrt.OrAny(cfg["member_labels"], map[string]any{}).(map[string]any)
+	verified, _ := pyrt.OrAny(cfg["verified_members"], map[string]any{}).(map[string]any)
 	_NAMES_LOCK.RLock()
 	exact := map[string]bool{}
 	for k := range _GROUP_MEMBER_IDS[chat] {

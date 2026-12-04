@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -16,14 +18,14 @@ func (w *GroupWorker) v313TrueMention(ev *Event) bool {
 	}
 	for _, item := range ev.MentionedWxids {
 		if pystr.Strip(item) == bot {
-			log(fmt.Sprintf("[v3.13-true-mention] group=%s local_id=%d explicit=yes source=msgsource-atuserlist legacy_name_trigger=no", repr(w.chatName), ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.13-true-mention] group=%s local_id=%d explicit=yes source=msgsource-atuserlist legacy_name_trigger=no", pyrt.Repr(w.chatName), ev.LocalID))
 			return true
 		}
 	}
 	display := pystr.Strip(ev.BotDisplayName)
 	body := w.v343CurrentInstructionText(ev)
 	if display != "" && display != bot && strings.Contains(body, display) {
-		log(fmt.Sprintf("[v3.84-bot-nickname-trigger] group=%s local_id=%d explicit=yes source=current-body-group-nickname structured_mention=no", repr(w.chatName), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.84-bot-nickname-trigger] group=%s local_id=%d explicit=yes source=current-body-group-nickname structured_mention=no", pyrt.Repr(w.chatName), ev.LocalID))
 		return true
 	}
 	return false
@@ -72,7 +74,7 @@ func (w *GroupWorker) handleText(ev *Event) error {
 // explicit mention supersedes the sender's pending trigger and takes their
 // recent image burst.
 func (w *GroupWorker) newTextTurn(ev *Event) *textTurn {
-	t := &textTurn{ev: ev, name: repr(w.chatName), sender: ev.SenderUsername}
+	t := &textTurn{ev: ev, name: pyrt.Repr(w.chatName), sender: ev.SenderUsername}
 	w.v3144NoteSenderActivity(t.sender)
 	t.explicit = w.v313TrueMention(ev)
 	if t.explicit {
@@ -81,7 +83,7 @@ func (w *GroupWorker) newTextTurn(ev *Event) *textTurn {
 		delete(w.pending, t.sender)
 		w.mu.Unlock()
 		if superseded != nil {
-			log(fmt.Sprintf("[v3.206-pending-superseded] group=%s old_local_id=%d local_id=%d", t.name, superseded.Event.LocalID, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.206-pending-superseded] group=%s old_local_id=%d local_id=%d", t.name, superseded.Event.LocalID, ev.LocalID))
 		}
 		t.burst = w.v3211TakeBurst(t.sender)
 	}
@@ -115,7 +117,7 @@ func (w *GroupWorker) textExplicitImagegen(t *textTurn) (bool, error) {
 	}
 	if quotedVisual {
 		if !t.explicit {
-			log(fmt.Sprintf("[v3.153-explicit-imagegen] group=%s local_id=%d wake=yes quoted_reference=yes mention_required=no", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.153-explicit-imagegen] group=%s local_id=%d wake=yes quoted_reference=yes mention_required=no", name, ev.LocalID))
 		}
 		t.explicit = true
 		ev.Set("_v3153_explicit_imagegen_reference_expected", true)
@@ -124,7 +126,7 @@ func (w *GroupWorker) textExplicitImagegen(t *textTurn) (bool, error) {
 	if !imageGenEnabled() {
 		return true, w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
 	}
-	log(fmt.Sprintf("[v3.153-explicit-imagegen] group=%s local_id=%d route=text-to-image mention_required=no llm_gate=no", name, ev.LocalID))
+	pyrt.Log(fmt.Sprintf("[v3.153-explicit-imagegen] group=%s local_id=%d route=text-to-image mention_required=no llm_gate=no", name, ev.LocalID))
 	w.v3163MediaRouteShadowObserve(ev, "imagegen", false, "none", true)
 	w.v322StartImagegen(ev, imagegenStart{promptOverride: &explicitPrompt})
 	return true, nil
@@ -149,9 +151,9 @@ func (w *GroupWorker) textPendingEdits(t *textTurn) (bool, error) {
 		qm, _ := w.v37QuoteMetadata(ev)
 		if qm != nil && imageEditIntent(t.intentText) {
 			w.mu.Lock()
-			w.pendingImageEdit[sender] = &pendingEdit{event: ev.Copy(), created: monotonic()}
+			w.pendingImageEdit[sender] = &pendingEdit{event: ev.Copy(), created: pyrt.Monotonic()}
 			w.mu.Unlock()
-			log(fmt.Sprintf("[v3.23.1-image-edit] group=%s local_id=%d candidate=yes waiting_for_explicit_mention=yes ttl=15s", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.23.1-image-edit] group=%s local_id=%d candidate=yes waiting_for_explicit_mention=yes ttl=15s", name, ev.LocalID))
 		}
 		return false, nil
 	}
@@ -159,9 +161,9 @@ func (w *GroupWorker) textPendingEdits(t *textTurn) (bool, error) {
 	cand := w.pendingImageEdit[sender]
 	delete(w.pendingImageEdit, sender)
 	w.mu.Unlock()
-	if cand != nil && monotonic()-cand.created <= 15.0 && cand.event != nil {
+	if cand != nil && pyrt.Monotonic()-cand.created <= 15.0 && cand.event != nil {
 		ev.Set("_v323_pending_edit_event", cand.event)
-		log(fmt.Sprintf("[v3.23.1-image-edit] group=%s local_id=%d candidate_consumed=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.23.1-image-edit] group=%s local_id=%d candidate_consumed=yes", name, ev.LocalID))
 	}
 	return false, nil
 }
@@ -222,7 +224,7 @@ func (w *GroupWorker) textClassifyTrigger(t *textTurn) (bool, error) {
 		w.mu.Lock()
 		delete(w.recentText, sender)
 		w.mu.Unlock()
-		log(fmt.Sprintf("[v3.50-quoted-bot-gate] group=%s sender=%s local_id=%d quote/reply candidate=yes reply_policy=quoted-bot-default", name, repr(sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.50-quoted-bot-gate] group=%s sender=%s local_id=%d quote/reply candidate=yes reply_policy=quoted-bot-default", name, pyrt.Repr(sender), ev.LocalID))
 		if !w.v350GateQuotedBotReply(ev) {
 			return true, nil
 		}
@@ -243,7 +245,7 @@ func (w *GroupWorker) textClassifyTrigger(t *textTurn) (bool, error) {
 			return true, nil
 		}
 		ev.Set("_v36_trigger_kind", "followup")
-		log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s follow-up trigger semantic_gate=light-pending", name, repr(sender)))
+		pyrt.Log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s follow-up trigger semantic_gate=light-pending", name, pyrt.Repr(sender)))
 	}
 	return false, nil
 }
@@ -268,19 +270,19 @@ func (w *GroupWorker) textAdjacentMedia(t *textTurn) (bool, error) {
 		}
 	}
 	if recent != nil && exactQuotedMedia {
-		log(fmt.Sprintf("[v3.90-quoted-media-precedence] group=%s local_id=%d recent_local_id=%d recent_suppressed=yes reason=exact-quoted-media",
+		pyrt.Log(fmt.Sprintf("[v3.90-quoted-media-precedence] group=%s local_id=%d recent_local_id=%d recent_suppressed=yes reason=exact-quoted-media",
 			name, ev.LocalID, recent.LocalID))
 		w.cleanupImageRef(recent)
 		recent = nil
 	}
 	if recent != nil {
-		if monotonic()-recent.Created <= w.imageMaxAge {
+		if pyrt.Monotonic()-recent.Created <= w.imageMaxAge {
 			if _adjacent_media_reference_intent(t.mediaText) {
 				w.v3211TakeBurst(sender)
-				log(fmt.Sprintf("group=%s matched PREVIOUS adjacent image local_id=%d", name, recent.LocalID))
+				pyrt.Log(fmt.Sprintf("group=%s matched PREVIOUS adjacent image local_id=%d", name, recent.LocalID))
 				return true, w.answer(ev, recent)
 			}
-			log(fmt.Sprintf("[v3.123-adjacent-vision-gate] group=%s local_id=%d recent_local_id=%d recent_suppressed=yes reason=current-text-not-visual",
+			pyrt.Log(fmt.Sprintf("[v3.123-adjacent-vision-gate] group=%s local_id=%d recent_local_id=%d recent_suppressed=yes reason=current-text-not-visual",
 				name, ev.LocalID, recent.LocalID))
 			w.cleanupImageRef(recent)
 			recent = nil
@@ -295,7 +297,7 @@ func (w *GroupWorker) textAdjacentMedia(t *textTurn) (bool, error) {
 	trigger := ev.GetString("_v36_trigger_kind")
 	if trigger == "explicit" || trigger == "quote" {
 		if prev := w.v396PreviousVisionImageRef(ev); prev != nil {
-			log(fmt.Sprintf("[v3.158-vision-continuation-priority] group=%s local_id=%d vision_local_id=%d bypass_next_image_wait=yes",
+			pyrt.Log(fmt.Sprintf("[v3.158-vision-continuation-priority] group=%s local_id=%d vision_local_id=%d bypass_next_image_wait=yes",
 				name, ev.LocalID, prev.LocalID))
 			return true, w.answer(ev, prev)
 		}
@@ -310,30 +312,30 @@ func (w *GroupWorker) textWaitForMedia(t *textTurn) (bool, error) {
 	trigger := ev.GetString("_v36_trigger_kind")
 	stickerTarget := _v3192_sticker_make_target(mediaText)
 	if stickerTarget {
-		log(fmt.Sprintf("[v3.192-sticker-make-target] group=%s local_id=%d bypass_next_emoticon_wait=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.192-sticker-make-target] group=%s local_id=%d bypass_next_emoticon_wait=yes", name, ev.LocalID))
 	}
 	if !stickerTarget && emoticonWordRe.Has(mediaText) {
 		if t.explicit {
 			if qm, _ := w.v37QuoteMetadata(ev); qm != nil && (qm.ReferType == 47 || (qm.ReferType == 49 && quotedIsEmoticon(qm))) {
-				log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d quoted_target=emoticon-media bypass_next_emoticon_wait=yes", name, ev.LocalID))
+				pyrt.Log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d quoted_target=emoticon-media bypass_next_emoticon_wait=yes", name, ev.LocalID))
 				return true, w.answer(ev, nil)
 			}
 		}
 		w.mu.Lock()
-		w.setPendingLocked(sender, &PendingTrigger{Event: ev, Created: monotonic()})
+		w.setPendingLocked(sender, &PendingTrigger{Event: ev, Created: pyrt.Monotonic()})
 		w.mu.Unlock()
-		log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d waiting_for_next_emoticon=yes from=%s up_to=%.1fs",
-			name, ev.LocalID, repr(orStr(ev.SenderDisplay, sender)), w.pendingWait))
+		pyrt.Log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d waiting_for_next_emoticon=yes from=%s up_to=%.1fs",
+			name, ev.LocalID, pyrt.Repr(pyrt.OrStr(ev.SenderDisplay, sender)), w.pendingWait))
 		return true, nil
 	}
 	imageIntent := _wants_next_image(mediaText)
 	if !imageIntent && t.explicit && _v3168_explicit_deictic_image_question(mediaText) {
 		imageIntent = true
-		log(fmt.Sprintf("[v3.168-deictic-next-image] group=%s local_id=%d explicit=yes wait_for_next_image=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.168-deictic-next-image] group=%s local_id=%d explicit=yes wait_for_next_image=yes", name, ev.LocalID))
 	}
 	createIntent := _TEXT_TO_IMAGE_CREATE_INTENT.Has(mediaText)
 	if imageIntent && createIntent {
-		log(fmt.Sprintf("[v3.22.1-imagegen-route] group=%s local_id=%d bypass_next_image_wait=yes reason=text-to-image-create-intent", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.22.1-imagegen-route] group=%s local_id=%d bypass_next_image_wait=yes reason=text-to-image-create-intent", name, ev.LocalID))
 		return false, nil
 	}
 	if !imageIntent {
@@ -346,16 +348,16 @@ func (w *GroupWorker) textWaitForMedia(t *textTurn) (bool, error) {
 		qm, _ = ev.Get("_v350_quoted_bot_meta").(*QuoteMeta)
 	}
 	if qm != nil && (qm.ReferType == 3 || qm.ReferType == 47) {
-		log(fmt.Sprintf("[v3.8-quote-image] group=%s local_id=%d bypass_next_image_wait=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.8-quote-image] group=%s local_id=%d bypass_next_image_wait=yes", name, ev.LocalID))
 		return true, w.answer(ev, nil)
 	}
 	if quoted := v37ParseQuotePayload(ev.RawContent); quoted != nil && (quoted.ReferType == 3 || quoted.ReferType == 47) {
 		ev.Set("_v3206_quoted_image", true)
 	}
 	w.mu.Lock()
-	w.setPendingLocked(sender, &PendingTrigger{Event: ev, Created: monotonic()})
+	w.setPendingLocked(sender, &PendingTrigger{Event: ev, Created: pyrt.Monotonic()})
 	w.mu.Unlock()
-	log(fmt.Sprintf("group=%s waiting for NEXT DB image from=%s up_to=%.1fs", name, repr(orStr(ev.SenderDisplay, sender)), w.pendingWait))
+	pyrt.Log(fmt.Sprintf("group=%s waiting for NEXT DB image from=%s up_to=%.1fs", name, pyrt.Repr(pyrt.OrStr(ev.SenderDisplay, sender)), w.pendingWait))
 	return true, nil
 }
 

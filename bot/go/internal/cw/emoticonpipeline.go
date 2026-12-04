@@ -24,6 +24,10 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/etree"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -75,16 +79,16 @@ func NewEmoticonPipeline(cacheDir, runtimeDir string) *EmoticonPipeline {
 		os.Chmod(d, 0o700)
 	}
 	var suffixes []string
-	for _, x := range strings.Split(envStr("CW_V312_EMOTICON_ALLOWED_SUFFIXES", "qq.com,qpic.cn,weixin.qq.com,wechat.com"), ",") {
+	for _, x := range strings.Split(pyrt.EnvStr("CW_V312_EMOTICON_ALLOWED_SUFFIXES", "qq.com,qpic.cn,weixin.qq.com,wechat.com"), ",") {
 		if pystr.Strip(x) != "" {
 			suffixes = append(suffixes, strings.TrimLeft(strings.ToLower(pystr.Strip(x)), "."))
 		}
 	}
 	return &EmoticonPipeline{
 		CacheDir: cacheDir, RuntimeDir: runtimeDir,
-		httpTimeout:     time.Duration(envFloat("CW_V312_EMOTICON_HTTP_TIMEOUT", "2.5") * float64(time.Second)),
-		maxBytes:        int64(envInt("CW_V312_EMOTICON_MAX_BYTES", "5242880")),
-		type49MaxBytes:  int64(envInt("CW_V3142_TYPE49_EMOTICON_MAX_BYTES", "8388608")),
+		httpTimeout:     time.Duration(pyrt.EnvFloat("CW_V312_EMOTICON_HTTP_TIMEOUT", "2.5") * float64(time.Second)),
+		maxBytes:        int64(pyrt.EnvInt("CW_V312_EMOTICON_MAX_BYTES", "5242880")),
+		type49MaxBytes:  int64(pyrt.EnvInt("CW_V3142_TYPE49_EMOTICON_MAX_BYTES", "8388608")),
 		allowedSuffixes: suffixes,
 	}
 }
@@ -119,7 +123,7 @@ func emoticonFormat(data []byte) string {
 func pyB64DecodeLoose(s string) ([]byte, error) {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
-			return nil, newErr("ValueError", "string argument should contain only ASCII characters")
+			return nil, pyrt.NewErr("ValueError", "string argument should contain only ASCII characters")
 		}
 	}
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -158,10 +162,10 @@ func pyB64DecodeLoose(s string) ([]byte, error) {
 		}
 	}
 	if quad == 1 {
-		return nil, newErr("Error", "Invalid base64-encoded string")
+		return nil, pyrt.NewErr("Error", "Invalid base64-encoded string")
 	}
 	if quad != 0 {
-		return nil, newErr("Error", "Incorrect padding")
+		return nil, pyrt.NewErr("Error", "Incorrect padding")
 	}
 	return out, nil
 }
@@ -275,7 +279,7 @@ func parseEmoticonMeta(ev *Event) (*EmoticonMeta, error) {
 		if app == nil {
 			return nil, errors.New("Type 49 XML missing <appmsg>")
 		}
-		appType, ok := pystr.Atoi(orStr(pystr.Strip(ftext(app, "type")), "0"))
+		appType, ok := pystr.Atoi(pyrt.OrStr(pystr.Strip(ftext(app, "type")), "0"))
 		if !ok {
 			appType = 0
 		}
@@ -306,12 +310,12 @@ func parseEmoticonMeta(ev *Event) (*EmoticonMeta, error) {
 		if cdn == "" {
 			return nil, errors.New("Type 49 emoticon CDN URL missing")
 		}
-		declared, ok := pystr.Atoi(orStr(pystr.Strip(ftext(attach, "totallen")), "0"))
+		declared, ok := pystr.Atoi(pyrt.OrStr(pystr.Strip(ftext(attach, "totallen")), "0"))
 		if !ok {
 			declared = 0
 		}
 		return &EmoticonMeta{MD5: md5v, CDNURL: cdn, Width: pystr.Strip(ftext(attach, "cdnthumbwidth")),
-			Height: pystr.Strip(ftext(attach, "cdnthumbheight")), DeclaredLength: int64(maxI(0, declared)), Type49App8: true}, nil
+			Height: pystr.Strip(ftext(attach, "cdnthumbheight")), DeclaredLength: int64(pyrt.MaxI(0, declared)), Type49App8: true}, nil
 	}
 	if base != 47 {
 		return nil, errors.New("not a supported emoticon event")
@@ -352,37 +356,37 @@ func (p *EmoticonPipeline) hostAllowed(url string) bool {
 
 func (p *EmoticonPipeline) download(url string, budget int64) ([]byte, error) {
 	if !p.hostAllowed(url) {
-		return nil, newErr("RuntimeError", "emoticon URL host rejected")
+		return nil, pyrt.NewErr("RuntimeError", "emoticon URL host rejected")
 	}
 	budget = max(1, budget)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return nil, newErr("ValueError", "%v", err)
+		return nil, pyrt.NewErr("ValueError", "%v", err)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 WeChat-DB-native-v3.12")
 	req.Header.Set("Accept", "*/*")
 	client := &http.Client{Transport: socketTimeoutTransport(p.httpTimeout)}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, newErr("URLError", "%v", err)
+		return nil, pyrt.NewErr("URLError", "%v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		reason := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
-		return nil, newErr("HTTPError", "HTTP Error %d: %s", resp.StatusCode, reason)
+		return nil, pyrt.NewErr("HTTPError", "HTTP Error %d: %s", resp.StatusCode, reason)
 	}
 	if !p.hostAllowed(resp.Request.URL.String()) {
-		return nil, newErr("RuntimeError", "emoticon redirect host rejected")
+		return nil, pyrt.NewErr("RuntimeError", "emoticon redirect host rejected")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, budget+1))
 	if err != nil {
-		return nil, newErr("OSError", "%v", err)
+		return nil, pyrt.NewErr("OSError", "%v", err)
 	}
 	if int64(len(data)) > budget {
-		return nil, newErr("RuntimeError", "emoticon payload exceeds max byte budget")
+		return nil, pyrt.NewErr("RuntimeError", "emoticon payload exceeds max byte budget")
 	}
 	if len(data) == 0 {
-		return nil, newErr("RuntimeError", "empty emoticon payload")
+		return nil, pyrt.NewErr("RuntimeError", "empty emoticon payload")
 	}
 	return data, nil
 }
@@ -402,26 +406,26 @@ func (p *EmoticonPipeline) recoverOriginal(meta *EmoticonMeta) ([]byte, string, 
 	if meta.CDNURL != "" {
 		data, err := p.download(meta.CDNURL, budget)
 		if err == nil && md5Bytes(data) != expected {
-			err = newErr("RuntimeError", "cdn md5 mismatch")
+			err = pyrt.NewErr("RuntimeError", "cdn md5 mismatch")
 		}
 		f := ""
 		if err == nil {
 			if f = emoticonFormat(data); f == "" {
-				err = newErr("RuntimeError", "cdn format unrecognized")
+				err = pyrt.NewErr("RuntimeError", "cdn format unrecognized")
 			}
 		}
 		if err == nil {
 			return data, f, "cdn", nil
 		}
-		errs = append(errs, "cdn="+errName(err)+":"+pystr.Head(err.Error(), 120))
+		errs = append(errs, "cdn="+pyrt.ErrName(err)+":"+pystr.Head(err.Error(), 120))
 	}
-	if bridgeHasLocalModule("emoticon_local") {
+	if pybridge.HasLocalModule("emoticon_local") {
 		var out *struct {
 			Data   string `json:"data"`
 			Format string `json:"format"`
 			Source string `json:"source"`
 		}
-		err := bridgeCall("emoticon.local_recover", map[string]any{"meta": meta.asMap(), "budget": budget, "expected": expected}, 2*time.Minute, &out)
+		err := pybridge.Call("emoticon.local_recover", map[string]any{"meta": meta.asMap(), "budget": budget, "expected": expected}, 2*time.Minute, &out)
 		if err == nil && out != nil {
 			data, derr := base64.StdEncoding.DecodeString(out.Data)
 			if derr == nil {
@@ -431,17 +435,17 @@ func (p *EmoticonPipeline) recoverOriginal(meta *EmoticonMeta) ([]byte, string, 
 		}
 		if err != nil {
 			msg := err.Error()
-			var be *BridgeError
+			var be *pybridge.Error
 			if errors.As(err, &be) {
 				msg = be.Message
 			}
-			errs = append(errs, "local="+errName(err)+":"+pystr.Head(msg, 120))
+			errs = append(errs, "local="+pyrt.ErrName(err)+":"+pystr.Head(msg, 120))
 		}
 	}
 	if len(errs) > 2 {
 		errs = errs[len(errs)-2:]
 	}
-	return nil, "", "", newErr("RuntimeError", "emoticon recovery failed; %s", strings.Join(errs, "; "))
+	return nil, "", "", pyrt.NewErr("RuntimeError", "emoticon recovery failed; %s", strings.Join(errs, "; "))
 }
 
 func runCapture(timeout time.Duration, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
@@ -462,7 +466,7 @@ func runCapture(timeout time.Duration, stdin []byte, name string, args ...string
 	case <-time.After(timeout):
 		cmd.Process.Kill()
 		<-done
-		return stdout.Bytes(), stderr.Bytes(), newErr("TimeoutExpired", "%s timed out", name)
+		return stdout.Bytes(), stderr.Bytes(), pyrt.NewErr("TimeoutExpired", "%s timed out", name)
 	}
 }
 
@@ -472,9 +476,9 @@ func emoticonFFmpegJPEG(data []byte) ([]byte, error) {
 		return nil, errors.New("ffmpeg not found")
 	}
 	out, stderr, err := runCapture(15*time.Second, data, ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
-		"-map_metadata", "-1", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", envStr("CW_V312_EMOTICON_JPEG_QSCALE", "3"),
+		"-map_metadata", "-1", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", pyrt.EnvStr("CW_V312_EMOTICON_JPEG_QSCALE", "3"),
 		"-f", "image2", "pipe:1")
-	if errName(err) == "TimeoutExpired" {
+	if pyrt.ErrName(err) == "TimeoutExpired" {
 		return nil, err
 	}
 	if err != nil || !bytes.HasPrefix(out, []byte{0xff, 0xd8, 0xff}) {
@@ -513,7 +517,7 @@ func (p *EmoticonPipeline) probeAnimation(data []byte) (int, string) {
 	}
 	out, _, err := runCapture(10*time.Second, nil, ffprobe, "-v", "error", "-count_frames", "-select_streams", "v:0",
 		"-show_entries", "stream=width,height,nb_frames,nb_read_frames", "-of", "default=noprint_wrappers=1", source)
-	if errName(err) == "TimeoutExpired" {
+	if pyrt.ErrName(err) == "TimeoutExpired" {
 		os.Remove(source)
 		return 0, ""
 	}
@@ -524,7 +528,7 @@ func (p *EmoticonPipeline) probeAnimation(data []byte) (int, string) {
 			values[pystr.Strip(k)] = pystr.Strip(v)
 		}
 	}
-	frames, ok := pystr.Atoi(orStr(values["nb_read_frames"], values["nb_frames"]))
+	frames, ok := pystr.Atoi(pyrt.OrStr(values["nb_read_frames"], values["nb_frames"]))
 	if !ok || frames <= 1 {
 		os.Remove(source)
 		return 0, ""
@@ -534,7 +538,7 @@ func (p *EmoticonPipeline) probeAnimation(data []byte) (int, string) {
 
 // emoticonAccelerated is EmoticonPipeline._animation_accelerator() is not None.
 func emoticonAccelerated() bool {
-	if envStr("CW_V312_EMOTICON_JPEG_QSCALE", "3") != "3" {
+	if pyrt.EnvStr("CW_V312_EMOTICON_JPEG_QSCALE", "3") != "3" {
 		return false
 	}
 	enabled := false
@@ -548,7 +552,7 @@ func emoticonAccelerated() bool {
 	}
 	accelOnce.Do(func() {
 		var ok bool
-		accelAvailable = bridgeCall("emoticon.accel_available", nil, 30*time.Second, &ok) == nil && ok
+		accelAvailable = pybridge.Call("emoticon.accel_available", nil, 30*time.Second, &ok) == nil && ok
 	})
 	return accelAvailable
 }
@@ -565,7 +569,7 @@ func (p *EmoticonPipeline) animatedContactSheet(data []byte) ([]byte, int, int, 
 			Frames  int    `json:"frames"`
 			Samples int    `json:"samples"`
 		}
-		if bridgeCall("emoticon.animation_sheet", map[string]any{"data": base64.StdEncoding.EncodeToString(data)}, time.Minute, &out) == nil && out != nil {
+		if pybridge.Call("emoticon.animation_sheet", map[string]any{"data": base64.StdEncoding.EncodeToString(data)}, time.Minute, &out) == nil && out != nil {
 			if sheet, err := base64.StdEncoding.DecodeString(out.Data); err == nil {
 				return sheet, out.Frames, out.Samples, true
 			}
@@ -602,9 +606,9 @@ func (p *EmoticonPipeline) animatedContactSheet(data []byte) ([]byte, int, int, 
 		return nil, 0, 0, false
 	}
 	out, _, err := runCapture(15*time.Second, nil, ffmpeg, "-hide_banner", "-loglevel", "error", "-err_detect", "ignore_err",
-		"-i", source, "-vf", vf, "-frames:v", "1", "-c:v", "mjpeg", "-q:v", envStr("CW_V312_EMOTICON_JPEG_QSCALE", "3"),
+		"-i", source, "-vf", vf, "-frames:v", "1", "-c:v", "mjpeg", "-q:v", pyrt.EnvStr("CW_V312_EMOTICON_JPEG_QSCALE", "3"),
 		"-f", "image2", "pipe:1")
-	if errName(err) != "TimeoutExpired" && bytes.HasPrefix(out, []byte{0xff, 0xd8, 0xff}) {
+	if pyrt.ErrName(err) != "TimeoutExpired" && bytes.HasPrefix(out, []byte{0xff, 0xd8, 0xff}) {
 		return out, frames, len(indexes), true
 	}
 	return nil, 0, 0, false
@@ -713,14 +717,14 @@ func (p *EmoticonPipeline) DecodeEvent(ev *Event) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	log(fmt.Sprintf("[v3.12-emoticon] local_id=%d source=%s cache_hit=%s vision_bytes=%d vision_mode=%s "+
+	pyrt.Log(fmt.Sprintf("[v3.12-emoticon] local_id=%d source=%s cache_hit=%s vision_bytes=%d vision_mode=%s "+
 		"source_frames=%s sampled_frames=%s md5_verified=yes secret_fields_logged=no",
-		ev.LocalID, source, yesNo(hit), info.Size(), mode, framesText, sampledText))
+		ev.LocalID, source, pyrt.YesNo(hit), info.Size(), mode, framesText, sampledText))
 	return lease, nil
 }
 
 func (p *EmoticonPipeline) GC() {
-	t := now()
+	t := pyrt.Now()
 	entries, _ := os.ReadDir(p.RuntimeDir)
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".jpg") {

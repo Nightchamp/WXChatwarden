@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -31,14 +33,14 @@ func (w *GroupWorker) v3205TranscribeVoice(ev *Event) (res *VoiceTranscript, err
 	audio := ""
 	defer func() {
 		if r := recover(); r != nil {
-			res, err = nil, newErr("RuntimeError", "%v", r)
+			res, err = nil, pyrt.NewErr("RuntimeError", "%v", r)
 		}
 		if audio != "" && w.voicePipeline != nil {
 			w.voicePipeline.Cleanup(audio)
 		}
 	}()
 	if w.voicePipeline == nil {
-		return nil, newErr("RuntimeError", "voice pipeline unavailable")
+		return nil, pyrt.NewErr("RuntimeError", "voice pipeline unavailable")
 	}
 	audio, err = w.voicePipeline.DecodeEvent(ev)
 	if err != nil {
@@ -48,14 +50,14 @@ func (w *GroupWorker) v3205TranscribeVoice(ev *Event) (res *VoiceTranscript, err
 }
 
 func (w *GroupWorker) v3205StartVoiceAsync(ev *Event) bool {
-	if pystr.Strip(envStr("CW_VOICE_ASYNC", "1")) == "0" {
+	if pystr.Strip(pyrt.EnvStr("CW_VOICE_ASYNC", "1")) == "0" {
 		return false
 	}
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	select {
 	case w.voiceSlots <- struct{}{}:
 	default:
-		log(fmt.Sprintf("[v3.205-voice-async] group=%s local_id=%d async=no reason=slots-busy", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.205-voice-async] group=%s local_id=%d async=no reason=slots-busy", name, ev.LocalID))
 		return false
 	}
 	key := w.v335ReplySenderKey(ev)
@@ -77,7 +79,7 @@ func (w *GroupWorker) v3205StartVoiceAsync(ev *Event) bool {
 		ctl.Set("sender_key", key)
 		w.q.Put(ctl)
 	})
-	log(fmt.Sprintf("[v3.205-voice-async] group=%s local_id=%d async=yes group_worker_blocked=no", name, ev.LocalID))
+	pyrt.Log(fmt.Sprintf("[v3.205-voice-async] group=%s local_id=%d async=yes group_worker_blocked=no", name, ev.LocalID))
 	return true
 }
 
@@ -100,16 +102,16 @@ func (w *GroupWorker) v3205ResumeVoice(control *Event) error {
 func (w *GroupWorker) v3205VoiceTranscribed(ev *Event, result *VoiceTranscript, exc error) error {
 	sender := pystr.Strip(ev.SenderUsername)
 	key := senderKeyOf(sender)
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	if exc != nil || result == nil {
 		if err := saveMessage(w.chatName, key, "[语音]"); err != nil {
 			return err
 		}
 		errType := "NoneType"
 		if exc != nil {
-			errType = errName(exc)
+			errType = pyrt.ErrName(exc)
 		}
-		log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d listen_failed=yes error=%s wechat_asr=no send=no", name, ev.LocalID, errType))
+		pyrt.Log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d listen_failed=yes error=%s wechat_asr=no send=no", name, ev.LocalID, errType))
 		w.v39NoteOrdinaryHuman(ev)
 		return nil
 	}
@@ -118,7 +120,7 @@ func (w *GroupWorker) v3205VoiceTranscribed(ev *Event, result *VoiceTranscript, 
 		if err := saveMessage(w.chatName, key, "[语音：未识别到可懂语音]"); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d speech_detected=no route=no send=no", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d speech_detected=no route=no send=no", name, ev.LocalID))
 		w.v39NoteOrdinaryHuman(ev)
 		return nil
 	}
@@ -128,7 +130,7 @@ func (w *GroupWorker) v3205VoiceTranscribed(ev *Event, result *VoiceTranscript, 
 	if err := saveMessage(w.chatName, key, "[语音] "+transcript); err != nil {
 		return err
 	}
-	log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d transcript_chars=%d route=normal-text-policy wechat_asr=no",
+	pyrt.Log(fmt.Sprintf("[v3.135-voice-group] group=%s local_id=%d transcript_chars=%d route=normal-text-policy wechat_asr=no",
 		name, ev.LocalID, pystr.Len(transcript)))
 	return w.handleText(voiceEv)
 }

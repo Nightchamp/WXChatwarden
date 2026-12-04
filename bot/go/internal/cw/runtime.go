@@ -10,17 +10,19 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
 var (
-	POLL_SECONDS                 = envFloat("CW_DB_POLL_SECONDS", "0.5")
-	WAL_INGEST_MODE              = strings.ToLower(pystr.Strip(envStr("CW_V330_WAL_INGEST_MODE", "primary")))
-	WAL_FALLBACK_SECONDS         = maxF(0.5, envFloat("CW_V330_WAL_FALLBACK_SECONDS", "2.0"))
-	WAL_SANITY_SECONDS           = maxF(10.0, envFloat("CW_V330_WAL_SANITY_SECONDS", "60.0"))
-	WAL_WAIT_SLICE_SECONDS       = maxF(0.05, minF(0.5, envFloat("CW_V330_WAL_WAIT_SLICE_SECONDS", "0.5")))
-	PENDING_GROUP_PROBE_SECONDS  = maxF(1.0, envFloat("CW_V338_PENDING_GROUP_PROBE_SECONDS", "5.0"))
-	UI_RELOGIN_SETTLE_SECONDS    = maxF(0.0, envFloat("CW_UI_RELOGIN_SETTLE_SECONDS", "2.0"))
+	POLL_SECONDS                 = pyrt.EnvFloat("CW_DB_POLL_SECONDS", "0.5")
+	WAL_INGEST_MODE              = strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_V330_WAL_INGEST_MODE", "primary")))
+	WAL_FALLBACK_SECONDS         = pyrt.MaxF(0.5, pyrt.EnvFloat("CW_V330_WAL_FALLBACK_SECONDS", "2.0"))
+	WAL_SANITY_SECONDS           = pyrt.MaxF(10.0, pyrt.EnvFloat("CW_V330_WAL_SANITY_SECONDS", "60.0"))
+	WAL_WAIT_SLICE_SECONDS       = pyrt.MaxF(0.05, pyrt.MinF(0.5, pyrt.EnvFloat("CW_V330_WAL_WAIT_SLICE_SECONDS", "0.5")))
+	PENDING_GROUP_PROBE_SECONDS  = pyrt.MaxF(1.0, pyrt.EnvFloat("CW_V338_PENDING_GROUP_PROBE_SECONDS", "5.0"))
+	UI_RELOGIN_SETTLE_SECONDS    = pyrt.MaxF(0.0, pyrt.EnvFloat("CW_UI_RELOGIN_SETTLE_SECONDS", "2.0"))
 	privateEmptyEdgeGraceDefault = "30.0"
 	runtimeSleep                 = func(seconds float64) { time.Sleep(time.Duration(seconds * float64(time.Second))) }
 )
@@ -48,7 +50,7 @@ type Runtime struct {
 	db          *MessageDb
 	state       *StateStore
 	images      *ImagePipeline
-	groups      []GroupCfg
+	groups      []pyrt.GroupCfg
 	groupsMtime int64
 	groupsHave  bool
 
@@ -80,7 +82,7 @@ type Runtime struct {
 	privateEmptyEdges  map[string]privateEdge
 }
 
-func isRuntimeErr(err error) bool { return err != nil && errName(err) == "RuntimeError" }
+func isRuntimeErr(err error) bool { return err != nil && pyrt.ErrName(err) == "RuntimeError" }
 
 // NewRuntime is Runtime.__init__.
 func NewRuntime() (*Runtime, error) {
@@ -114,12 +116,12 @@ func NewRuntime() (*Runtime, error) {
 	setGroupExactRouteProvider(r.groupExactRoute)
 
 	r.walMode = WAL_INGEST_MODE
-	r.wal = NewWalChangeWatcher(db.dbDir, db.AllKeys(), envFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
+	r.wal = NewWalChangeWatcher(db.dbDir, db.AllKeys(), pyrt.EnvFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
 	switch r.walMode {
 	case "primary", "on", "1", "true":
 		r.walEnabled = r.wal.Available()
 	}
-	t := monotonic()
+	t := pyrt.Monotonic()
 	r.nextStatScan = t
 	r.nextSanityScan = t + WAL_SANITY_SECONDS
 	watcher := "unavailable"
@@ -127,29 +129,29 @@ func NewRuntime() (*Runtime, error) {
 		watcher = "inotify"
 	}
 	line := fmt.Sprintf("[v3.30-wal-ingest] requested=%s enabled=%s watcher=%s watched_dirs=%d settle=%.2fs stat_fallback=%.1fs sanity=%.0fs archive=no gui=no jsonl=no mirror=no",
-		repr(r.walMode), yesNo(r.walEnabled), watcher, len(r.wal.WatchedDirs()), r.wal.SettleSeconds, WAL_FALLBACK_SECONDS, WAL_SANITY_SECONDS)
+		pyrt.Repr(r.walMode), pyrt.YesNo(r.walEnabled), watcher, len(r.wal.WatchedDirs()), r.wal.SettleSeconds, WAL_FALLBACK_SECONDS, WAL_SANITY_SECONDS)
 	if r.wal.Error != "" {
 		line += " watcher_error=" + r.wal.Error
 	}
-	log(line)
+	pyrt.Log(line)
 
-	switch strings.ToLower(pystr.Strip(envStr("CW_V310_PRIVATE_ENABLED", "1"))) {
+	switch strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_V310_PRIVATE_ENABLED", "1"))) {
 	case "0", "false", "no", "off":
 	default:
 		r.privateEnabled = true
 	}
-	r.privatePollSeconds = envFloat("CW_V310_PRIVATE_POLL_SECONDS", "0.5")
-	r.privateEdgeGrace = maxF(2.0, envFloat("CW_V359_PRIVATE_EMPTY_EDGE_GRACE_SECONDS", privateEmptyEdgeGraceDefault))
-	log("[v3.10-private] enabled=" + yesNo(r.privateEnabled) + " scope=all-wxid-1to1 text=reply no-at=yes " +
+	r.privatePollSeconds = pyrt.EnvFloat("CW_V310_PRIVATE_POLL_SECONDS", "0.5")
+	r.privateEdgeGrace = pyrt.MaxF(2.0, pyrt.EnvFloat("CW_V359_PRIVATE_EMPTY_EDGE_GRACE_SECONDS", privateEmptyEdgeGraceDefault))
+	pyrt.Log("[v3.10-private] enabled=" + pyrt.YesNo(r.privateEnabled) + " scope=all-wxid-1to1 text=reply no-at=yes " +
 		"images=vision quotes=exact-target+quoted-image-vision proactive=no send=exact-title-fail-closed")
 	return r, nil
 }
 
 // selfWxid is Runtime.self_wxid: CW_BOT_WXID, or the store's account id
 // when that is unset or empty.
-func (r *Runtime) selfWxid() string { return orStr(botWxid(), r.db.AccountWxid()) }
+func (r *Runtime) selfWxid() string { return pyrt.OrStr(botWxid(), r.db.AccountWxid()) }
 
-func (r *Runtime) ownerWxidOr() string { return orStr(ownerWxid(), "wxid_example0284") }
+func (r *Runtime) ownerWxidOr() string { return pyrt.OrStr(ownerWxid(), "wxid_example0284") }
 
 func (r *Runtime) entry(name string) *groupEntry {
 	r.entriesMu.Lock()
@@ -221,7 +223,7 @@ func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *Snapshot) bool
 	if groupMuted(chatName) {
 		if !e.muted {
 			e.muted = true
-			log(fmt.Sprintf("[v3.177-muted] group=%s ingest=off cursor=%d", repr(chatName), cursor))
+			pyrt.Log(fmt.Sprintf("[v3.177-muted] group=%s ingest=off cursor=%d", pyrt.Repr(chatName), cursor))
 		}
 		return true
 	}
@@ -230,7 +232,7 @@ func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *Snapshot) bool
 	}
 	latest, err := r.db.MaxLocalID(e.resolved, snap)
 	if err != nil {
-		log(fmt.Sprintf("[v3.177-muted] group=%s rebase_error=%s", repr(chatName), errName(err)))
+		pyrt.Log(fmt.Sprintf("[v3.177-muted] group=%s rebase_error=%s", pyrt.Repr(chatName), pyrt.ErrName(err)))
 		return true
 	}
 	e.muted = false
@@ -238,7 +240,7 @@ func (r *Runtime) mutedGate(chatName string, e *groupEntry, snap *Snapshot) bool
 	if err := r.state.SetCheckpoint(chatName, e.resolved.ChatUsername, e.resolved.TableName, e.cursor); err != nil {
 		panic(err)
 	}
-	log(fmt.Sprintf("[v3.177-muted] group=%s ingest=on rebase_from=%d to=%d replay=no", repr(chatName), cursor, e.cursor))
+	pyrt.Log(fmt.Sprintf("[v3.177-muted] group=%s ingest=on rebase_from=%d to=%d replay=no", pyrt.Repr(chatName), cursor, e.cursor))
 	return true
 }
 
@@ -273,7 +275,7 @@ func (r *Runtime) waitForWork(groupChanged bool) (map[string]bool, string) {
 		return nil, "legacy-poll"
 	}
 	for {
-		t := monotonic()
+		t := pyrt.Monotonic()
 		if len(r.waitingPending) > 0 && t >= r.nextPendingProb {
 			r.nextPendingProb = t + PENDING_GROUP_PROBE_SECONDS
 			return nil, "pending-probe"
@@ -281,16 +283,16 @@ func (r *Runtime) waitForWork(groupChanged bool) (map[string]bool, string) {
 		if t >= r.nextStatScan {
 			r.nextStatScan = t + WAL_FALLBACK_SECONDS
 			if changed := r.wal.ScanForChanges(); len(changed) > 0 {
-				log("[v3.30-wal-ingest] watcher_miss=yes recovered_by=stat changed=" + strings.Join(sortedKeys(changed), ","))
+				pyrt.Log("[v3.30-wal-ingest] watcher_miss=yes recovered_by=stat changed=" + strings.Join(pyrt.SortedKeys(changed), ","))
 				return changed, "stat-fallback"
 			}
 		}
-		t = monotonic()
+		t = pyrt.Monotonic()
 		if t >= r.nextSanityScan {
 			r.nextSanityScan = t + WAL_SANITY_SECONDS
 			return nil, "sanity"
 		}
-		timeout := minF(WAL_WAIT_SLICE_SECONDS, minF(maxF(0, r.nextStatScan-t), maxF(0, r.nextSanityScan-t)))
+		timeout := pyrt.MinF(WAL_WAIT_SLICE_SECONDS, pyrt.MinF(pyrt.MaxF(0, r.nextStatScan-t), pyrt.MaxF(0, r.nextSanityScan-t)))
 		var changed map[string]bool
 		if r.wal.Available() {
 			changed = r.wal.Wait(timeout)
@@ -298,15 +300,15 @@ func (r *Runtime) waitForWork(groupChanged bool) (map[string]bool, string) {
 			runtimeSleep(timeout)
 		}
 		if r.wal.ConsumeForceFullScan() {
-			r.nextStatScan = monotonic() + WAL_FALLBACK_SECONDS
-			r.nextSanityScan = monotonic() + WAL_SANITY_SECONDS
+			r.nextStatScan = pyrt.Monotonic() + WAL_FALLBACK_SECONDS
+			r.nextSanityScan = pyrt.Monotonic() + WAL_SANITY_SECONDS
 			return nil, "watcher-recovery"
 		}
 		if len(changed) > 0 {
-			r.nextStatScan = monotonic() + WAL_FALLBACK_SECONDS
+			r.nextStatScan = pyrt.Monotonic() + WAL_FALLBACK_SECONDS
 			return changed, "wal"
 		}
-		if fileExists(PAUSE_FILE) || r.configChanged() {
+		if pyrt.FileExists(PAUSE_FILE) || r.configChanged() {
 			return map[string]bool{}, "control"
 		}
 	}
@@ -315,7 +317,7 @@ func (r *Runtime) waitForWork(groupChanged bool) (map[string]bool, string) {
 func (r *Runtime) resetWalTimers() {
 	r.wal.Wait(0)
 	r.wal.ConsumeForceFullScan()
-	t := monotonic()
+	t := pyrt.Monotonic()
 	r.nextStatScan = t + WAL_FALLBACK_SECONDS
 	r.nextSanityScan = t + WAL_SANITY_SECONDS
 }
@@ -327,7 +329,7 @@ func (r *Runtime) uiLoginGate() bool {
 	}
 	if !wechatUIReady() {
 		if !r.uiPaused {
-			log("[v3.70-ui-login] main=no ingest_paused=yes checkpoint=held")
+			pyrt.Log("[v3.70-ui-login] main=no ingest_paused=yes checkpoint=held")
 		}
 		r.uiPaused = true
 		return false
@@ -347,7 +349,7 @@ func (r *Runtime) uiLoginGate() bool {
 			return err
 		}
 		if err := catchErr(func() error { return r.baselinePrivate(snap, "ui-main-resume") }); err != nil {
-			log(fmt.Sprintf("[v3.70-ui-login] private_rebaseline_error=%s: %s", errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("[v3.70-ui-login] private_rebaseline_error=%s: %s", pyrt.ErrName(err), err.Error()))
 		}
 		if r.walEnabled {
 			r.resetWalTimers()
@@ -355,11 +357,11 @@ func (r *Runtime) uiLoginGate() bool {
 		return nil
 	})
 	if err != nil {
-		log(fmt.Sprintf("[v3.70-ui-login] resume_rebaseline_error=%s: %s; ingest_paused=yes", errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.70-ui-login] resume_rebaseline_error=%s: %s; ingest_paused=yes", pyrt.ErrName(err), err.Error()))
 		return false
 	}
 	r.uiPaused = false
-	log("[v3.70-ui-login] main=yes history_backfill=yes rebaseline=yes replay=no ingest_resumed=yes")
+	pyrt.Log("[v3.70-ui-login] main=yes history_backfill=yes rebaseline=yes replay=no ingest_resumed=yes")
 	return true
 }
 
@@ -367,7 +369,7 @@ func (r *Runtime) uiLoginGate() bool {
 func catchErr(fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = panicErr(r)
+			err = pyrt.PanicErr(r)
 		}
 	}()
 	return fn()
@@ -386,34 +388,34 @@ func (r *Runtime) reloadConfigs() (bool, error) {
 	r.groups, r.groupsMtime, r.groupsHave = groups, m, have
 	names := make([]string, len(groups))
 	for i, cfg := range groups {
-		names[i] = repr(cfgString(cfg, "name"))
+		names[i] = pyrt.Repr(pyrt.CfgString(cfg, "name"))
 	}
-	log("groups.json reloaded: " + strings.Join(names, ", "))
+	pyrt.Log("groups.json reloaded: " + strings.Join(names, ", "))
 	return true, nil
 }
 
 func (r *Runtime) startupRetry(err error, stage string) (*Snapshot, error) {
-	log(fmt.Sprintf("[v3.191-snapshot-retry] stage=%s error=%s: %s discard_snapshot=yes full_reload=yes retry=1",
-		stage, errName(err), pystr.Head(err.Error(), 120)))
+	pyrt.Log(fmt.Sprintf("[v3.191-snapshot-retry] stage=%s error=%s: %s discard_snapshot=yes full_reload=yes retry=1",
+		stage, pyrt.ErrName(err), pystr.Head(err.Error(), 120)))
 	r.db.V3191DiscardSnapshots()
 	return r.db.Snapshot(true, nil, false, true)
 }
 
 func (r *Runtime) startupSnapshot() (*Snapshot, error) {
 	snap, err := r.db.Snapshot(true, nil, false, false)
-	if err == nil || !isSQLiteError(err) {
+	if err == nil || !pyrt.IsSQLiteError(err) {
 		return snap, err
 	}
 	if snap, err = r.startupRetry(err, "snapshot"); err != nil {
 		return nil, err
 	}
-	log("[v3.191-snapshot-retry] stage=snapshot retry=ok")
+	pyrt.Log("[v3.191-snapshot-retry] stage=snapshot retry=ok")
 	return snap, nil
 }
 
 func (r *Runtime) startupSync(initial *Snapshot) (*Snapshot, error) {
 	err := r.syncGroups(initial, "startup-baseline", false)
-	if err == nil || !isSQLiteError(err) {
+	if err == nil || !pyrt.IsSQLiteError(err) {
 		return initial, err
 	}
 	if initial, err = r.startupRetry(err, "startup-baseline"); err != nil {
@@ -422,14 +424,14 @@ func (r *Runtime) startupSync(initial *Snapshot) (*Snapshot, error) {
 	if err := r.syncGroups(initial, "startup-baseline", false); err != nil {
 		return nil, err
 	}
-	log("[v3.191-snapshot-retry] stage=startup-baseline retry=ok")
+	pyrt.Log("[v3.191-snapshot-retry] stage=startup-baseline retry=ok")
 	return initial, nil
 }
 
 func (r *Runtime) groupNames() string {
 	names := make([]string, len(r.groups))
 	for i, cfg := range r.groups {
-		names[i] = repr(cfgString(cfg, "name"))
+		names[i] = pyrt.Repr(pyrt.CfgString(cfg, "name"))
 	}
 	return strings.Join(names, ", ")
 }
@@ -440,21 +442,21 @@ func (r *Runtime) Run() error {
 	if r.walEnabled {
 		ingest = fmt.Sprintf("ingest=wal-inotify; stat_fallback=%.1fs; sanity=%.0fs; ", WAL_FALLBACK_SECONDS, WAL_SANITY_SECONDS)
 	}
-	log("DB-native v3.5 session-diet starting; " + ingest + "checkpoint=monotonic-local-id; " +
+	pyrt.Log("DB-native v3.5 session-diet starting; " + ingest + "checkpoint=monotonic-local-id; " +
 		"images=message-resource-v2-wxgf; vision_format=jpeg-fastpath; " +
 		"wechat_ui=send-only; core=pure-v3.5; legacy=none; " +
 		fmt.Sprintf("session_diet=rotating-%dturn-local6x500; ", SESSION_TURN_LIMIT) +
 		"screenshot_fallback=disabled")
-	log("groups=" + r.groupNames() + "; trigger=" + repr(TRIGGER))
+	pyrt.Log("groups=" + r.groupNames() + "; trigger=" + pyrt.Repr(TRIGGER))
 	for {
 		sink, err := messageSink()
 		if err != nil {
 			return err
 		}
-		if sink != nil || fileExists(BUS_FILE) {
+		if sink != nil || pyrt.FileExists(BUS_FILE) {
 			break
 		}
-		log("waiting for D-Bus send channel")
+		pyrt.Log("waiting for D-Bus send channel")
 		runtimeSleep(2)
 	}
 	initial, err := r.startupSnapshot()
@@ -473,20 +475,20 @@ func (r *Runtime) Run() error {
 			return err
 		}
 	}
-	r.nextStatScan = monotonic() + WAL_FALLBACK_SECONDS
-	r.nextSanityScan = monotonic() + WAL_SANITY_SECONDS
+	r.nextStatScan = pyrt.Monotonic() + WAL_FALLBACK_SECONDS
+	r.nextSanityScan = pyrt.Monotonic() + WAL_SANITY_SECONDS
 	if initial, err = r.startupSync(initial); err != nil {
 		return err
 	}
 	r.logStartupReadiness()
 	if err := catchErr(func() error { return r.baselinePrivate(initial, "startup") }); err != nil {
-		log(fmt.Sprintf("[v3.10-private] startup_baseline_error=%s: %s; private_disabled_for_process=yes", errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] startup_baseline_error=%s: %s; private_disabled_for_process=yes", pyrt.ErrName(err), err.Error()))
 		r.privateEnabled = false
 	}
 	ownerJobsEnsureStarted()
-	log(fmt.Sprintf("all groups ready; shared_snapshot_dbs=%d; AT-SPI ingest disabled; DB-native image decode enabled", len(initial.DBs)))
+	pyrt.Log(fmt.Sprintf("all groups ready; shared_snapshot_dbs=%d; AT-SPI ingest disabled; DB-native image decode enabled", len(initial.DBs)))
 	if err := catchErr(func() error { memoryDocsStartService(); return nil }); err != nil {
-		log("[v3.172-memory-doc] scheduler_start_failed=" + errName(err))
+		pyrt.Log("[v3.172-memory-doc] scheduler_start_failed=" + pyrt.ErrName(err))
 	}
 	for {
 		if err := catchErr(r.loopOnce); err != nil {
@@ -511,7 +513,7 @@ func (r *Runtime) loopOnce() error {
 	if wake == "control" {
 		return nil
 	}
-	pollStarted := monotonic()
+	pollStarted := pyrt.Monotonic()
 	snap, groupChanged, err := r.loopSnapshot(changed, wake, groupChanged)
 	if err != nil || snap == nil {
 		return err
@@ -521,17 +523,17 @@ func (r *Runtime) loopOnce() error {
 	if err != nil {
 		return err
 	}
-	elapsed := monotonic() - pollStarted
+	elapsed := pyrt.Monotonic() - pollStarted
 	if totalNew > 0 {
-		log(fmt.Sprintf("poll complete; new=%d; wake=%s; dbs=%d; refreshed=%d; reused=%d; refresh=%.2fs; scan=%.2fs",
+		pyrt.Log(fmt.Sprintf("poll complete; new=%d; wake=%s; dbs=%d; refreshed=%d; reused=%d; refresh=%.2fs; scan=%.2fs",
 			totalNew, wake, len(snap.DBs), snap.RefreshedDBs, snap.ReusedDBs, snap.RefreshSeconds, elapsed))
 		if r.walEnabled && (wake == "stat-fallback" || wake == "sanity" || wake == "watcher-recovery") {
-			log(fmt.Sprintf("[v3.30-wal-ingest] fallback_caught=yes reason=%s new=%d watcher_miss_possible=yes", wake, totalNew))
+			pyrt.Log(fmt.Sprintf("[v3.30-wal-ingest] fallback_caught=yes reason=%s new=%d watcher_miss_possible=yes", wake, totalNew))
 		}
 	}
 	r.images.GC(false)
 	if !r.walEnabled {
-		runtimeSleep(maxF(0.05, POLL_SECONDS-elapsed))
+		runtimeSleep(pyrt.MaxF(0.05, POLL_SECONDS-elapsed))
 	}
 	return nil
 }
@@ -543,9 +545,9 @@ func (r *Runtime) loopGates() (bool, error) {
 		runtimeSleep(0.5)
 		return false, nil
 	}
-	if fileExists(PAUSE_FILE) {
+	if pyrt.FileExists(PAUSE_FILE) {
 		if !r.pauseLogged {
-			log("paused by " + PAUSE_FILE)
+			pyrt.Log("paused by " + PAUSE_FILE)
 			r.pauseLogged = true
 		}
 		runtimeSleep(0.5)
@@ -558,12 +560,12 @@ func (r *Runtime) loopGates() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	log("resumed; history-backfilling then re-baselining all group checkpoints without replay")
+	pyrt.Log("resumed; history-backfilling then re-baselining all group checkpoints without replay")
 	if err := r.syncGroups(snap, "resume", true); err != nil {
 		return false, err
 	}
 	if err := catchErr(func() error { return r.baselinePrivate(snap, "resume") }); err != nil {
-		log(fmt.Sprintf("[v3.10-private] resume_baseline_error=%s: %s", errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] resume_baseline_error=%s: %s", pyrt.ErrName(err), err.Error()))
 	}
 	if r.walEnabled {
 		r.resetWalTimers()
@@ -578,11 +580,11 @@ func (r *Runtime) loopGates() (bool, error) {
 func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChanged bool) (*Snapshot, bool, error) {
 	var changedKeys []string
 	if changed != nil {
-		changedKeys = sortedKeys(changed)
+		changedKeys = pyrt.SortedKeys(changed)
 	}
 	snap, err := r.db.Snapshot(groupChanged || wake == "pending-probe", changedKeys, changed != nil, false)
 	if err != nil {
-		log(fmt.Sprintf("DB snapshot error: %s: %s", errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("DB snapshot error: %s: %s", pyrt.ErrName(err), err.Error()))
 		runtimeSleep(POLL_SECONDS)
 		return nil, groupChanged, nil
 	}
@@ -640,11 +642,11 @@ func (r *Runtime) freshSnapshot() (*Snapshot, error) {
 func (r *Runtime) loopRefresh(snap *Snapshot, groupChanged bool) {
 	if groupChanged {
 		if err := catchErr(func() error { return r.syncGroups(snap, "groups-hot-reload", false) }); err != nil {
-			log(fmt.Sprintf("group hot-reload resolution error: %s: %s", errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("group hot-reload resolution error: %s: %s", pyrt.ErrName(err), err.Error()))
 		}
 	}
 	if err := catchErr(func() error { _, err := r.pollPrivate(snap); return err }); err != nil {
-		log(fmt.Sprintf("[v3.10-private] poll_error=%s: %s", errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] poll_error=%s: %s", pyrt.ErrName(err), err.Error()))
 	}
 	for _, name := range r.entryNames() {
 		e := r.entry(name)
@@ -671,7 +673,7 @@ func (r *Runtime) ingestGroups(snap *Snapshot, changed map[string]bool) (int, er
 		}
 		events, err := r.db.EventsAfter(e.resolved, e.cursor, snap, 200)
 		if err != nil {
-			log(fmt.Sprintf("group=%s DB read error: %s: %s", repr(name), errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("group=%s DB read error: %s: %s", pyrt.Repr(name), pyrt.ErrName(err), err.Error()))
 			continue
 		}
 		if len(events) == 0 {
@@ -682,7 +684,7 @@ func (r *Runtime) ingestGroups(snap *Snapshot, changed map[string]bool) (int, er
 			// Python raises here and the bot restarts. Skipping this group
 			// for one pass, cursor unmoved, retries without replying to
 			// rows already stored as history only.
-			log(fmt.Sprintf("group=%s history-only filter error: %s: %s; retry_next_poll=yes", repr(name), errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("group=%s history-only filter error: %s: %s; retry_next_poll=yes", pyrt.Repr(name), pyrt.ErrName(err), err.Error()))
 			continue
 		}
 		for _, ev := range dispatch {
@@ -697,7 +699,7 @@ func (r *Runtime) ingestGroups(snap *Snapshot, changed map[string]bool) (int, er
 			return totalNew, err
 		}
 		totalNew += len(dispatch)
-		log(fmt.Sprintf("group=%s new=%d checkpoint=%d worker_q=%d", repr(name), len(dispatch), e.cursor, e.worker.q.Len()))
+		pyrt.Log(fmt.Sprintf("group=%s new=%d checkpoint=%d worker_q=%d", pyrt.Repr(name), len(dispatch), e.cursor, e.worker.q.Len()))
 	}
 	return totalNew, nil
 }
@@ -721,4 +723,4 @@ func Main() error {
 func requirePureContract() error { return nil }
 
 // ErrName exposes the Python-style exception class name of err.
-func ErrName(err error) string { return errName(err) }
+func ErrName(err error) string { return pyrt.ErrName(err) }

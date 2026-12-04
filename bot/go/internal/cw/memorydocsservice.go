@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -30,16 +32,16 @@ func memoryDocFallbackSummary(doc, chatName string) string {
 }
 
 func mdLog(scope, subject, reason string, ok bool, started float64, errText string, nNew, chars int) {
-	tag := "group=" + repr(subject)
+	tag := "group=" + pyrt.Repr(subject)
 	if scope == "member" {
-		tag = "member_hash=" + sha256hex(subject)[:10]
+		tag = "member_hash=" + pyrt.Sha256hex(subject)[:10]
 	}
 	mid := "ok=no error=" + errText + " "
 	if ok {
 		mid = fmt.Sprintf("ok=yes new_lines=%d chars=%d ", nNew, chars)
 	}
-	log("[v3.172-memory-doc] " + "scope=" + scope + " " + tag + " reason=" + reason + " " + mid +
-		fmt.Sprintf("seconds=%.1f", monotonic()-started))
+	pyrt.Log("[v3.172-memory-doc] " + "scope=" + scope + " " + tag + " reason=" + reason + " " + mid +
+		fmt.Sprintf("seconds=%.1f", pyrt.Monotonic()-started))
 }
 
 // ------------------------------------------------------------------ scheduler
@@ -60,7 +62,7 @@ type MemoryDocJob struct {
 func memoryDocDueJobs(nowT float64) ([]MemoryDocJob, error) {
 	var chats []string
 	for _, g := range mdEnabledGroups() {
-		chats = append(chats, pyStr(g["name"]))
+		chats = append(chats, pyrt.PyStr(g["name"]))
 	}
 	if len(chats) == 0 {
 		return nil, nil
@@ -172,7 +174,7 @@ type MemoryDocService struct {
 
 func newMemoryDocService(clock func() float64) *MemoryDocService {
 	if clock == nil {
-		clock = monotonic
+		clock = pyrt.Monotonic
 	}
 	return &MemoryDocService{clock: clock, stop: make(chan struct{}), explicitAt: map[string]float64{}, lastJob: -1e9}
 }
@@ -186,7 +188,7 @@ func (s *MemoryDocService) Start() {
 	s.started = true
 	s.mu.Unlock()
 	go s.loop()
-	log("[v3.172-memory-doc] scheduler=started " +
+	pyrt.Log("[v3.172-memory-doc] scheduler=started " +
 		fmt.Sprintf("member_min_new=%d member_interval=%ds ", MD_MEMBER_MIN_NEW, int(MD_MEMBER_MIN_INTERVAL)) +
 		fmt.Sprintf("group_interval=%ds hourly_cap=%d", int(MD_GROUP_MIN_INTERVAL), MD_HOURLY_JOB_CAP))
 }
@@ -209,7 +211,7 @@ func (s *MemoryDocService) RunAsync(fn func() (any, error), callback func(any, e
 		res, err := func() (res any, err error) {
 			defer func() {
 				if r := recover(); r != nil {
-					res, err = nil, panicErr(r)
+					res, err = nil, pyrt.PanicErr(r)
 				}
 			}()
 			return fn()
@@ -229,11 +231,11 @@ func (s *MemoryDocService) loop() {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						log("[v3.172-memory-doc] tick_error=RuntimeError")
+						pyrt.Log("[v3.172-memory-doc] tick_error=RuntimeError")
 					}
 				}()
 				if _, _, err := s.Tick(); err != nil {
-					log("[v3.172-memory-doc] tick_error=" + errName(err))
+					pyrt.Log("[v3.172-memory-doc] tick_error=" + pyrt.ErrName(err))
 				}
 			}()
 		}
@@ -243,7 +245,7 @@ func (s *MemoryDocService) loop() {
 // Tick runs at most one due job; it returns its scope and subject.
 func (s *MemoryDocService) Tick() (string, string, error) {
 	t := s.clock()
-	if fileExists(PAUSE_FILE) || llmBusy() {
+	if pyrt.FileExists(PAUSE_FILE) || llmBusy() {
 		return "", "", nil
 	}
 	if t-s.lastJob < MD_JOB_GAP_SECONDS {
@@ -259,7 +261,7 @@ func (s *MemoryDocService) Tick() (string, string, error) {
 	if len(s.jobTimes) >= MD_HOURLY_JOB_CAP {
 		return "", "", nil
 	}
-	jobs, err := memoryDocDueJobs(now())
+	jobs, err := memoryDocDueJobs(pyrt.Now())
 	if err != nil {
 		return "", "", err
 	}
@@ -283,7 +285,7 @@ func (s *MemoryDocService) Tick() (string, string, error) {
 
 func memoryDocsStartService() *MemoryDocService {
 	if os.Getenv("CW_MEMORY_DOCS_SCHEDULER") == "0" {
-		log("[v3.172-memory-doc] scheduler=disabled-by-env")
+		pyrt.Log("[v3.172-memory-doc] scheduler=disabled-by-env")
 		return nil
 	}
 	svc := memoryDocsService()

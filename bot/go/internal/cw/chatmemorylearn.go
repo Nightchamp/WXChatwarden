@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -51,7 +53,7 @@ func _v317_parse_list(raw string) []string {
 		return out
 	}
 	for _, item := range list {
-		s := pystr.Strip(pyStr(pyjson.ToPlain(item)))
+		s := pystr.Strip(pyrt.PyStr(pyjson.ToPlain(item)))
 		if s != "" {
 			out = append(out, s)
 		}
@@ -86,7 +88,7 @@ func _v317_fact_candidate(content string) string {
 	if text == "" || _v317_is_sensitive_text(text) {
 		return ""
 	}
-	explicit := anyIn(text, _V317_FACT_MARKERS)
+	explicit := pyrt.AnyIn(text, _V317_FACT_MARKERS)
 	occupation := occupationRe.Match(text) != nil
 	if !explicit && !occupation {
 		return ""
@@ -107,7 +109,7 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			continue
 		}
 		get := func(k string) any { v, _ := obj.Get(k); return pyjson.ToPlain(v) }
-		anchor := pystr.Strip(pyStr(orAny(get("anchor"), "")))
+		anchor := pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("anchor"), "")))
 		msgs, ok := get("messages").([]any)
 		if anchor == "" || !ok {
 			continue
@@ -118,8 +120,8 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			if !ok {
 				continue
 			}
-			sender := pystr.Strip(pyStr(orAny(mm["sender"], "")))
-			text := pystr.Strip(pyStr(orAny(mm["text"], "")))
+			sender := pystr.Strip(pyrt.PyStr(pyrt.OrAny(mm["sender"], "")))
+			text := pystr.Strip(pyrt.PyStr(pyrt.OrAny(mm["text"], "")))
 			if sender == "" || text == "" {
 				continue
 			}
@@ -129,8 +131,8 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			continue
 		}
 		at := 0.0
-		if v := get("at"); truthy(v) {
-			if f, ok := pyFloatOf(v); ok {
+		if v := get("at"); pyrt.Truthy(v) {
+			if f, ok := pyrt.PyFloatOf(v); ok {
 				at = f
 			}
 		}
@@ -138,7 +140,7 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			clean = clean[len(clean)-_V340_EPISODE_MESSAGES:]
 		}
 		out = append(out, GroupMemory{
-			ID:        pystr.Strip(pyStr(orAny(get("id"), ""))),
+			ID:        pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("id"), ""))),
 			At:        at,
 			Anchor:    pystr.Head(anchor, _V340_ANCHOR_MAX_CHARS),
 			Messages:  clean,
@@ -161,16 +163,16 @@ func _v340_group_memory_candidate(content string) bool {
 	if text == "" || _v317_is_sensitive_text(text) {
 		return false
 	}
-	questionLike := anyIn(text, []string{"什么", "谁", "哪个", "哪儿", "哪里", "怎么", "吗", "？", "?"})
-	assertive := anyIn(text, []string{"就这么定", "那就定", "决定了", "以后就", "以后统一", "统一叫", "约定好", "结论是", "共识是"})
+	questionLike := pyrt.AnyIn(text, []string{"什么", "谁", "哪个", "哪儿", "哪里", "怎么", "吗", "？", "?"})
+	assertive := pyrt.AnyIn(text, []string{"就这么定", "那就定", "决定了", "以后就", "以后统一", "统一叫", "约定好", "结论是", "共识是"})
 	if questionLike && !assertive {
 		return false
 	}
-	if anyIn(text, _V340_DIRECT_MARKERS) {
+	if pyrt.AnyIn(text, _V340_DIRECT_MARKERS) {
 		return true
 	}
-	collective := anyIn(text, _V340_COLLECTIVE_MARKERS)
-	durable := anyIn(text, _V340_DURABLE_MARKERS)
+	collective := pyrt.AnyIn(text, _V340_COLLECTIVE_MARKERS)
+	durable := pyrt.AnyIn(text, _V340_DURABLE_MARKERS)
 	if collective && durable {
 		return true
 	}
@@ -199,10 +201,10 @@ func _v340_item_from_messages(messages []GroupMemoryMessage, anchor string, time
 	}
 	fp := pyjson.MustDumps(list, pyjson.Options{SortKeys: true})
 	if timestamp == 0 {
-		timestamp = now()
+		timestamp = pyrt.Now()
 	}
 	return &GroupMemory{
-		ID:       sha256hex(fp)[:16],
+		ID:       pyrt.Sha256hex(fp)[:16],
 		At:       timestamp,
 		Anchor:   pystr.Head(anchor, _V340_ANCHOR_MAX_CHARS),
 		Messages: clean,
@@ -221,7 +223,7 @@ func _v340_build_episode(q dbq, chat, anchor string, timestamp float64) (*GroupM
 			rows.Close()
 			return nil, err
 		}
-		msgs = append(msgs, GroupMemoryMessage{Sender: orStr(pystr.Strip(s.String), "unknown"), Text: c.String})
+		msgs = append(msgs, GroupMemoryMessage{Sender: pyrt.OrStr(pystr.Strip(s.String), "unknown"), Text: c.String})
 	}
 	rows.Close()
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
@@ -247,7 +249,7 @@ func _v340_remember_group_in_conn(q dbq, chatName, senderID, content string, tim
 	}
 	t := timestamp
 	if t == 0 {
-		t = now()
+		t = pyrt.Now()
 	}
 	item, err := _v340_build_episode(q, chat, anchor, t)
 	if err != nil || item == nil {
@@ -304,7 +306,7 @@ func _v317_remember_in_conn(q dbq, chatName, senderID, content string, timestamp
 	}
 	t := timestamp
 	if t == 0 {
-		t = now()
+		t = pyrt.Now()
 	}
 	var r0, r1 sql.NullString
 	var cnt sql.NullInt64
@@ -326,7 +328,7 @@ func _v317_remember_in_conn(q dbq, chatName, senderID, content string, timestamp
 		if first.Valid && first.Float64 != 0 {
 			fs = first.Float64
 		}
-		firstSeen = minF(fs, t)
+		firstSeen = pyrt.MinF(fs, t)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
@@ -391,6 +393,6 @@ func _v317_backfill_if_needed(q dbq) (bool, int, int, error) {
 		}
 	}
 	value := pyjson.MustDumps(pyjson.NewObject().Set("messages", remembered).Set("users", len(users)), pyjson.Options{})
-	_, err = q.Exec("INSERT OR REPLACE INTO v317_user_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "backfill-v1", value, now())
+	_, err = q.Exec("INSERT OR REPLACE INTO v317_user_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "backfill-v1", value, pyrt.Now())
 	return true, remembered, len(users), err
 }

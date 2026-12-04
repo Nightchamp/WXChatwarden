@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -120,31 +122,31 @@ func updateGroupSettings(groupName, expectedChatUsername string, setValues map[s
 		kind, ok := _V3170_GROUP_SETTING_KEYS[key]
 		if kind == "bool" {
 			if _, ok := value.(bool); !ok {
-				return newErr("RuntimeError", "%s must be a boolean", key)
+				return pyrt.NewErr("RuntimeError", "%s must be a boolean", key)
 			}
 		}
 		if kind == "float" {
-			f, ok := num(value)
+			f, ok := pyrt.Num(value)
 			_, isBool := value.(bool)
 			if isBool || !ok || !(f >= 0 && f <= 86400) {
-				return newErr("RuntimeError", "%s must be 0..86400 seconds", key)
+				return pyrt.NewErr("RuntimeError", "%s must be 0..86400 seconds", key)
 			}
 		}
 		if !ok {
-			return newErr("RuntimeError", "unsupported group setting %s", repr(key))
+			return pyrt.NewErr("RuntimeError", "unsupported group setting %s", pyrt.Repr(key))
 		}
 	}
 	for _, key := range unset {
 		if _, ok := _V3170_GROUP_SETTING_KEYS[key]; !ok {
-			return newErr("RuntimeError", "unsupported group setting %s", repr(key))
+			return pyrt.NewErr("RuntimeError", "unsupported group setting %s", pyrt.Repr(key))
 		}
 	}
 	return _v3170_rewrite_groups_config(func(raw *pyjson.Object) error {
 		target := findGroupObj(raw, name)
 		if target == nil {
-			return newErr("RuntimeError", "group not found: %s", repr(name))
+			return pyrt.NewErr("RuntimeError", "group not found: %s", pyrt.Repr(name))
 		}
-		actual := pystr.Strip(orStr(objStr(target, "chat_username"), objStr(target, "db_username")))
+		actual := pystr.Strip(pyrt.OrStr(objStr(target, "chat_username"), objStr(target, "db_username")))
 		if actual != expected {
 			return errors.New("group identity changed")
 		}
@@ -155,7 +157,7 @@ func updateGroupSettings(groupName, expectedChatUsername string, setValues map[s
 				continue
 			}
 			if _V3170_GROUP_SETTING_KEYS[key] == "float" {
-				f, _ := num(value)
+				f, _ := pyrt.Num(value)
 				target.Set(key, pyjson.Float(f))
 			} else {
 				target.Set(key, value)
@@ -172,7 +174,7 @@ func updateGroupSettings(groupName, expectedChatUsername string, setValues map[s
 // removes the entry.
 func updateGroupMemberMap(groupName, expectedChatUsername, mapKey, wxid string, value *string) error {
 	if mapKey != "member_labels" && mapKey != "verified_members" {
-		return newErr("RuntimeError", "unsupported member map %s", repr(mapKey))
+		return pyrt.NewErr("RuntimeError", "unsupported member map %s", pyrt.Repr(mapKey))
 	}
 	name := pystr.Strip(groupName)
 	expected := pystr.Strip(expectedChatUsername)
@@ -191,9 +193,9 @@ func updateGroupMemberMap(groupName, expectedChatUsername, mapKey, wxid string, 
 	return _v3170_rewrite_groups_config(func(raw *pyjson.Object) error {
 		target := findGroupObj(raw, name)
 		if target == nil {
-			return newErr("RuntimeError", "group not found: %s", repr(name))
+			return pyrt.NewErr("RuntimeError", "group not found: %s", pyrt.Repr(name))
 		}
-		actual := pystr.Strip(orStr(objStr(target, "chat_username"), objStr(target, "db_username")))
+		actual := pystr.Strip(pyrt.OrStr(objStr(target, "chat_username"), objStr(target, "db_username")))
 		if actual != expected {
 			return errors.New("group identity changed")
 		}
@@ -241,9 +243,9 @@ func updateGroupUITitle(chatName, uiTitle string) {
 	_GROUP_UI_TITLES[logical] = current
 	_GROUP_UI_TITLES_LOCK.Unlock()
 	if previous != current {
-		log("[v3.124-group-ui-title] " +
-			"group=" + repr(logical) + " previous_ui_title=" + repr(previous) + " " +
-			"ui_title=" + repr(current) + " changed=yes")
+		pyrt.Log("[v3.124-group-ui-title] " +
+			"group=" + pyrt.Repr(logical) + " previous_ui_title=" + pyrt.Repr(previous) + " " +
+			"ui_title=" + pyrt.Repr(current) + " changed=yes")
 		uiTitleChanged(logical)
 	}
 }
@@ -255,7 +257,7 @@ func groupUITitleCandidates(chatName string) []string {
 	}
 	_GROUP_UI_TITLES_LOCK.Lock()
 	defer _GROUP_UI_TITLES_LOCK.Unlock()
-	current := pystr.Strip(orStr(_GROUP_UI_TITLES[logical], logical))
+	current := pystr.Strip(pyrt.OrStr(_GROUP_UI_TITLES[logical], logical))
 	if current == "" {
 		current = logical
 	}

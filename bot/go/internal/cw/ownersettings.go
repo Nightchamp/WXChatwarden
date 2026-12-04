@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -32,8 +34,8 @@ const (
 )
 
 var (
-	osOn             = strSet("开", "开启", "打开", "on", "1", "是")
-	osOff            = strSet("关", "关闭", "off", "0", "否")
+	osOn             = pyrt.StrSet("开", "开启", "打开", "on", "1", "是")
+	osOff            = pyrt.StrSet("关", "关闭", "off", "0", "否")
 	osUnitSeconds    = map[string]int{"": 1, "秒": 1, "s": 1, "分": 60, "分钟": 60, "min": 60, "m": 60, "小时": 3600, "时": 3600, "h": 3600}
 	osDurationRe     = pyre.MustCompile(`^(\d{1,6})(秒|s|分钟|分|min|m|小时|时|h)?$`, pyre.I)
 	osCooldownKeys   = map[string]string{"主动冷却": "proactive_any_bot_cooldown_sec", "主动间隔": "proactive_send_cooldown_sec"}
@@ -43,7 +45,7 @@ var (
 	osGroupMemAddRe  = pyre.MustCompile(`^/设置`+osWS+`\d{1,3}`+osWS+`群记忆`+osWS+`加`+osWS+`(.+)$`, pyre.S)
 	osMemberRefRe    = pyre.MustCompile(`^#(\d{1,2})$`)
 	osPrivateNameRe  = pyre.MustCompile(`^/设置`+osWS+`私聊`+osSpaceClass+`*【([^】]{1,40})】`+osSpaceClass+`*(\S+)$`, pyre.S)
-	osPrivateActions = strSet("开", "开启", "打开", "on", "1", "是", "关", "关闭", "off", "0", "否", "默认", "忘记")
+	osPrivateActions = pyrt.StrSet("开", "开启", "打开", "on", "1", "是", "关", "关闭", "off", "0", "否", "默认", "忘记")
 	osValueErrors    = map[string]string{
 		"sensitive": "这条内容疑似敏感信息，没有保存",
 		"full":      "已达上限，先删除再添加",
@@ -55,9 +57,9 @@ var (
 	MODEL_FUNCTIONS = []string{"聊天", "搜索", "研究", "主动", "识图", "语音", "判定", "记忆", "人设"}
 	osModelIdentity = osIdentity{"全局模型", ""}
 	osNLIdentity    = osIdentity{"自然语言设置", ""}
-	osNLManualKinds = strSet("personality_set", "personality_default")
-	osSwitchItems   = strSet("总开关", "主动发言", "欢迎", "保密")
-	osFreeItems     = strSet("人格", "成员", "群记忆")
+	osNLManualKinds = pyrt.StrSet("personality_set", "personality_default")
+	osSwitchItems   = pyrt.StrSet("总开关", "主动发言", "欢迎", "保密")
+	osFreeItems     = pyrt.StrSet("人格", "成员", "群记忆")
 	osNLMemberRe    = pyre.MustCompile(`^(/设置`+osSpaceClass+`+(\d{1,3})`+osSpaceClass+`+成员`+osSpaceClass+`*)【([^】]{1,40})】(.*)$`, pyre.S)
 	osModelReasons  = map[string]string{
 		"unknown_model":             "目录里没有这个模型",
@@ -116,9 +118,9 @@ type OwnerSettings struct {
 
 func NewOwnerSettings(send func(string), lookup func(string) OwnerSettingsWorker, clock func() float64) *OwnerSettings {
 	if clock == nil {
-		clock = monotonic
+		clock = pyrt.Monotonic
 	}
-	return &OwnerSettings{send: send, lookup: lookup, clock: clock, async: goRecover("owner-settings")}
+	return &OwnerSettings{send: send, lookup: lookup, clock: clock, async: pyrt.GoRecover("owner-settings")}
 }
 
 // Handle returns true when text was consumed as an owner settings turn.
@@ -138,9 +140,9 @@ func (o *OwnerSettings) Handle(text string) bool {
 		return o.naturalLanguage(value)
 	})
 	if err != nil {
-		cmd := strings.Join(tokens[:minI(2, len(tokens))], "/")
-		log("[v3.170-owner-settings] " + "command=" + orStr(cmd, "help") + " " +
-			"failed=yes error=" + errName(err) + " changed=no")
+		cmd := strings.Join(tokens[:pyrt.MinI(2, len(tokens))], "/")
+		pyrt.Log("[v3.170-owner-settings] " + "command=" + pyrt.OrStr(cmd, "help") + " " +
+			"failed=yes error=" + pyrt.ErrName(err) + " changed=no")
 		o.reply("设置失败，配置没有改动")
 	}
 	return true
@@ -153,7 +155,7 @@ func osCatch(fn func() error) (err error) {
 			if e, ok := r.(error); ok {
 				err = e
 			} else {
-				err = newErr("RuntimeError", "%v", r)
+				err = pyrt.NewErr("RuntimeError", "%v", r)
 			}
 		}
 	}()
@@ -162,7 +164,7 @@ func osCatch(fn func() error) (err error) {
 
 func (o *OwnerSettings) reply(text string) { o.send(text) }
 
-func (o *OwnerSettings) groups() []GroupCfg {
+func (o *OwnerSettings) groups() []pyrt.GroupCfg {
 	groups, err := loadGroupsConfig()
 	if err != nil {
 		panic(err)
@@ -170,7 +172,7 @@ func (o *OwnerSettings) groups() []GroupCfg {
 	return groups
 }
 
-func (o *OwnerSettings) groupAt(token string) GroupCfg {
+func (o *OwnerSettings) groupAt(token string) pyrt.GroupCfg {
 	if !osIsGroupToken(token) {
 		return nil
 	}
@@ -256,7 +258,7 @@ func (o *OwnerSettings) statusText() string {
 		if cfg["muted"] == true {
 			state = "关闭"
 		}
-		lines = append(lines, fmt.Sprintf("%d. %s —— %s / 主动%s / 欢迎%s / 保密%s", i+1, cfgString(cfg, "name"), state,
+		lines = append(lines, fmt.Sprintf("%d. %s —— %s / 主动%s / 欢迎%s / 保密%s", i+1, pyrt.CfgString(cfg, "name"), state,
 			osYN(osFlag(cfg, "proactive_enabled")), osYN(osFlag(cfg, "welcome_enabled")), osYN(cfg["runtime_privacy_enabled"] != false)))
 	}
 	if p := o.livePending(); p != nil {
@@ -271,14 +273,14 @@ func (o *OwnerSettings) write(id osIdentity, setValues map[string]any, setOrder 
 
 func (o *OwnerSettings) checkIdentity(id osIdentity) error {
 	for _, cfg := range o.groups() {
-		if cfgString(cfg, "name") == id.Name {
+		if pyrt.CfgString(cfg, "name") == id.Name {
 			if pyStrOr(cfg["chat_username"]) != id.ChatUsername {
-				return newErr("RuntimeError", "group identity changed")
+				return pyrt.NewErr("RuntimeError", "group identity changed")
 			}
 			return nil
 		}
 	}
-	return newErr("RuntimeError", "group not found")
+	return pyrt.NewErr("RuntimeError", "group not found")
 }
 
 func privateRuntimePrivacyEnabled() bool { return runtimePrivacyEnabled("", true) }

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -80,7 +82,7 @@ func osYN(v bool) string {
 }
 
 // osFlag is owner_settings._flag.
-func osFlag(cfg GroupCfg, key string) bool {
+func osFlag(cfg pyrt.GroupCfg, key string) bool {
 	v, ok := cfg[key]
 	if !ok {
 		return true
@@ -88,7 +90,7 @@ func osFlag(cfg GroupCfg, key string) bool {
 	if b, ok := v.(bool); ok {
 		return b
 	}
-	switch strings.ToLower(pystr.Strip(pyStr(v))) {
+	switch strings.ToLower(pystr.Strip(pyrt.PyStr(v))) {
 	case "0", "false", "no", "off":
 		return false
 	}
@@ -270,16 +272,16 @@ func privateFuzzyCands(c map[string]PrivateCandidate) map[string]osFuzzyHit {
 // osIdentity is the {name, chat_username} pair a pending action is bound to.
 type osIdentity struct{ Name, ChatUsername string }
 
-func osIdentityOf(cfg GroupCfg) osIdentity {
-	return osIdentity{cfgString(cfg, "name"), pyStrOr(cfg["chat_username"])}
+func osIdentityOf(cfg pyrt.GroupCfg) osIdentity {
+	return osIdentity{pyrt.CfgString(cfg, "name"), pyStrOr(cfg["chat_username"])}
 }
 
 // pyStrOr is str(value or "").
 func pyStrOr(v any) string {
-	if !truthy(v) {
+	if !pyrt.Truthy(v) {
 		return ""
 	}
-	return pyStr(v)
+	return pyrt.PyStr(v)
 }
 
 type osPending struct {

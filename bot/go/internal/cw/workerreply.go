@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -30,11 +32,11 @@ type replyJob struct {
 // runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
 // returns done=true where Python's method returned.
 func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
-	j := &replyJob{work: work, ev: work.Event.Copy(), name: repr(w.chatName), generation: work.Generation,
+	j := &replyJob{work: work, ev: work.Event.Copy(), name: pyrt.Repr(w.chatName), generation: work.Generation,
 		imagePath: work.ImagePath, providerPrompt: work.ProviderPrompt,
-		senderID:   orStr(work.Sender, work.LegacySender),
-		mediaRoute: orStr(work.MediaRoute, "host_fallback")}
-	j.visualSource = orStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
+		senderID:   pyrt.OrStr(work.Sender, work.LegacySender),
+		mediaRoute: pyrt.OrStr(work.MediaRoute, "host_fallback")}
+	j.visualSource = pyrt.OrStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
 	j.ev.Set("_research_context", work.ContextSnapshot)
 	j.ev.Set("_research_group_cfg", work.GroupCfg)
 	stages := []func(*replyJob) (bool, error){
@@ -56,7 +58,7 @@ func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
 func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
 	ev, name, work := j.ev, j.name, j.work
 	if !w.replyJobCurrent(j.generation) {
-		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
 		return true, nil
 	}
 	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
@@ -73,12 +75,12 @@ func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
 	var tiny *ImageResourceIncompleteError
 	var text string
 	if errors.As(err, &tiny) {
-		log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=tiny-thumbnail-original-pending error=%s",
-			name, ev.LocalID, errName(err)))
+		pyrt.Log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=tiny-thumbnail-original-pending error=%s",
+			name, ev.LocalID, pyrt.ErrName(err)))
 		text = "这张图现在只拿到了低清缩略图，原图还没加载完整。我先不瞎猜，等几秒再让我看一次。"
 	} else {
-		log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=quality-upgrade-error error=%s: %s",
-			name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
+		pyrt.Log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=quality-upgrade-error error=%s: %s",
+			name, ev.LocalID, pyrt.ErrName(err), pystr.Head(err.Error(), 180)))
 		text = "这张图的原图资源暂时没准备好，我现在不硬猜。等几秒再让我看一次。"
 	}
 	sent, err := w.replySendFixedGuarded(j.generation, ev, text)
@@ -97,17 +99,17 @@ func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
 func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 	ev, name := j.ev, j.name
 	work := j.work
-	j.started = monotonic()
+	j.started = pyrt.Monotonic()
 	dbAge := 0.0
 	if ev.Timestamp != 0 {
-		dbAge = maxF(0, now()-float64(ev.Timestamp))
+		dbAge = pyrt.MaxF(0, pyrt.Now()-float64(ev.Timestamp))
 	}
-	dispatchWait := maxF(0, j.started-work.QueuedAt)
-	log(fmt.Sprintf("group=%s trigger local_id=%d from=%s db_age=%.2fs image=%s; calling native backend=gateway dispatch_wait=%.2fs",
-		name, ev.LocalID, repr(work.Display), dbAge, yesNo(j.imagePath != ""), dispatchWait))
+	dispatchWait := pyrt.MaxF(0, j.started-work.QueuedAt)
+	pyrt.Log(fmt.Sprintf("group=%s trigger local_id=%d from=%s db_age=%.2fs image=%s; calling native backend=gateway dispatch_wait=%.2fs",
+		name, ev.LocalID, pyrt.Repr(work.Display), dbAge, pyrt.YesNo(j.imagePath != ""), dispatchWait))
 
 	err := func() error {
-		providerStarted := monotonic()
+		providerStarted := pyrt.Monotonic()
 		instruction := w.v343CurrentInstructionText(ev)
 		ownerRoute, ownerContext := false, []OwnerContextItem(nil)
 		if j.imagePath == "" && pystr.Strip(instruction) != "" {
@@ -120,7 +122,7 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 				if !isLLM {
 					return err
 				}
-				log("[wechat-owner-async] submission_failed=" + e.Kind)
+				pyrt.Log("[wechat-owner-async] submission_failed=" + e.Kind)
 				ack, ok = "管理员任务本次未成功提交，没有开始新的执行；请稍后重试。", true
 			}
 			if ok && ack != "" {
@@ -147,7 +149,7 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			return err
 		}
 		j.reply = r
-		j.providerSeconds = monotonic() - providerStarted
+		j.providerSeconds = pyrt.Monotonic() - providerStarted
 		return nil
 	}()
 	if err == errOwnerRouted {
@@ -156,13 +158,13 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 	if err != nil {
 		var ve *VisionGenerationError
 		if errors.As(err, &ve) {
-			log(fmt.Sprintf("[v3.14-vision-retry] group=%s local_id=%d exhausted_notice=yes error=%s", name, ev.LocalID, errName(err)))
+			pyrt.Log(fmt.Sprintf("[v3.14-vision-retry] group=%s local_id=%d exhausted_notice=yes error=%s", name, ev.LocalID, pyrt.ErrName(err)))
 			if _, serr := w.replySendFixedGuarded(j.generation, ev, "这次识图链路失败了，你可以稍后再试一次。"); serr != nil {
-				log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=failed error=%s: %s", name, errName(serr), serr.Error()))
+				pyrt.Log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=failed error=%s: %s", name, pyrt.ErrName(serr), serr.Error()))
 			}
 			return true, nil
 		}
-		log(fmt.Sprintf("group=%s reply worker error: %s: %s", name, errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("group=%s reply worker error: %s: %s", name, pyrt.ErrName(err), err.Error()))
 		return true, nil
 	}
 	return false, nil
@@ -173,12 +175,12 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 func (w *GroupWorker) replyJobCheckReply(j *replyJob) (bool, error) {
 	ev, name := j.ev, j.name
 	if !w.replyJobCurrent(j.generation) {
-		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-after-provider", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-after-provider", name, ev.LocalID))
 		return true, nil
 	}
 	if ev.GetString("_v36_trigger_kind") == "followup" && w.v315IsNoReply(j.reply) {
-		log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s local_id=%d addressed_to_bot=no send=no lease_anchor=unchanged",
-			name, repr(j.work.Sender), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s local_id=%d addressed_to_bot=no send=no lease_anchor=unchanged",
+			name, pyrt.Repr(j.work.Sender), ev.LocalID))
 		return true, nil
 	}
 	explicitPrefix := ev.Has("_v3153_explicit_imagegen_prompt")
@@ -192,11 +194,11 @@ func (w *GroupWorker) replyJobCheckReply(j *replyJob) (bool, error) {
 			j.reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
 		} else {
 			j.reply = "生图功能现在暂时关闭，其他功能正常。"
-			log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
 		}
 	}
 	if isInternalImageGenMarkerLike(j.reply) {
-		log(fmt.Sprintf("[v3.74-imagegen-marker-guard] group=%s local_id=%d invalid_marker_suppressed=yes route=imagegen-no", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.74-imagegen-marker-guard] group=%s local_id=%d invalid_marker_suppressed=yes route=imagegen-no", name, ev.LocalID))
 		_, err := w.replySendFixedGuarded(j.generation, ev, "刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
 		return true, err
 	}
@@ -222,7 +224,7 @@ func (w *GroupWorker) replyJobReach(j *replyJob) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=yes visual_context_chars=%d ack_sent=yes send=%.2fs",
+		pyrt.Log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=yes visual_context_chars=%d ack_sent=yes send=%.2fs",
 			name, ev.LocalID, pystr.Len(reachCtx), ackSeconds))
 		if !w.startAgentReachAsync(ev, reachPrompt, j.senderID) {
 			_, err := w.replySendFixedGuarded(j.generation, ev, "当前调查任务排队已满，稍后再试一下。")
@@ -231,7 +233,7 @@ func (w *GroupWorker) replyJobReach(j *replyJob) (bool, error) {
 		return true, nil
 	}
 	if isVisionAgentReachMarker(j.reply) {
-		log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=invalid handoff_suppressed=yes", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=invalid handoff_suppressed=yes", name, ev.LocalID))
 		_, err := w.replySendFixedGuarded(j.generation, ev, "我看出来这张图需要先识别再查，但这次没拿到足够可检索的线索。可以补充店名、地点，或者换张更清楚的图再试。")
 		return true, err
 	}
@@ -241,7 +243,7 @@ func (w *GroupWorker) replyJobReach(j *replyJob) (bool, error) {
 		if err != nil || !sent {
 			return true, err
 		}
-		log(fmt.Sprintf("[v3.11-reach] group=%s local_id=%d gate=yes ack_sent=yes send=%.2fs", name, ev.LocalID, ackSeconds))
+		pyrt.Log(fmt.Sprintf("[v3.11-reach] group=%s local_id=%d gate=yes ack_sent=yes send=%.2fs", name, ev.LocalID, ackSeconds))
 		if !w.startAgentReachAsync(ev, j.providerPrompt, j.senderID) {
 			_, err := w.replySendFixedGuarded(j.generation, ev, "当前调查任务排队已满，稍后再试一下。")
 			return true, err
@@ -257,7 +259,7 @@ func (w *GroupWorker) replyJobSend(j *replyJob) error {
 	ev, name, work := j.ev, j.name, j.work
 	chunks := splitFormalReply(j.reply)
 	if len(chunks) == 0 {
-		log(fmt.Sprintf("[v3.46-formal-reply] group=%s local_id=%d send_suppressed=yes reason=empty-after-split", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.46-formal-reply] group=%s local_id=%d send_suppressed=yes reason=empty-after-split", name, ev.LocalID))
 		return nil
 	}
 	localID := ev.LocalID
@@ -273,8 +275,8 @@ func (w *GroupWorker) replyJobSend(j *replyJob) error {
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		return err
 	}
-	log(fmt.Sprintf("group=%s AI reply sent; chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs dispatch_total=%.2fs",
-		name, len(chunks), pystr.Len(j.reply), j.providerSeconds, sendSeconds, monotonic()-j.started, monotonic()-work.QueuedAt))
+	pyrt.Log(fmt.Sprintf("group=%s AI reply sent; chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs dispatch_total=%.2fs",
+		name, len(chunks), pystr.Len(j.reply), j.providerSeconds, sendSeconds, pyrt.Monotonic()-j.started, pyrt.Monotonic()-work.QueuedAt))
 	return nil
 }
 
@@ -292,12 +294,12 @@ func (w *GroupWorker) sendFixed(text string) error {
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		return err
 	}
-	log(fmt.Sprintf("group=%s fixed reply sent; send=%.2fs", repr(w.chatName), seconds))
+	pyrt.Log(fmt.Sprintf("group=%s fixed reply sent; send=%.2fs", pyrt.Repr(w.chatName), seconds))
 	return nil
 }
 
 func (w *GroupWorker) v335ReplySenderKey(ev *Event) string {
-	return orStr(ev.SenderUsername, "__unknown__")
+	return pyrt.OrStr(ev.SenderUsername, "__unknown__")
 }
 
 func (w *GroupWorker) v335ReserveSender(key string) {
@@ -310,7 +312,7 @@ func (w *GroupWorker) v335ReserveSender(key string) {
 func (w *GroupWorker) v335CancelSenderReservation(key string) {
 	w.replySenderMu.Lock()
 	defer w.replySenderMu.Unlock()
-	remaining := maxI(0, w.replySenderJobs[key]-1)
+	remaining := pyrt.MaxI(0, w.replySenderJobs[key]-1)
 	if remaining > 0 {
 		w.replySenderJobs[key] = remaining
 		return
@@ -321,7 +323,7 @@ func (w *GroupWorker) v335CancelSenderReservation(key string) {
 
 func (w *GroupWorker) v335ReplyJobFinished(key string) {
 	w.replySenderMu.Lock()
-	remaining := maxI(0, w.replySenderJobs[key]-1)
+	remaining := pyrt.MaxI(0, w.replySenderJobs[key]-1)
 	if remaining > 0 {
 		w.replySenderJobs[key] = remaining
 		w.replySenderMu.Unlock()
@@ -352,11 +354,11 @@ func (w *GroupWorker) v335DeferIfBlocked(ev *Event) bool {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d context_freeze_failed=yes error=RuntimeError: %v",
-						repr(w.chatName), deferred.LocalID, r))
+					pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d context_freeze_failed=yes error=RuntimeError: %v",
+						pyrt.Repr(w.chatName), deferred.LocalID, r))
 				}
 			}()
-			deferred.Set("_v335_context_snapshot", freezeLLMContextBounded(copyMap(w.cfg()), orStr(deferred.SenderUsername, "other"), deferred.Text, nil))
+			deferred.Set("_v335_context_snapshot", freezeLLMContextBounded(pyrt.CopyMap(w.cfg()), pyrt.OrStr(deferred.SenderUsername, "other"), deferred.Text, nil))
 		}()
 	}
 	w.replySenderMu.Lock()
@@ -367,7 +369,7 @@ func (w *GroupWorker) v335DeferIfBlocked(ev *Event) bool {
 	w.replyDeferredEvents[key] = append(w.replyDeferredEvents[key], deferred)
 	count := len(w.replyDeferredEvents[key])
 	w.replySenderMu.Unlock()
-	log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d sender_deferred=yes pending=%d", repr(w.chatName), deferred.LocalID, count))
+	pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d sender_deferred=yes pending=%d", pyrt.Repr(w.chatName), deferred.LocalID, count))
 	return true
 }
 
@@ -385,7 +387,7 @@ func (w *GroupWorker) v335ResumeSender(key string) error {
 	delete(w.replyDeferredEvents, key)
 	w.replySenderMu.Unlock()
 	if len(deferred) > 0 {
-		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s sender_resume=yes deferred=%d", repr(w.chatName), len(deferred)))
+		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s sender_resume=yes deferred=%d", pyrt.Repr(w.chatName), len(deferred)))
 	}
 	for i, ev := range deferred {
 		if w.Stopped() {
@@ -446,8 +448,8 @@ func (w *GroupWorker) replySendManyGuarded(generation int64, finals []string, lo
 		stale := w.Stopped() || generation != w.replyGeneration
 		w.replyStateMu.Unlock()
 		if stale {
-			log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%s send_dropped=yes reason=stale-before-send chunks_sent=%d/%d",
-				repr(w.chatName), localIDText(localID), i, len(items)))
+			pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%s send_dropped=yes reason=stale-before-send chunks_sent=%d/%d",
+				pyrt.Repr(w.chatName), localIDText(localID), i, len(items)))
 			return 0, false, nil
 		}
 		s, err := focusAndSend(w.chatName, final)
@@ -470,7 +472,7 @@ func (w *GroupWorker) replySendFixedGuarded(generation int64, ev *Event, text st
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		return false, err
 	}
-	log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d fixed_reply_sent=yes send=%.2fs", repr(w.chatName), ev.LocalID, seconds))
+	pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d fixed_reply_sent=yes send=%.2fs", pyrt.Repr(w.chatName), ev.LocalID, seconds))
 	return true, nil
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -180,7 +182,7 @@ func imageEditIntent(text string) bool {
 	return false
 }
 
-var genericCorrectionTargets = strSet("这个", "这样", "这张图", "这幅图", "这个图", "这版", "这一版")
+var genericCorrectionTargets = pyrt.StrSet("这个", "这样", "这张图", "这幅图", "这个图", "这版", "这一版")
 
 func _image_edit_correction_intent(text string) bool {
 	value := imageGenPrompt(text)
@@ -276,7 +278,7 @@ var _IMAGE_GEN_SEM = make(chan struct{}, 1)
 func imageReferencePayload(path string) (string, string, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", "", newErr("RuntimeError", "image generation reference missing: %s", path)
+		return "", "", pyrt.NewErr("RuntimeError", "image generation reference missing: %s", path)
 	}
 	if info.Size() <= 0 || info.Size() > int64(IMAGE_GEN_REFERENCE_MAX_BYTES) {
 		return "", "", errors.New("image generation reference has invalid size")
@@ -314,14 +316,14 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 		return nil, errors.New("image generation prompt is empty")
 	}
 	if aspect != "square" && aspect != "landscape" && aspect != "portrait" {
-		return nil, newErr("RuntimeError", "invalid image generation aspect ratio: %s", repr(aspect))
+		return nil, pyrt.NewErr("RuntimeError", "invalid image generation aspect ratio: %s", pyrt.Repr(aspect))
 	}
 	if IMAGE_GEN_ENDPOINT == "" {
 		return nil, errors.New("image generation endpoint is empty")
 	}
 	rawKey, err := os.ReadFile(IMAGE_GEN_KEY_FILE)
 	if err != nil {
-		return nil, newErr("RuntimeError", "image generation auth key missing: %s", IMAGE_GEN_KEY_FILE)
+		return nil, pyrt.NewErr("RuntimeError", "image generation auth key missing: %s", IMAGE_GEN_KEY_FILE)
 	}
 	key := pystr.Strip(string(rawKey))
 	if key == "" {
@@ -339,17 +341,17 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 	if chat == "" {
 		chat = "unknown"
 	}
-	waitStarted := monotonic()
+	waitStarted := pyrt.Monotonic()
 	_IMAGE_GEN_SEM <- struct{}{}
 	defer func() { <-_IMAGE_GEN_SEM }()
-	queueWait := monotonic() - waitStarted
-	started := monotonic()
-	log("[v3.22-imagegen] " +
-		"chat=" + repr(chat) + " " +
+	queueWait := pyrt.Monotonic() - waitStarted
+	started := pyrt.Monotonic()
+	pyrt.Log("[v3.22-imagegen] " +
+		"chat=" + pyrt.Repr(chat) + " " +
 		"generate_start=yes aspect=" + aspect + " " +
 		fmt.Sprintf("prompt_chars=%d ", pystr.Len(prompt)) +
-		"reference=" + yesNo(referencePath != "") + " " +
-		"queue_wait=" + f2(queueWait) + "s")
+		"reference=" + pyrt.YesNo(referencePath != "") + " " +
+		"queue_wait=" + pyrt.F2(queueWait) + "s")
 	req, _ := http.NewRequest("POST", IMAGE_GEN_ENDPOINT, strings.NewReader(pyjson.MustDumps(payload, pyjson.Options{})))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
@@ -359,7 +361,7 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 	client := &http.Client{Transport: socketTimeoutTransport(time.Duration(IMAGE_GEN_HTTP_TIMEOUT) * time.Second)}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, newErr("RuntimeError", "image generation transport failed: %v", err)
+		return nil, pyrt.NewErr("RuntimeError", "image generation transport failed: %v", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
@@ -369,7 +371,7 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 		var parsed map[string]any
 		if json.Unmarshal(body, &parsed) == nil {
 			if e, ok := parsed["error"].(map[string]any); ok {
-				kind = pystr.Strip(pyStr(orAny(e["kind"], "")))
+				kind = pystr.Strip(pyrt.PyStr(pyrt.OrAny(e["kind"], "")))
 			}
 		}
 		switch kind {
@@ -378,15 +380,15 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 		case "quota_exhausted":
 			return nil, &ImageGenerationQuotaError{"image provider quota is currently unavailable"}
 		}
-		return nil, newErr("RuntimeError", "image generation HTTP %d: %s", resp.StatusCode, pystr.Head(text, 500))
+		return nil, pyrt.NewErr("RuntimeError", "image generation HTTP %d: %s", resp.StatusCode, pystr.Head(text, 500))
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(IMAGE_GEN_MAX_BYTES)+1))
 	if err != nil {
-		return nil, newErr("RuntimeError", "image generation transport failed: %v", err)
+		return nil, pyrt.NewErr("RuntimeError", "image generation transport failed: %v", err)
 	}
 	provider := pystr.Strip(resp.Header.Get("X-Imagegen-Provider"))
 	model := pystr.Strip(resp.Header.Get("X-Imagegen-Model"))
-	returned := strings.ToLower(pystr.Strip(orStr(resp.Header.Get("X-Imagegen-Aspect"), aspect)))
+	returned := strings.ToLower(pystr.Strip(pyrt.OrStr(resp.Header.Get("X-Imagegen-Aspect"), aspect)))
 	if len(raw) > IMAGE_GEN_MAX_BYTES {
 		return nil, errors.New("generated image exceeds 25MB cap")
 	}
@@ -405,12 +407,12 @@ func callImageGen(prompt, aspect, chatName, referencePath string) (*ImageGenResu
 	}
 	f.Close()
 	os.Chmod(path, 0o644)
-	elapsed := monotonic() - started
-	log("[v3.22-imagegen] " +
-		"chat=" + repr(chat) + " " +
+	elapsed := pyrt.Monotonic() - started
+	pyrt.Log("[v3.22-imagegen] " +
+		"chat=" + pyrt.Repr(chat) + " " +
 		"generate_success=yes aspect=" + returned + " " +
-		"provider=" + orStr(provider, "unknown") + " model=" + orStr(model, "unknown") + " " +
-		fmt.Sprintf("bytes=%d elapsed=", len(raw)) + f2(elapsed) + "s")
+		"provider=" + pyrt.OrStr(provider, "unknown") + " model=" + pyrt.OrStr(model, "unknown") + " " +
+		fmt.Sprintf("bytes=%d elapsed=", len(raw)) + pyrt.F2(elapsed) + "s")
 	return &ImageGenResult{Path: path, Provider: provider, Model: model, AspectRatio: returned,
 		Bytes: len(raw), Elapsed: elapsed, QueueWait: queueWait, ReferenceImage: referencePath != ""}, nil
 }

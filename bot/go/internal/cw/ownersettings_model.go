@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -80,16 +82,16 @@ func osModelFunctions(tokens []string) []string {
 		return nil
 	}
 	for _, p := range pieces {
-		if !containsStr(MODEL_FUNCTIONS, p) && p != "全部" {
+		if !pyrt.ContainsStr(MODEL_FUNCTIONS, p) && p != "全部" {
 			return nil
 		}
 	}
-	if containsStr(pieces, "全部") {
+	if pyrt.ContainsStr(pieces, "全部") {
 		return append([]string(nil), MODEL_FUNCTIONS...)
 	}
 	var out []string
 	for _, f := range MODEL_FUNCTIONS {
-		if containsStr(pieces, f) {
+		if pyrt.ContainsStr(pieces, f) {
 			out = append(out, f)
 		}
 	}
@@ -144,7 +146,7 @@ func (o *OwnerSettings) model(args []string) error {
 		return nil
 	}()
 	if e, ok := asLLMError(err); ok {
-		log("[v3.175-owner-model] failed=yes error=" + e.Kind + " changed=no")
+		pyrt.Log("[v3.175-owner-model] failed=yes error=" + e.Kind + " changed=no")
 		o.reply("模型网关暂时不可用，没有改动")
 		return nil
 	}
@@ -159,8 +161,8 @@ func osModelPolicyText() (string, error) {
 	lines := []string{"各功能模型（全局，默认=网关默认模型）："}
 	for _, name := range MODEL_FUNCTIONS {
 		value := "default"
-		if truthy(policy[name]) {
-			value = pyStr(policy[name])
+		if pyrt.Truthy(policy[name]) {
+			value = pyrt.PyStr(policy[name])
 		}
 		if value == "default" {
 			lines = append(lines, name+"：默认")
@@ -180,7 +182,7 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 	}
 	var items []map[string]any
 	for _, i := range catalog {
-		id := pyStr(i["id"])
+		id := pyrt.PyStr(i["id"])
 		_, ch := modelChannel(id)
 		if needle == "" || strings.Contains(pystr.Casefold(id), needle) ||
 			strings.Contains(pystr.Casefold(pyStrOr(i["label"])), needle) || strings.Contains(pystr.Casefold(ch), needle) {
@@ -220,10 +222,10 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 	if len(items) == 0 {
 		return "没有匹配的模型，换个关键词试试（也可按渠道前缀搜）", nil
 	}
-	shown := items[:minI(OS_MODEL_LIST_LIMIT, len(items))]
+	shown := items[:pyrt.MinI(OS_MODEL_LIST_LIMIT, len(items))]
 	var ids []string
 	for _, i := range shown {
-		ids = append(ids, pyStr(i["id"]))
+		ids = append(ids, pyrt.PyStr(i["id"]))
 	}
 	o.mu.Lock()
 	o.modelList = &osSelection{wxids: ids, created: o.clock()}
@@ -281,19 +283,19 @@ func osReason(probe map[string]any) string {
 	if r, ok := osModelReasons[key]; ok {
 		return r
 	}
-	return orStr(pyStrOr(probe["reason"]), "未知原因")
+	return pyrt.OrStr(pyStrOr(probe["reason"]), "未知原因")
 }
 
 func osProbeLog(tag, function, model string, probe map[string]any) {
 	ok := "no"
-	if truthy(probe["ok"]) {
+	if pyrt.Truthy(probe["ok"]) {
 		ok = "yes"
 	}
 	reason := ""
 	if v, has := probe["reason"]; has {
 		reason = pyStrAny(v)
 	}
-	log("[" + tag + "] function=" + function + " model=" + repr(model) + " probe_ok=" + ok + " reason=" + reason)
+	pyrt.Log("[" + tag + "] function=" + function + " model=" + pyrt.Repr(model) + " probe_ok=" + ok + " reason=" + reason)
 }
 
 func (o *OwnerSettings) probeAsync(function, model string) {
@@ -302,17 +304,17 @@ func (o *OwnerSettings) probeAsync(function, model string) {
 		result, err := adminSetModel(function, model, true)
 		if err != nil {
 			if e, ok := asLLMError(err); ok {
-				log("[v3.175-owner-model] function=" + function + " probe_failed=yes error=" + e.Kind)
+				pyrt.Log("[v3.175-owner-model] function=" + function + " probe_failed=yes error=" + e.Kind)
 				o.reply("模型网关暂时不可用，没有改动")
 				return
 			}
-			log("[v3.175-owner-model] function=" + function + " probe_failed=yes error=" + errName(err))
+			pyrt.Log("[v3.175-owner-model] function=" + function + " probe_failed=yes error=" + pyrt.ErrName(err))
 			o.reply("验证出错，没有改动")
 			return
 		}
 		probe := osProbeOf(result)
 		osProbeLog("v3.175-owner-model", function, model, probe)
-		if !truthy(probe["ok"]) {
+		if !pyrt.Truthy(probe["ok"]) {
 			reason := osReason(probe)
 			if probe["reason"] == "too_slow" {
 				reason += "（用时 " + pyStrAny(probe["seconds"]) + " 秒，上限 " + pyStrAny(probe["limit"]) + " 秒）"
@@ -344,17 +346,17 @@ func (o *OwnerSettings) probeBatchAsync(functions []string, model string) {
 			result, err := adminSetModel(function, model, true)
 			if err != nil {
 				if e, ok := asLLMError(err); ok {
-					log("[v3.182-owner-model] function=" + function + " probe_failed=yes error=" + e.Kind)
+					pyrt.Log("[v3.182-owner-model] function=" + function + " probe_failed=yes error=" + e.Kind)
 					failed = append(failed, [2]string{function, "模型网关暂时不可用"})
 				} else {
-					log("[v3.182-owner-model] function=" + function + " probe_failed=yes error=" + errName(err))
+					pyrt.Log("[v3.182-owner-model] function=" + function + " probe_failed=yes error=" + pyrt.ErrName(err))
 					failed = append(failed, [2]string{function, "验证出错"})
 				}
 				continue
 			}
 			probe := osProbeOf(result)
 			osProbeLog("v3.182-owner-model", function, model, probe)
-			if truthy(probe["ok"]) {
+			if pyrt.Truthy(probe["ok"]) {
 				passed = append(passed, pass{function, pyStrAny(probe["seconds"])})
 				continue
 			}

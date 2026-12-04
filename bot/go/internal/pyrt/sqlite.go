@@ -1,4 +1,4 @@
-package cw
+package pyrt
 
 import (
 	"database/sql"
@@ -13,7 +13,7 @@ import (
 
 // sqliteDSN builds a modernc DSN for a filesystem path, like
 // sqlite3.connect(path, timeout=busy).
-func sqliteDSN(path string, busyMS int, readOnly bool) string {
+func SqliteDSN(path string, busyMS int, readOnly bool) string {
 	p := filepath.ToSlash(path)
 	u := &url.URL{Scheme: "file", Opaque: escapePath(p)}
 	q := url.Values{}
@@ -32,12 +32,12 @@ func escapePath(p string) string {
 
 // openSQLite opens one connection the way sqlite3.connect(path) does
 // (read-write, 5 s busy timeout). Callers close it when done.
-func openSQLite(path string) (*sql.DB, error) {
-	return openSQLiteBusy(path, 5000)
+func OpenSQLite(path string) (*sql.DB, error) {
+	return OpenSQLiteBusy(path, 5000)
 }
 
-func openSQLiteBusy(path string, busyMS int) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", sqliteDSN(path, busyMS, false))
+func OpenSQLiteBusy(path string, busyMS int) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", SqliteDSN(path, busyMS, false))
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // isSQLiteError reports an error raised by the SQLite driver (Python's
 // sqlite3.OperationalError family, as the log lines name it).
-func isSQLiteError(err error) bool {
+func IsSQLiteError(err error) bool {
 	var se *sqlite.Error
 	return errors.As(err, &se)
 }

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -47,7 +49,7 @@ func (db *MessageDb) V3128GroupUIRoute(chatUsername, uiTitle string) (*GroupRout
 	if sessionPath == "" || contactPath == "" {
 		return nil, errors.New("v3.128 exact group route DB unavailable")
 	}
-	cconn, err := openSQLite(contactPath)
+	cconn, err := pyrt.OpenSQLite(contactPath)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +68,7 @@ func (db *MessageDb) V3128GroupUIRoute(chatUsername, uiTitle string) (*GroupRout
 	rows.Close()
 	cconn.Close()
 
-	sconn, err := openSQLite(sessionPath)
+	sconn, err := pyrt.OpenSQLite(sessionPath)
 	if err != nil {
 		return nil, err
 	}
@@ -94,13 +96,13 @@ func (db *MessageDb) V3128GroupUIRoute(chatUsername, uiTitle string) (*GroupRout
 		"last_msg_sub_type, status, is_hidden FROM SessionTable WHERE username=?", chatUsername).
 		Scan(&unread, &summary, &lastSender, &lastTS, &lastLocal, &lastType, &lastSub, &status, &hidden)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, newErr("RuntimeError", "v3.128 exact group route session missing: %s", repr(chatUsername))
+		return nil, pyrt.NewErr("RuntimeError", "v3.128 exact group route session missing: %s", pyrt.Repr(chatUsername))
 	}
 	if err != nil {
 		return nil, err
 	}
 	if hidden.Int64 != 0 {
-		return nil, newErr("RuntimeError", "v3.128 exact group route session hidden: %s", repr(chatUsername))
+		return nil, pyrt.NewErr("RuntimeError", "v3.128 exact group route session hidden: %s", pyrt.Repr(chatUsername))
 	}
 	summaryText := ""
 	switch x := summary.(type) {
@@ -151,7 +153,7 @@ func (db *MessageDb) V310PrivateSessions(snap *Snapshot) (map[string]PrivateSess
 		}
 		return out, nil
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +187,7 @@ func (db *MessageDb) V310PrivateSessions(snap *Snapshot) (map[string]PrivateSess
 		default:
 			summaryText = fmt.Sprint(x)
 		}
-		digest := sha256hex(summaryText)[:16]
+		digest := pyrt.Sha256hex(summaryText)[:16]
 		s := pystr.Strip(sender.String)
 		display, ok := names[u]
 		if !ok {
@@ -193,7 +195,7 @@ func (db *MessageDb) V310PrivateSessions(snap *Snapshot) (map[string]PrivateSess
 		}
 		out[u] = PrivateSession{
 			Username:      u,
-			DisplayName:   pystr.Strip(orStr(display, u)),
+			DisplayName:   pystr.Strip(pyrt.OrStr(display, u)),
 			Unread:        unread.Int64,
 			LastTimestamp: ts.Int64,
 			LastMsgType:   msgType.Int64,
@@ -220,7 +222,7 @@ func (db *MessageDb) V310ResolvePrivate(username string, snap *Snapshot) (*Resol
 		return nil, errors.New("v3.10 private username rejected")
 	}
 	display := pystr.Strip(snap.Names[username])
-	table := "Msg_" + md5hex(username)
+	table := "Msg_" + pyrt.Md5hex(username)
 	var tables []PrivateTable
 	for _, m := range snap.DBs {
 		if !m.Tables[table] {
@@ -229,7 +231,7 @@ func (db *MessageDb) V310ResolvePrivate(username string, snap *Snapshot) (*Resol
 		tables = append(tables, PrivateTable{Path: m.path(), RelKey: m.RelKey, IDToUsername: m.IDToUsername, meta: m})
 	}
 	if len(tables) == 0 {
-		return nil, newErr("RuntimeError", "private message table %s not found", repr(table))
+		return nil, pyrt.NewErr("RuntimeError", "private message table %s not found", pyrt.Repr(table))
 	}
 	var duplicates []string
 	if display != "" {
@@ -252,7 +254,7 @@ func (db *MessageDb) V310ResolvePrivate(username string, snap *Snapshot) (*Resol
 		reason = "display-name-not-unique"
 	}
 	return &ResolvedPrivate{
-		ChatName:       orStr(display, username),
+		ChatName:       pyrt.OrStr(display, username),
 		ChatUsername:   username,
 		TableName:      table,
 		MessageTables:  tables,
@@ -342,7 +344,7 @@ func (db *MessageDb) v310DecodePrivateRows(resolved *ResolvedPrivate, rowsByDB [
 }
 
 func (db *MessageDb) queryPrivateRows(path, query string, arg int64) ([]deltaRow, error) {
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}

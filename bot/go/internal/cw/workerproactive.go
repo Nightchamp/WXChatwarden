@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -66,7 +68,7 @@ type proactiveState struct {
 
 func proactiveSendCooldownDefault() float64 { return 2400.0 }
 
-func proactiveEnabledForGroup(cfg GroupCfg) bool {
+func proactiveEnabledForGroup(cfg pyrt.GroupCfg) bool {
 	if cfg["muted"] == true {
 		return false
 	}
@@ -77,7 +79,7 @@ func proactiveEnabledForGroup(cfg GroupCfg) bool {
 	if b, isBool := value.(bool); isBool {
 		return b
 	}
-	switch strings.ToLower(pystr.Strip(pyStr(value))) {
+	switch strings.ToLower(pystr.Strip(pyrt.PyStr(value))) {
 	case "0", "false", "no", "off":
 		return false
 	}
@@ -86,19 +88,19 @@ func proactiveEnabledForGroup(cfg GroupCfg) bool {
 
 func (w *GroupWorker) refreshProactiveEnabled() {
 	global := true
-	switch strings.ToLower(pystr.Strip(envStr("CW_V392_PROACTIVE_ALL_GROUPS", "1"))) {
+	switch strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_V392_PROACTIVE_ALL_GROUPS", "1"))) {
 	case "0", "false", "no", "off":
 		global = false
 	}
 	w.proactive.enabled.Store(global && proactiveEnabledForGroup(w.cfg()))
 }
 
-func cfgFloat(cfg GroupCfg, key string, def float64) float64 {
+func cfgFloat(cfg pyrt.GroupCfg, key string, def float64) float64 {
 	v, ok := cfg[key]
 	if !ok {
 		return def
 	}
-	f, ok := num(v)
+	f, ok := pyrt.Num(v)
 	if !ok {
 		return def
 	}
@@ -108,40 +110,40 @@ func cfgFloat(cfg GroupCfg, key string, def float64) float64 {
 func (w *GroupWorker) initProactive() {
 	p := &w.proactive
 	w.refreshProactiveEnabled()
-	p.window = maxI(4, envInt("CW_V39_PROACTIVE_WINDOW", "8"))
-	p.activitySec = maxF(30.0, envFloat("CW_V39_PROACTIVE_ACTIVITY_SEC", "240"))
-	p.activityMin = maxI(2, envInt("CW_V39_PROACTIVE_ACTIVITY_MIN", "3"))
-	p.preferredParticipants = maxI(1, envInt("CW_V39_PROACTIVE_PREFERRED_PARTICIPANTS", "2"))
-	def := maxF(proactiveSendCooldownDefault(), envFloat("CW_V39_PROACTIVE_SEND_COOLDOWN_SEC", pyFloatRepr(proactiveSendCooldownDefault())))
+	p.window = pyrt.MaxI(4, pyrt.EnvInt("CW_V39_PROACTIVE_WINDOW", "8"))
+	p.activitySec = pyrt.MaxF(30.0, pyrt.EnvFloat("CW_V39_PROACTIVE_ACTIVITY_SEC", "240"))
+	p.activityMin = pyrt.MaxI(2, pyrt.EnvInt("CW_V39_PROACTIVE_ACTIVITY_MIN", "3"))
+	p.preferredParticipants = pyrt.MaxI(1, pyrt.EnvInt("CW_V39_PROACTIVE_PREFERRED_PARTICIPANTS", "2"))
+	def := pyrt.MaxF(proactiveSendCooldownDefault(), pyrt.EnvFloat("CW_V39_PROACTIVE_SEND_COOLDOWN_SEC", pyrt.PyFloatRepr(proactiveSendCooldownDefault())))
 	cfg := w.cfg()
-	p.sendCooldown = maxF(0.0, cfgFloat(cfg, "proactive_send_cooldown_sec", def))
-	p.anyBotCooldown = maxF(0.0, cfgFloat(cfg, "proactive_any_bot_cooldown_sec", def))
-	p.dailyCap = maxI(0, envInt("CW_V392_PROACTIVE_DAILY_CAP", "0"))
+	p.sendCooldown = pyrt.MaxF(0.0, cfgFloat(cfg, "proactive_send_cooldown_sec", def))
+	p.anyBotCooldown = pyrt.MaxF(0.0, cfgFloat(cfg, "proactive_any_bot_cooldown_sec", def))
+	p.dailyCap = pyrt.MaxI(0, pyrt.EnvInt("CW_V392_PROACTIVE_DAILY_CAP", "0"))
 	p.dailyCapLabel = "unlimited"
 	if p.dailyCap > 0 {
 		p.dailyCapLabel = fmt.Sprint(p.dailyCap)
 	}
-	p.debounce = maxF(2.0, envFloat("CW_V39_PROACTIVE_DEBOUNCE_SEC", "8"))
-	p.silentRearmMessages = maxI(1, envInt("CW_V39_PROACTIVE_SILENT_REARM_MESSAGES", "6"))
-	p.silentRearmSec = maxF(15.0, envFloat("CW_V39_PROACTIVE_SILENT_REARM_SEC", "90"))
-	p.stateDB = orStr(envStr("CW_V392_STATE_DB", "/var/lib/chatwarden/bot.sqlite3"), "/var/lib/chatwarden/bot.sqlite3")
+	p.debounce = pyrt.MaxF(2.0, pyrt.EnvFloat("CW_V39_PROACTIVE_DEBOUNCE_SEC", "8"))
+	p.silentRearmMessages = pyrt.MaxI(1, pyrt.EnvInt("CW_V39_PROACTIVE_SILENT_REARM_MESSAGES", "6"))
+	p.silentRearmSec = pyrt.MaxF(15.0, pyrt.EnvFloat("CW_V39_PROACTIVE_SILENT_REARM_SEC", "90"))
+	p.stateDB = pyrt.OrStr(pyrt.EnvStr("CW_V392_STATE_DB", "/var/lib/chatwarden/bot.sqlite3"), "/var/lib/chatwarden/bot.sqlite3")
 	p.stateReady = true
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	if p.enabled.Load() {
 		if err := w.v392InitStateDB(); err != nil {
 			p.stateReady = false
 			p.enabled.Store(false)
-			log(fmt.Sprintf("[v3.9.2-proactive-live] group=%s state_init_failed=yes error=%s: %s live_disabled=yes", name, errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("[v3.9.2-proactive-live] group=%s state_init_failed=yes error=%s: %s live_disabled=yes", name, pyrt.ErrName(err), err.Error()))
 		}
 	}
-	en := yesNo(p.enabled.Load())
-	log(fmt.Sprintf("[v3.9-proactive-live] group=%s enabled=%s window=%d active=%d/%.0fs preferred_participants=%d debounce=%.0fs "+
+	en := pyrt.YesNo(p.enabled.Load())
+	pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s enabled=%s window=%d active=%d/%.0fs preferred_participants=%d debounce=%.0fs "+
 		"silent_rearm=%dmsgs/%.0fs proactive_cooldown=%.0fs any_bot_cooldown=%.0fs cooldown_source=split-per-group-policy "+
 		"daily_cap=%s mode=live send=yes decision_lane=llm-proactive fallback=no session=no",
 		name, en, p.window, p.activityMin, p.activitySec, p.preferredParticipants, p.debounce,
 		p.silentRearmMessages, p.silentRearmSec, p.sendCooldown, p.anyBotCooldown, p.dailyCapLabel))
-	log("[v3.9.1-proactive-style] group=" + name + " banter=speak-allowed real-conflict=silent mode=live send=yes")
-	log(fmt.Sprintf("[v3.9.2-proactive-live] group=%s enabled=%s proactive_cooldown=%.0fs any_bot_cooldown=%.0fs daily_cap=%s "+
+	pyrt.Log("[v3.9.1-proactive-style] group=" + name + " banter=speak-allowed real-conflict=silent mode=live send=yes")
+	pyrt.Log(fmt.Sprintf("[v3.9.2-proactive-live] group=%s enabled=%s proactive_cooldown=%.0fs any_bot_cooldown=%.0fs daily_cap=%s "+
 		"quota=persistent-per-group followup_lease=not-opened", name, en, p.sendCooldown, p.anyBotCooldown, p.dailyCapLabel))
 }
 
@@ -201,10 +203,10 @@ func (w *GroupWorker) v39NoteVisualContext(ev *Event) {
 	if ev.LocalID <= 0 || (ev.LocalType != 3 && ev.LocalType != 47) {
 		return
 	}
-	item := proactiveVisual{ev.LocalID, ev.LocalType, sender, orStr(ev.SenderDisplay, orStr(sender, "未识别群成员")), monotonic()}
+	item := proactiveVisual{ev.LocalID, ev.LocalType, sender, pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(sender, "未识别群成员")), pyrt.Monotonic()}
 	p.mu.Lock()
 	p.recentVisuals = append(p.recentVisuals, item)
-	if limit := maxI(4, p.window); len(p.recentVisuals) > limit {
+	if limit := pyrt.MaxI(4, p.window); len(p.recentVisuals) > limit {
 		p.recentVisuals = append([]proactiveVisual(nil), p.recentVisuals[len(p.recentVisuals)-limit:]...)
 	}
 	p.mu.Unlock()
@@ -218,7 +220,7 @@ func (w *GroupWorker) v39MaterializeProactiveVisual(item *proactiveVisual) *Imag
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = panicErr(r)
+				err = pyrt.PanicErr(r)
 			}
 		}()
 		target, err := w.db().EventByLocalID(w.cfg(), item.localID, nil)
@@ -226,10 +228,10 @@ func (w *GroupWorker) v39MaterializeProactiveVisual(item *proactiveVisual) *Imag
 			return err
 		}
 		if target.LocalType != item.localType {
-			return newErr("ValueError", "visual type changed %d->%d", item.localType, target.LocalType)
+			return pyrt.NewErr("ValueError", "visual type changed %d->%d", item.localType, target.LocalType)
 		}
 		if pystr.Strip(target.SenderUsername) != pystr.Strip(item.senderUsername) {
-			return newErr("ValueError", "visual sender changed")
+			return pyrt.NewErr("ValueError", "visual sender changed")
 		}
 		if target.LocalType == 3 {
 			path, err = w.imagePipeline.DecodeEvent(target, true)
@@ -241,22 +243,22 @@ func (w *GroupWorker) v39MaterializeProactiveVisual(item *proactiveVisual) *Imag
 	errRepr := "None"
 	if err != nil {
 		path = ""
-		errText = errName(err) + ": " + err.Error()
-		errRepr = repr(errText)
+		errText = pyrt.ErrName(err) + ": " + err.Error()
+		errRepr = pyrt.Repr(errText)
 	}
-	log(fmt.Sprintf("[v3.159-proactive-multimodal] group=%s visual_local_id=%d visual_type=%d decode=%s error=%s",
-		repr(w.chatName), item.localID, item.localType, yesNo(path != ""), errRepr))
+	pyrt.Log(fmt.Sprintf("[v3.159-proactive-multimodal] group=%s visual_local_id=%d visual_type=%d decode=%s error=%s",
+		pyrt.Repr(w.chatName), item.localID, item.localType, pyrt.YesNo(path != ""), errRepr))
 	if path == "" {
 		return nil
 	}
-	return &ImageRef{Sender: item.senderUsername, Path: path, HasPath: true, LocalID: item.localID, Created: monotonic()}
+	return &ImageRef{Sender: item.senderUsername, Path: path, HasPath: true, LocalID: item.localID, Created: pyrt.Monotonic()}
 }
 
 func (w *GroupWorker) v39RecordOutcome(outcome string) {
 	p := &w.proactive
 	p.mu.Lock()
 	p.humansSinceJudgment = 0
-	p.lastJudgedMono = monotonic()
+	p.lastJudgedMono = pyrt.Monotonic()
 	p.lastOutcome = outcome
 	p.mu.Unlock()
 }
@@ -274,8 +276,8 @@ func (w *GroupWorker) v39NoteOrdinaryHuman(ev *Event) {
 		return
 	}
 	p := &w.proactive
-	name := repr(w.chatName)
-	t := monotonic()
+	name := pyrt.Repr(w.chatName)
+	t := pyrt.Monotonic()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.lastHumanMono == nil || t-*p.lastHumanMono > p.activitySec {
@@ -287,7 +289,7 @@ func (w *GroupWorker) v39NoteOrdinaryHuman(ev *Event) {
 	p.lastHumanMono = &t
 	p.recentHumans = append(p.recentHumans, proactiveHuman{
 		localID: ev.LocalID, senderUsername: ev.SenderUsername,
-		senderDisplay: orStr(ev.SenderDisplay, orStr(ev.SenderUsername, "未识别群成员")),
+		senderDisplay: pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(ev.SenderUsername, "未识别群成员")),
 		text:          v39Clip(ev.Text, 500), seenMono: t,
 	})
 	if len(p.recentHumans) > p.window {
@@ -319,15 +321,15 @@ func (w *GroupWorker) v39NoteOrdinaryHuman(ev *Event) {
 		if rearm == "" {
 			return
 		}
-		log(fmt.Sprintf("[v3.20-proactive-rearm] group=%s previous=%s reason=%s new_humans=%d since_judgment=%.1fs vision=no",
-			name, orStr(outcome, "unknown"), rearm, p.humansSinceJudgment, maxF(0, t-p.lastJudgedMono)))
+		pyrt.Log(fmt.Sprintf("[v3.20-proactive-rearm] group=%s previous=%s reason=%s new_humans=%d since_judgment=%.1fs vision=no",
+			name, pyrt.OrStr(outcome, "unknown"), rearm, p.humansSinceJudgment, pyrt.MaxF(0, t-p.lastJudgedMono)))
 		p.burstJudged = false
 		p.humansSinceJudgment = 0
 	}
 	p.generation++
 	generation := p.generation
 	w.v39CancelShadowTimer()
-	log(fmt.Sprintf("[v3.9-proactive-live] group=%s candidate_pending=yes local_id=%d window=%d active=%d debounce=%.0fs send=no",
+	pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s candidate_pending=yes local_id=%d window=%d active=%d debounce=%.0fs send=no",
 		name, ev.LocalID, len(p.recentHumans), len(active), p.debounce))
 	p.timer = afterFunc(time.Duration(p.debounce*float64(time.Second)), func() { w.v39ShadowTimerFire(generation) })
 }
@@ -336,7 +338,7 @@ func (w *GroupWorker) v39SenderLabel(username, display string, limit int) string
 	if u := pystr.Strip(username); u != "" {
 		return v39Clip(senderContextLabel(u, w.cfg()), limit)
 	}
-	return v39Clip(orStr(display, "未识别群成员"), limit)
+	return v39Clip(pyrt.OrStr(display, "未识别群成员"), limit)
 }
 
 func (w *GroupWorker) v39ShadowPrompt(window []proactiveHuman, activeCount, participantCount int, visual *proactiveVisual) string {
@@ -346,13 +348,13 @@ func (w *GroupWorker) v39ShadowPrompt(window []proactiveHuman, activeCount, part
 	}
 	var lines []string
 	for _, it := range window {
-		offset := maxI(0, int(it.seenMono-base))
+		offset := pyrt.MaxI(0, int(it.seenMono-base))
 		lines = append(lines, fmt.Sprintf("[+%ds | %s] %s", offset, w.v39SenderLabel(it.senderUsername, it.senderDisplay, 100), v39Clip(it.text, 300)))
 	}
 	cfg := w.cfg()
 	personality := "保持这个群里现有机器人的自然语气，不要刻意卖弄。"
-	if truthy(cfg["personality"]) {
-		personality = pyStr(cfg["personality"])
+	if pyrt.Truthy(cfg["personality"]) {
+		personality = pyrt.PyStr(cfg["personality"])
 	}
 	personality = v39Clip(personality, 600)
 	visualContext := "无"
@@ -490,7 +492,7 @@ func (w *GroupWorker) v39GenerateShadowDecision(prompt, imagePath string) (*shad
 	d.decision, d.draft, d.reason = v39ParseShadowDecision(gen.Content)
 	if d.decision == "INVALID" {
 		d.formatRetried = true
-		log("[v3.121-proactive-output-guard] group=" + repr(w.chatName) + " format_invalid=yes retry=once wechat_send=no")
+		pyrt.Log("[v3.121-proactive-output-guard] group=" + pyrt.Repr(w.chatName) + " format_invalid=yes retry=once wechat_send=no")
 		retry, err := w.callAuxiliaryGeneration("proactive", v39ShadowFormatRetryPrompt(prompt), imagePath)
 		if err != nil {
 			return nil, err
@@ -501,7 +503,7 @@ func (w *GroupWorker) v39GenerateShadowDecision(prompt, imagePath string) (*shad
 		d.route = retry.Backend
 	}
 	if d.decision == "SPEAK" && !v39ProactiveDraftSafe(d.draft) {
-		log("[v3.121-proactive-output-guard] group=" + repr(w.chatName) + " draft_guard=blocked wechat_send=no")
+		pyrt.Log("[v3.121-proactive-output-guard] group=" + pyrt.Repr(w.chatName) + " draft_guard=blocked wechat_send=no")
 		d.decision, d.draft, d.reason = "INVALID", "", "draft-guard-blocked"
 	}
 	return d, nil

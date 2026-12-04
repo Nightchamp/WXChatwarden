@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -21,7 +23,7 @@ func (o *OwnerSettings) privateSwitch(args []string) error {
 	if err := updateRuntimeSetting("private_nonowner_enabled", value); err != nil {
 		return err
 	}
-	log("[v3.170-owner-settings] action=private_nonowner value=" + osYN(value) + " changed=yes")
+	pyrt.Log("[v3.170-owner-settings] action=private_nonowner value=" + osYN(value) + " changed=yes")
 	overrides := privateContactOverrides()
 	suffix := ""
 	if len(overrides) > 0 {
@@ -51,7 +53,7 @@ func (o *OwnerSettings) privatePrivacy(args []string) error {
 	if err := updateRuntimeSetting("private_runtime_privacy_enabled", value); err != nil {
 		return err
 	}
-	log("[v3.170-owner-settings] action=private_runtime_privacy value=" + osYN(value) + " changed=yes")
+	pyrt.Log("[v3.170-owner-settings] action=private_runtime_privacy value=" + osYN(value) + " changed=yes")
 	if value {
 		o.reply("私聊后台配置保密已开启")
 	} else {
@@ -60,10 +62,10 @@ func (o *OwnerSettings) privatePrivacy(args []string) error {
 	return nil
 }
 
-func osMemberTag(wxid string) string { return "id…" + sha256hex(wxid)[:6] }
+func osMemberTag(wxid string) string { return "id…" + pyrt.Sha256hex(wxid)[:6] }
 
 func osPrivateName(wxid string, info PrivateCandidate) string {
-	return orStr(info.Label, orStr(info.Contact, "未命名联系人（"+osMemberTag(wxid)+"）"))
+	return pyrt.OrStr(info.Label, pyrt.OrStr(info.Contact, "未命名联系人（"+osMemberTag(wxid)+"）"))
 }
 
 func osPrivateState(info PrivateCandidate) string {
@@ -200,7 +202,7 @@ func (o *OwnerSettings) privateOverview() string {
 	}
 	var shown []string
 	for _, e := range append(append([]osPrivEntry(nil), overridden...), recent...) {
-		if !containsStr(shown, e.wxid) {
+		if !pyrt.ContainsStr(shown, e.wxid) {
 			shown = append(shown, e.wxid)
 		}
 	}
@@ -288,7 +290,7 @@ func (o *OwnerSettings) privateSearch(keyword string) {
 		o.reply("联系人里没找到“" + keyword + "”。用法：/设置 私聊 搜 <关键词>，或 /设置 私聊 【名字】 开|关|默认")
 		return
 	}
-	shown := hits[:minI(OS_SEARCH_LIMIT, len(hits))]
+	shown := hits[:pyrt.MinI(OS_SEARCH_LIMIT, len(hits))]
 	var wx []string
 	for _, h := range shown {
 		wx = append(wx, h.wxid)
@@ -307,7 +309,7 @@ func (o *OwnerSettings) privateSearch(keyword string) {
 }
 
 func (o *OwnerSettings) privateShowCandidates(query string, hits []osFuzzyHit, action string) {
-	shown := hits[:minI(5, len(hits))]
+	shown := hits[:pyrt.MinI(5, len(hits))]
 	var wx []string
 	for _, h := range shown {
 		wx = append(wx, h.Wxid)
@@ -339,7 +341,7 @@ func (o *OwnerSettings) privateApply(wxid string, info PrivateCandidate, action 
 		state = "已取消单独设置，跟随默认（当前" + osYN(privateNonownerEnabled()) + "）"
 	default:
 		value, _ := osSwitch(action)
-		label := orStr(info.Label, info.Contact)
+		label := pyrt.OrStr(info.Label, info.Contact)
 		if err := updatePrivateContact(wxid, &value, label); err != nil {
 			return err
 		}
@@ -349,7 +351,7 @@ func (o *OwnerSettings) privateApply(wxid string, info PrivateCandidate, action 
 			state = "私聊回复已单独关闭"
 		}
 	}
-	log("[v3.193-owner-settings] action=private_contact member=" + osMemberTag(wxid) + " value=" + action + " changed=yes")
+	pyrt.Log("[v3.193-owner-settings] action=private_contact member=" + osMemberTag(wxid) + " value=" + action + " changed=yes")
 	o.reply(name + "：" + state)
 	return nil
 }

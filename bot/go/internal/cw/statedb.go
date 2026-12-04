@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -37,7 +39,7 @@ func stateHandle() (*sql.DB, error) {
 		stateDB.Close()
 		stateDB = nil
 	}
-	db, err := sql.Open("sqlite", sqliteDSN(DB_FILE, 20000, false))
+	db, err := sql.Open("sqlite", pyrt.SqliteDSN(DB_FILE, 20000, false))
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +272,7 @@ func trimGroupMessages(q dbq, chat string) error {
 			")", GROUP_MESSAGES_KEEP-1)
 		return err
 	}
-	t := monotonic()
+	t := pyrt.Monotonic()
 	_TRIM_MU.Lock()
 	doChat := false
 	if chat != "" {
@@ -303,7 +305,7 @@ func trimGroupMessages(q dbq, chat string) error {
 	}
 	if GROUP_MESSAGES_MAX_AGE_DAYS > 0 {
 		if _, err := q.Exec("DELETE FROM group_messages WHERE created_at < ?",
-			now()-float64(GROUP_MESSAGES_MAX_AGE_DAYS)*86400.0); err != nil {
+			pyrt.Now()-float64(GROUP_MESSAGES_MAX_AGE_DAYS)*86400.0); err != nil {
 			return err
 		}
 	}
@@ -316,7 +318,7 @@ func _v317_clean_text(content string, maxChars int) string {
 	if text == "" || text == "[图片]" || text == "[表情]" {
 		return ""
 	}
-	return pystr.Head(text, maxI(1, maxChars))
+	return pystr.Head(text, pyrt.MaxI(1, maxChars))
 }
 
 func v317Clean(content string) string { return _v317_clean_text(content, _V317_RECENT_MAX_CHARS) }
@@ -328,15 +330,15 @@ type ctxRow struct {
 }
 
 var (
-	CONTEXT_MESSAGES = minI(
-		maxI(1, maxI(9, envInt("BOT_CONTEXT_MESSAGES", "9"))),
+	CONTEXT_MESSAGES = pyrt.MinI(
+		pyrt.MaxI(1, pyrt.MaxI(9, pyrt.EnvInt("BOT_CONTEXT_MESSAGES", "9"))),
 		_V35_CONTEXT_MESSAGES,
 	)
-	_CONTEXT_MESSAGE_MAX_CHARS = minI(
-		maxI(120, envInt("BOT_CONTEXT_MESSAGE_MAX_CHARS", "800")),
+	_CONTEXT_MESSAGE_MAX_CHARS = pyrt.MinI(
+		pyrt.MaxI(120, pyrt.EnvInt("BOT_CONTEXT_MESSAGE_MAX_CHARS", "800")),
 		_V35_MESSAGE_MAX_CHARS,
 	)
-	_RECENT_CONTEXT_CACHE_MAX  = maxI(8, maxI(9, envInt("BOT_CONTEXT_MESSAGES", "9")))
+	_RECENT_CONTEXT_CACHE_MAX  = pyrt.MaxI(8, pyrt.MaxI(9, pyrt.EnvInt("BOT_CONTEXT_MESSAGES", "9")))
 	_RECENT_CONTEXT_CACHE      = map[string][]ctxRow{}
 	_RECENT_CONTEXT_CACHE_LOCK sync.Mutex
 	_RECENT_CONTEXT_CHAT_LOCKS = map[string]*sync.Mutex{}
@@ -361,7 +363,7 @@ func saveMessage(chatName, senderID, content string) error {
 	_, cachePresent := _RECENT_CONTEXT_CACHE[chatName]
 	_RECENT_CONTEXT_CACHE_LOCK.Unlock()
 	err := stateTx(func(tx dbq) error {
-		t := now()
+		t := pyrt.Now()
 		if _, err := tx.Exec("INSERT INTO group_messages (chat, sender_id, content, created_at) VALUES (?, ?, ?, ?)",
 			chatName, senderID, content, t); err != nil {
 			return err
@@ -397,12 +399,12 @@ func saveMessage(chatName, senderID, content string) error {
 func _v3194_private_record(chatName, senderID, content string) {
 	defer func() {
 		if r := recover(); r != nil {
-			log("[v3.194-private-thread] record_failed=RuntimeError")
+			pyrt.Log("[v3.194-private-thread] record_failed=RuntimeError")
 		}
 	}()
 	stored, err := privateThreadRecord(chatName, senderID, content)
 	if err != nil {
-		log("[v3.194-private-thread] record_failed=" + errName(err))
+		pyrt.Log("[v3.194-private-thread] record_failed=" + pyrt.ErrName(err))
 		return
 	}
 	if stored && senderID == "bot" {
@@ -410,13 +412,13 @@ func _v3194_private_record(chatName, senderID, content string) {
 	}
 }
 
-func _v3194_private_recent(chatName string, cfg GroupCfg) (string, bool) {
+func _v3194_private_recent(chatName string, cfg pyrt.GroupCfg) (string, bool) {
 	if !privateThreadEnabled() {
 		return "", false
 	}
 	_, rows, err := privateThreadSnapshot(chatName)
 	if err != nil {
-		log("[v3.194-private-thread] recent_failed=" + errName(err))
+		pyrt.Log("[v3.194-private-thread] recent_failed=" + pyrt.ErrName(err))
 		return "", false
 	}
 	if len(rows) == 0 {
@@ -426,7 +428,7 @@ func _v3194_private_recent(chatName string, cfg GroupCfg) (string, bool) {
 }
 
 // recentContext is core.recent_context.
-func recentContext(chatName string, cfg GroupCfg) string {
+func recentContext(chatName string, cfg pyrt.GroupCfg) string {
 	if strings.HasPrefix(chatName, "private:") {
 		if rendered, ok := _v3194_private_recent(chatName, cfg); ok {
 			return rendered
@@ -508,7 +510,7 @@ func _followup_gate_rows(chat string) []ctxRow {
 	return rows
 }
 
-func _render_followup_rows(rows []ctxRow, cfg GroupCfg) string {
+func _render_followup_rows(rows []ctxRow, cfg pyrt.GroupCfg) string {
 	var out []string
 	for _, r := range rows {
 		label := senderContextLabel(r.sender, cfg)
@@ -521,14 +523,14 @@ func _render_followup_rows(rows []ctxRow, cfg GroupCfg) string {
 	return strings.Join(out, "\n")
 }
 
-func _followup_gate_context(chat string, cfg GroupCfg) string {
+func _followup_gate_context(chat string, cfg pyrt.GroupCfg) string {
 	return _render_followup_rows(_followup_gate_rows(chat), cfg)
 }
 
 // _wechat_recent_bot_reply_texts is core._wechat_recent_bot_reply_texts.
 func _wechat_recent_bot_reply_texts(chatName string, limit int) []string {
 	name := pystr.Strip(chatName)
-	wanted := maxI(1, limit)
+	wanted := pyrt.MaxI(1, limit)
 	if name == "" {
 		return []string{}
 	}
@@ -536,7 +538,7 @@ func _wechat_recent_bot_reply_texts(chatName string, limit int) []string {
 	if err != nil {
 		return []string{}
 	}
-	rows, err := db.Query("SELECT content FROM group_messages WHERE chat=? AND sender_id='bot' ORDER BY id DESC LIMIT ?", name, maxI(wanted*3, wanted))
+	rows, err := db.Query("SELECT content FROM group_messages WHERE chat=? AND sender_id='bot' ORDER BY id DESC LIMIT ?", name, pyrt.MaxI(wanted*3, wanted))
 	if err != nil {
 		return []string{}
 	}

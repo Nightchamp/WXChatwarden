@@ -4,6 +4,8 @@ package cw
 import (
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -28,7 +30,7 @@ func memoryDocParse(text string, sections []string) mdParsed {
 		}
 		if m := mdHeadingRe.Match(line); m != nil {
 			name := pystr.StripChars(pystr.Strip(m.Group(1)), "：:")
-			if _, ok := out[name]; !ok || containsStr(seen, name) {
+			if _, ok := out[name]; !ok || pyrt.ContainsStr(seen, name) {
 				return nil
 			}
 			current, hasCurrent = name, true
@@ -72,7 +74,7 @@ func mdContentChars(parsed mdParsed) int {
 
 func mdCleanItem(item string) string {
 	text := pystr.Strip(item)
-	if text == "" || anyIn(text, mdForbidden) {
+	if text == "" || pyrt.AnyIn(text, mdForbidden) {
 		return ""
 	}
 	if _v317_is_sensitive_text(text) {
@@ -169,7 +171,7 @@ func memoryDocsGroupContextBlock(chatName string) (string, error) {
 // ------------------------------------------------------------------ validation
 
 func memoryDocMemberBudget(nGroups int) int {
-	return MD_MEMBER_MAX_CHARS + MD_MEMBER_EXTRA_GROUP*maxI(0, nGroups-1)
+	return MD_MEMBER_MAX_CHARS + MD_MEMBER_EXTRA_GROUP*pyrt.MaxI(0, nGroups-1)
 }
 
 func memoryDocValidateMember(text string, tagMap map[string]string, nGroups int) (string, error) {
@@ -245,7 +247,7 @@ func memoryDocValidateSummary(text string) string {
 	if value == "" || pystr.Len(value) > MD_SUMMARY_MAX_CHARS {
 		return ""
 	}
-	if anyIn(value, mdForbidden) || _v317_is_sensitive_text(value) {
+	if pyrt.AnyIn(value, mdForbidden) || _v317_is_sensitive_text(value) {
 		return ""
 	}
 	return value
@@ -262,17 +264,17 @@ func mdStripFence(text string) string {
 
 // ---------------------------------------------------------------------- inputs
 
-func mdEnabledGroups() []GroupCfg {
+func mdEnabledGroups() []pyrt.GroupCfg {
 	groups, err := loadGroupsConfig()
 	if err != nil {
 		return nil
 	}
-	var out []GroupCfg
+	var out []pyrt.GroupCfg
 	for _, g := range groups {
 		if v, ok := g["enabled"]; ok && v == false {
 			continue
 		}
-		if !truthy(g["name"]) {
+		if !pyrt.Truthy(g["name"]) {
 			continue
 		}
 		out = append(out, g)
@@ -288,7 +290,7 @@ func mdLine(text string) string {
 	if value == "" || mdMediaOnly[value] || _v317_is_sensitive_text(value) {
 		return ""
 	}
-	if anyIn(value, mdForbidden) {
+	if pyrt.AnyIn(value, mdForbidden) {
 		return ""
 	}
 	return value

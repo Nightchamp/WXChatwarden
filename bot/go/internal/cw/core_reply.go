@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
 // callVisionReply is core.call_vision_reply.
-func callVisionReply(cfg GroupCfg, question, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, error) {
+func callVisionReply(cfg pyrt.GroupCfg, question, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, error) {
 	prompt, local, isLocal := prepareFormalPrompt(cfg, question, senderIdentity, rawQuestion, snap, privateChat)
 	if isLocal {
 		return local, nil
@@ -31,7 +33,7 @@ func callVisionReply(cfg GroupCfg, question, senderIdentity, imagePath string, r
 	result, err := executeVision(prompt+guidance, imagePath)
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log("[v3.133-llm-vision] failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
+			pyrt.Log("[v3.133-llm-vision] failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
 		}
 		return "", &VisionGenerationError{"Vision did not return a verified image result"}
 	}
@@ -40,10 +42,10 @@ func callVisionReply(cfg GroupCfg, question, senderIdentity, imagePath string, r
 	if fallback {
 		provider = result.Py("fallback_provider")
 	}
-	log("[v3.133-llm-vision] request_id=" + result.Py("request_id") + " completed=yes " +
+	pyrt.Log("[v3.133-llm-vision] request_id=" + result.Py("request_id") + " completed=yes " +
 		"image_viewed=" + result.Py("image_viewed") + " duration_ms=" + result.Py("duration_ms") + " " +
 		"tools=" + result.Py("tool_count") + " web_used=" + result.Py("web_used") + " " +
-		"fallback=" + yesNo(fallback) + " " +
+		"fallback=" + pyrt.YesNo(fallback) + " " +
 		"provider=" + provider + " " +
 		"model=" + pyModel(result) + " " +
 		"primary_error=" + orPy(result, "primary_error_kind"))
@@ -55,8 +57,8 @@ func callVisionReply(cfg GroupCfg, question, senderIdentity, imagePath string, r
 }
 
 func orPy(r LLMResult, key string) string {
-	if v, ok := r[key]; ok && truthy(v) {
-		return pyStr(v)
+	if v, ok := r[key]; ok && pyrt.Truthy(v) {
+		return pyrt.PyStr(v)
 	}
 	return ""
 }
@@ -71,19 +73,19 @@ func callVoiceTranscript(audioPath string) (*VoiceTranscript, error) {
 	result, err := executeVoiceTranscript(audioPath)
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log("[v3.135-llm-voice] failed=yes kind=" + e.Kind + " fallback=no wechat_asr=no")
+			pyrt.Log("[v3.135-llm-voice] failed=yes kind=" + e.Kind + " fallback=no wechat_asr=no")
 		}
 		return nil, &VoiceGenerationError{"Voice did not return a verified audio result"}
 	}
 	st := result.Structured()
 	speech := st["speech_detected"] == true
 	transcript := ""
-	if t, ok := st["transcript"]; ok && truthy(t) {
-		transcript = pystr.Strip(pyStr(t))
+	if t, ok := st["transcript"]; ok && pyrt.Truthy(t) {
+		transcript = pystr.Strip(pyrt.PyStr(t))
 	}
-	log("[v3.135-llm-voice] " +
+	pyrt.Log("[v3.135-llm-voice] " +
 		"request_id=" + result.Py("request_id") + " completed=yes " +
-		"audio_viewed=" + result.Py("audio_viewed") + " speech_detected=" + yesNo(speech) + " " +
+		"audio_viewed=" + result.Py("audio_viewed") + " speech_detected=" + pyrt.YesNo(speech) + " " +
 		fmt.Sprintf("transcript_chars=%d duration_ms=", pystr.Len(transcript)) + result.Py("duration_ms") + " " +
 		"tools=" + result.Py("tool_count") + " fallback=no wechat_asr=no")
 	return &VoiceTranscript{SpeechDetected: speech, Transcript: transcript}, nil
@@ -167,14 +169,14 @@ func ownerRecentContext(chatKey string, ev *Event, currentInstruction string) []
 		return nil
 	}
 	ownerSID := "dbwxid:" + owner
-	t := now()
+	t := pyrt.Now()
 	db, err := stateRead()
 	if err != nil {
 		return nil
 	}
 	rows, err := db.Query("SELECT sender_id, content, created_at FROM group_messages "+
 		"WHERE chat=? AND sender_id IN (?, ?) AND created_at>=? ORDER BY id DESC LIMIT ?",
-		chatKey, ownerSID, "bot", minF(float64(ev.Timestamp), t)-float64(window), limit+2)
+		chatKey, ownerSID, "bot", pyrt.MinF(float64(ev.Timestamp), t)-float64(window), limit+2)
 	if err != nil {
 		return nil
 	}
@@ -186,7 +188,7 @@ func ownerRecentContext(chatKey string, ev *Event, currentInstruction string) []
 	for rows.Next() {
 		var s, c, cr anyScan
 		if rows.Scan(&s.v, &c.v, &cr.v) == nil {
-			created, _ := pyFloatOf(cr.v)
+			created, _ := pyrt.PyFloatOf(cr.v)
 			all = append(all, row{anyStr(s.v), anyStr(c.v), created})
 		}
 	}
@@ -208,7 +210,7 @@ func ownerRecentContext(chatKey string, ev *Event, currentInstruction string) []
 			continue
 		}
 		age := int(t - r.created)
-		age = maxI(0, minI(900, age))
+		age = pyrt.MaxI(0, pyrt.MinI(900, age))
 		role := "bot"
 		if r.sender == ownerSID {
 			role = "owner"
@@ -241,16 +243,16 @@ func ownerTaskRoute(ev *Event, instruction, chatKey string, privateChat bool) (b
 		scope = "private"
 	}
 	if ownerJobsIsStopCommand(instruction) {
-		log("[wechat-owner-intent] scope=" + scope + " route=stop")
+		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=stop")
 		return true, nil
 	}
 	if ownerExplicitTaskRequest(instruction) {
 		ctx := ownerRecentContext(chatKey, ev, instruction)
-		log("[wechat-owner-intent] scope=" + scope + " route=task reason=explicit_prefix")
+		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=task reason=explicit_prefix")
 		return true, ctx
 	}
 	if !privateChat && ownerGroupHistoryRequest(instruction) {
-		log("[wechat-owner-intent] scope=group route=chat reason=group_history")
+		pyrt.Log("[wechat-owner-intent] scope=group route=chat reason=group_history")
 		return false, nil
 	}
 	ctx := ownerRecentContext(chatKey, ev, instruction)
@@ -259,7 +261,7 @@ func ownerTaskRoute(ev *Event, instruction, chatKey string, privateChat bool) (b
 	if task {
 		route = "task"
 	}
-	log("[wechat-owner-intent] scope=" + scope + " route=" + route)
+	pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=" + route)
 	if task {
 		return true, ctx
 	}
@@ -267,7 +269,7 @@ func ownerTaskRoute(ev *Event, instruction, chatKey string, privateChat bool) (b
 }
 
 // callFormalReply is core.call_formal_reply.
-func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, explicit bool, taskKind string, allowImagegen bool) (string, error) {
+func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, explicit bool, taskKind string, allowImagegen bool) (string, error) {
 	if taskKind == "" {
 		taskKind = "formal"
 	}
@@ -275,14 +277,14 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 		return "", errValue("invalid formal task kind")
 	}
 	privateChat := taskKind == "private"
-	if privateChat && senderIdentity != cfgString(cfg, "chat_username") {
+	if privateChat && senderIdentity != pyrt.CfgString(cfg, "chat_username") {
 		return "", errValue("private sender does not match resolved peer")
 	}
 	if imagePath != "" {
 		return callVisionReply(cfg, prompt, senderIdentity, imagePath, rawQuestion, snap, privateChat)
 	}
 	tag := "[v3.130-llm-formal]"
-	scopeLog := "group=" + repr(cfgString(cfg, "name"))
+	scopeLog := "group=" + pyrt.Repr(pyrt.CfgString(cfg, "name"))
 	if privateChat {
 		tag = "[v3.131-llm-private]"
 		scopeLog = "scope=private"
@@ -292,7 +294,7 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 		current = *rawQuestion
 	}
 	if explicitAgentReachIntent(current) || externalFeedbackAgentReachIntent(current, prompt) {
-		log(tag + " business_route=agent-reach provider_skipped=yes")
+		pyrt.Log(tag + " business_route=agent-reach provider_skipped=yes")
 		return AGENT_REACH_MARKER, nil
 	}
 	routed := []string{prompt}
@@ -333,9 +335,9 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 			"优先保留主要话题、关键参与者/观点、重要事实和明显转折，不要逐条复述。"
 		res, err := callLLMAuxiliary("history_summary", summaryPrompt, explicit, "")
 		if err == nil {
-			summary := _normalize_wechat_history_summary(pyStr(res.Structured()["summary"]))
+			summary := _normalize_wechat_history_summary(pyrt.PyStr(res.Structured()["summary"]))
 			if pystr.Len(summary) > _CW_HISTORY_SUMMARY_MAX_CHARS {
-				log("[v3.134-history-summary] over_limit=yes " +
+				pyrt.Log("[v3.134-history-summary] over_limit=yes " +
 					fmt.Sprintf("chars=%d retry=same-backend", pystr.Len(summary)))
 				retry, rerr := callLLMAuxiliary("history_summary",
 					"下面是一份基于本群历史证据生成、但长度超标的摘要草稿。"+
@@ -346,7 +348,7 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 				if rerr != nil {
 					err = rerr
 				} else {
-					summary = _normalize_wechat_history_summary(pyStr(retry.Structured()["summary"]))
+					summary = _normalize_wechat_history_summary(pyrt.PyStr(retry.Structured()["summary"]))
 					if pystr.Len(summary) > _CW_HISTORY_SUMMARY_MAX_CHARS {
 						err = llmErr("history_summary_still_over_limit")
 					}
@@ -357,7 +359,7 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 			}
 		}
 		if e, ok := asLLMError(err); ok {
-			log(tag + " " + scopeLog + " failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
+			pyrt.Log(tag + " " + scopeLog + " failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
 			return failReply, nil
 		}
 		return "", err
@@ -369,7 +371,7 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 	}
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log(tag + " " + scopeLog + " failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
+			pyrt.Log(tag + " " + scopeLog + " failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
 			return failReply, nil
 		}
 		return "", err
@@ -379,17 +381,17 @@ func callFormalReply(cfg GroupCfg, prompt, senderIdentity, imagePath string, raw
 	if fallback {
 		provider = result.Py("fallback_provider")
 	}
-	log(tag + " " + scopeLog + " " +
+	pyrt.Log(tag + " " + scopeLog + " " +
 		"request_id=" + result.Py("request_id") + " completed=yes " +
 		"turn=" + result.Py("session_turn") + fmt.Sprintf("/%d ", SESSION_TURN_LIMIT) +
 		"duration_ms=" + result.Py("duration_ms") + " " +
 		"tools=" + result.Py("tool_count") + " web_used=" + result.Py("web_used") + " " +
-		"fallback=" + yesNo(fallback) + " " +
+		"fallback=" + pyrt.YesNo(fallback) + " " +
 		"provider=" + provider + " " +
 		"model=" + pyModel(result) + " " +
 		"primary_error=" + orPy(result, "primary_error_kind"))
 	normalized := _normalize_wechat_chat_reply(result.Str("text"), current)
-	_log_wechat_human_style(cfgString(cfg, "name"), normalized)
+	_log_wechat_human_style(pyrt.CfgString(cfg, "name"), normalized)
 	return normalized, nil
 }
 
@@ -411,7 +413,7 @@ func _split_wechat_reply_text(text string, maxChars int) []string {
 	if text == "" {
 		return nil
 	}
-	limit := maxI(800, maxChars)
+	limit := pyrt.MaxI(800, maxChars)
 	if pystr.Len(text) <= limit {
 		return []string{text}
 	}

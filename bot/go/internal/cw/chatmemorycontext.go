@@ -7,13 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
 func _v3194_private_memory(chatName, currentText string) string {
 	block, err := privateThreadMemoryBlock(chatName, currentText)
 	if err != nil {
-		log("[v3.194-private-thread] memory_failed=" + errName(err))
+		pyrt.Log("[v3.194-private-thread] memory_failed=" + pyrt.ErrName(err))
 		return ""
 	}
 	return block
@@ -22,7 +24,7 @@ func _v3194_private_memory(chatName, currentText string) string {
 func _v3172_member_doc_block(wxid, chat string) string {
 	block, err := memoryDocsMemberContextBlock(wxid, chat)
 	if err != nil {
-		log("[v3.172-memory-doc] inject_member_failed=" + errName(err))
+		pyrt.Log("[v3.172-memory-doc] inject_member_failed=" + pyrt.ErrName(err))
 		return ""
 	}
 	return block
@@ -31,7 +33,7 @@ func _v3172_member_doc_block(wxid, chat string) string {
 func _v3172_group_doc_block(chat string) string {
 	block, err := memoryDocsGroupContextBlock(chat)
 	if err != nil {
-		log("[v3.172-memory-doc] inject_group_failed=" + errName(err))
+		pyrt.Log("[v3.172-memory-doc] inject_group_failed=" + pyrt.ErrName(err))
 		return ""
 	}
 	return block
@@ -51,9 +53,9 @@ func _v3172_member_block(chat, wxid string, pinned []string, docBlock string) st
 	}
 	lines = append(lines, docBlock)
 	block := strings.Join(lines, "\n")
-	log("[v3.172-user-memory-doc] " +
-		"group=" + repr(chat) + " " +
-		"sender_hash=" + sha256hex(wxid)[:10] +
+	pyrt.Log("[v3.172-user-memory-doc] " +
+		"group=" + pyrt.Repr(chat) + " " +
+		"sender_hash=" + pyrt.Sha256hex(wxid)[:10] +
 		fmt.Sprintf(" pinned=%d chars=%d", len(pinned), pystr.Len(block)))
 	return block
 }
@@ -75,8 +77,8 @@ func _v3172_group_block(chat string, manual []GroupMemory, docBlock string) stri
 	if pystr.Len(block) > 2400 {
 		block = pystr.Head(block, 2399) + "…"
 	}
-	log("[v3.172-group-memory-doc] " +
-		"group=" + repr(chat) + fmt.Sprintf(" manual=%d chars=%d", len(manual), pystr.Len(block)))
+	pyrt.Log("[v3.172-group-memory-doc] " +
+		"group=" + pyrt.Repr(chat) + fmt.Sprintf(" manual=%d chars=%d", len(manual), pystr.Len(block)))
 	return block
 }
 
@@ -167,9 +169,9 @@ func userMemoryContext(chatName, senderID, currentText string) string {
 		}
 	}
 	block := strings.Join(lines, "\n")
-	log("[v3.17-user-memory] " +
-		"group=" + repr(chat) + " " +
-		"sender_hash=" + sha256hex(wxid)[:10] +
+	pyrt.Log("[v3.17-user-memory] " +
+		"group=" + pyrt.Repr(chat) + " " +
+		"sender_hash=" + pyrt.Sha256hex(wxid)[:10] +
 		fmt.Sprintf(" pinned=%d facts=%d ", len(pinned), len(selFacts)) +
 		fmt.Sprintf("recent=%d ", len(selRecent)) +
 		fmt.Sprintf("chars=%d", pystr.Len(block)))
@@ -183,7 +185,7 @@ func lastNStrings(items []string, n int) []string {
 	return items
 }
 
-func _v340_prompt_sender_label(sender string, cfg GroupCfg) string {
+func _v340_prompt_sender_label(sender string, cfg pyrt.GroupCfg) string {
 	label := senderContextLabel(sender, cfg)
 	if wxid := _v317_sender_wxid(sender); wxid != "" && strings.Contains(label, wxid) {
 		label = strings.ReplaceAll(label, wxid, "未识别群成员")
@@ -192,7 +194,7 @@ func _v340_prompt_sender_label(sender string, cfg GroupCfg) string {
 }
 
 // groupMemoryContext is chat_memory.group_memory_context.
-func groupMemoryContext(chatName string, cfg GroupCfg, currentText string, naturalLabels bool) string {
+func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, naturalLabels bool) string {
 	chat := pystr.Strip(chatName)
 	if chat == "" || strings.HasPrefix(chat, "private:") {
 		return ""
@@ -273,7 +275,7 @@ func groupMemoryContext(chatName string, cfg GroupCfg, currentText string, natur
 	if pystr.Len(block) > 2400 {
 		block = pystr.Head(block, 2399) + "…"
 	}
-	log("[v3.40-group-memory] " +
-		"group=" + repr(chat) + fmt.Sprintf(" memories=%d chars=%d", len(selected), pystr.Len(block)))
+	pyrt.Log("[v3.40-group-memory] " +
+		"group=" + pyrt.Repr(chat) + fmt.Sprintf(" memories=%d chars=%d", len(selected), pystr.Len(block)))
 	return block
 }

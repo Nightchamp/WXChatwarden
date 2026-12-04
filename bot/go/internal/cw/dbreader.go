@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -66,7 +68,7 @@ type ResolvedGroup struct {
 	ChatName     string
 	ChatUsername string
 	TableName    string
-	GroupCfg     GroupCfg
+	GroupCfg     pyrt.GroupCfg
 }
 
 // PrivateTable is one entry of a resolved private chat's message_tables.
@@ -165,8 +167,8 @@ func NewMessageDb() (*MessageDb, error) {
 	db.backend = backend
 	db.syncBackend()
 	db.directQueryEnabled = backend.DirectQueryEnabled()
-	log("[v3.30-direct-query] " +
-		"enabled=" + yesNo(db.directQueryEnabled) + " " +
+	pyrt.Log("[v3.30-direct-query] " +
+		"enabled=" + pyrt.YesNo(db.directQueryEnabled) + " " +
 		"backend=" + backend.Name() + " " +
 		"mode=readonly query=delta-local-id " +
 		"fallback=store-file")
@@ -234,7 +236,7 @@ func (db *MessageDb) Names() map[string]string {
 
 // RefreshNames is MessageDb.refresh_names.
 func (db *MessageDb) RefreshNames(force bool) map[string]string {
-	t := monotonic()
+	t := pyrt.Monotonic()
 	db.namesMu.RLock()
 	fresh := !force && len(db.names) > 0 && t-db.namesAt < db.namesTTL
 	current := db.names
@@ -257,8 +259,8 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 	gm, err := db.loadGroupMemberNames()
 	if err != nil {
 		gm = map[string]map[string]string{}
-		log("[v3.33-group-nickname] refresh_failed=yes " +
-			"error=" + errName(err) + " fallback=contact-name")
+		pyrt.Log("[v3.33-group-nickname] refresh_failed=yes " +
+			"error=" + pyrt.ErrName(err) + " fallback=contact-name")
 	}
 	groupMemberNames = gm
 	gotGroups = true
@@ -293,8 +295,8 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 			for _, v := range groupMemberNames {
 				aliases += len(v)
 			}
-			log("[v3.33-group-nickname] loaded=yes " +
-				"enabled=" + yesNo(_V333_GROUP_NICKNAME_ENABLED) + " " +
+			pyrt.Log("[v3.33-group-nickname] loaded=yes " +
+				"enabled=" + pyrt.YesNo(_V333_GROUP_NICKNAME_ENABLED) + " " +
 				fmt.Sprintf("rooms=%d aliases=%d ", len(groupMemberNames), aliases) +
 				"identity=wxid display=group-nickname " +
 				"fallback=contact-name")
@@ -327,7 +329,7 @@ func (db *MessageDb) V3191DiscardSnapshots() int {
 	db.snapshotDBCacheLock.Lock()
 	db.snapshotDBCache = map[string]*DBMeta{}
 	db.snapshotDBCacheLock.Unlock()
-	log(fmt.Sprintf("[v3.191-snapshot-retry] discarded=%d next=full-refresh", dropped))
+	pyrt.Log(fmt.Sprintf("[v3.191-snapshot-retry] discarded=%d next=full-refresh", dropped))
 	return dropped
 }
 
@@ -354,7 +356,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 	gen := db.namesGen
 	db.namesMu.RUnlock()
 
-	started := monotonic()
+	started := pyrt.Monotonic()
 	var dbs []*DBMeta
 	refreshed, reused := 0, 0
 	live := map[string]bool{}
@@ -394,7 +396,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 			reused++
 			continue
 		}
-		conn, err := openSQLite(path)
+		conn, err := pyrt.OpenSQLite(path)
 		if err != nil {
 			return nil, err
 		}
@@ -432,11 +434,11 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 		Names:          names,
 		NamesGen:       gen,
 		DBs:            dbs,
-		CreatedAt:      now(),
+		CreatedAt:      pyrt.Now(),
 		HasChanged:     hasChanged,
 		RefreshedDBs:   refreshed,
 		ReusedDBs:      reused,
-		RefreshSeconds: monotonic() - started,
+		RefreshSeconds: pyrt.Monotonic() - started,
 	}
 	if hasChanged {
 		for k := range changed {
@@ -448,13 +450,13 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 }
 
 // ResolveGroup is MessageDb.resolve_group.
-func (db *MessageDb) ResolveGroup(cfg GroupCfg, snap *Snapshot) (*ResolvedGroup, error) {
-	name := pystr.Strip(cfgString(cfg, "name"))
-	configured := pystr.Strip(orStr(cfgString(cfg, "chat_username"), cfgString(cfg, "db_username")))
+func (db *MessageDb) ResolveGroup(cfg pyrt.GroupCfg, snap *Snapshot) (*ResolvedGroup, error) {
+	name := pystr.Strip(pyrt.CfgString(cfg, "name"))
+	configured := pystr.Strip(pyrt.OrStr(pyrt.CfgString(cfg, "chat_username"), pyrt.CfgString(cfg, "db_username")))
 	var username string
 	if configured != "" {
 		if !strings.Contains(configured, "@chatroom") {
-			return nil, newErr("RuntimeError", "group %s: configured chat_username is not a chatroom", repr(name))
+			return nil, pyrt.NewErr("RuntimeError", "group %s: configured chat_username is not a chatroom", pyrt.Repr(name))
 		}
 		username = configured
 	} else {
@@ -468,7 +470,7 @@ func (db *MessageDb) ResolveGroup(cfg GroupCfg, snap *Snapshot) (*ResolvedGroup,
 		case len(exact) == 1:
 			username = exact[0]
 		case len(exact) > 1:
-			return nil, newErr("RuntimeError", "group %s: %d exact display-name matches; set chat_username", repr(name), len(exact))
+			return nil, pyrt.NewErr("RuntimeError", "group %s: %d exact display-name matches; set chat_username", pyrt.Repr(name), len(exact))
 		default:
 			folded := pystr.Casefold(name)
 			var ci []string
@@ -480,7 +482,7 @@ func (db *MessageDb) ResolveGroup(cfg GroupCfg, snap *Snapshot) (*ResolvedGroup,
 			if len(ci) == 1 {
 				username = ci[0]
 			} else {
-				prefix := pystr.Strip(cfgString(cfg, "name_prefix"))
+				prefix := pystr.Strip(pyrt.CfgString(cfg, "name_prefix"))
 				var pm []string
 				if prefix != "" {
 					for u, display := range snap.Names {
@@ -492,12 +494,12 @@ func (db *MessageDb) ResolveGroup(cfg GroupCfg, snap *Snapshot) (*ResolvedGroup,
 				if len(pm) == 1 {
 					username = pm[0]
 				} else {
-					return nil, newErr("RuntimeError", "group %s: could not uniquely resolve DB chatroom identity", repr(name))
+					return nil, pyrt.NewErr("RuntimeError", "group %s: could not uniquely resolve DB chatroom identity", pyrt.Repr(name))
 				}
 			}
 		}
 	}
-	table := "Msg_" + md5hex(username)
+	table := "Msg_" + pyrt.Md5hex(username)
 	found := false
 	for _, m := range snap.DBs {
 		if m.Tables[table] {
@@ -506,7 +508,7 @@ func (db *MessageDb) ResolveGroup(cfg GroupCfg, snap *Snapshot) (*ResolvedGroup,
 		}
 	}
 	if !found {
-		return nil, newErr("RuntimeError", "group %s: message table %s not found in keyed shards", repr(name), repr(table))
+		return nil, pyrt.NewErr("RuntimeError", "group %s: message table %s not found in keyed shards", pyrt.Repr(name), pyrt.Repr(table))
 	}
 	db.cacheLock.Lock()
 	db.resolvedGroupNamesByChat[username] = name
@@ -525,7 +527,7 @@ func (db *MessageDb) MaxLocalID(resolved *ResolvedGroup, snap *Snapshot) (int64,
 		if !m.Tables[resolved.TableName] {
 			continue
 		}
-		conn, err := openSQLite(m.path())
+		conn, err := pyrt.OpenSQLite(m.path())
 		if err != nil {
 			return 0, err
 		}

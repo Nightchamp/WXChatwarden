@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // goldenCase is one call recorded by tools/golden/gen_pure.py.
@@ -71,7 +73,7 @@ func errResult(err error) (any, string) {
 	if e, ok := err.(*MemoryDocError); ok {
 		return nil, "MemoryDocError:" + e.Kind
 	}
-	return nil, errName(err)
+	return nil, pyrt.ErrName(err)
 }
 
 func toStrMap(v any) map[string]string {
@@ -277,7 +279,7 @@ func init() {
 	goldenFns["emo.b64loose"] = func(a []any) (any, string) {
 		out, err := pyB64DecodeLoose(gs(a, 0) + "===")
 		if err != nil {
-			return nil, errName(err)
+			return nil, pyrt.ErrName(err)
 		}
 		return hex.EncodeToString(out), ""
 	}
@@ -320,7 +322,7 @@ func normJSON(t *testing.T, v any) any {
 }
 
 func TestGoldenPure(t *testing.T) {
-	time.Local = mustZone("Asia/Shanghai")
+	time.Local = pyrt.MustZone("Asia/Shanghai")
 	f, err := os.Open("testdata/golden_pure.json.gz")
 	if err != nil {
 		t.Fatal(err)

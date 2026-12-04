@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -106,7 +108,7 @@ func resolveName(wxid string) string {
 }
 
 // senderLabel is core.sender_label.
-func senderLabel(personID string, cfg GroupCfg) string {
+func senderLabel(personID string, cfg pyrt.GroupCfg) string {
 	raw := pystr.Strip(personID)
 	labels := map[string]any{}
 	if cfg != nil {
@@ -117,12 +119,12 @@ func senderLabel(personID string, cfg GroupCfg) string {
 		}
 	}
 	if v, ok := labels[raw]; ok {
-		return pystr.Strip(pyStr(v))
+		return pystr.Strip(pyrt.PyStr(v))
 	}
 	if strings.HasPrefix(raw, "dbwxid:") {
 		raw = pystr.Strip(strings.SplitN(raw, ":", 2)[1])
 		if v, ok := labels[raw]; ok {
-			return pystr.Strip(pyStr(v))
+			return pystr.Strip(pyrt.PyStr(v))
 		}
 	}
 	switch {
@@ -148,13 +150,13 @@ func senderLabel(personID string, cfg GroupCfg) string {
 	}
 	if strings.HasPrefix(raw, "member:") {
 		if v, ok := labels[raw]; ok {
-			return pystr.Strip(pyStr(v))
+			return pystr.Strip(pyrt.PyStr(v))
 		}
 		return "未识别历史群成员"
 	}
 	groupName := ""
 	if cfg != nil {
-		groupName = pystr.Strip(cfgString(cfg, "name"))
+		groupName = pystr.Strip(pyrt.CfgString(cfg, "name"))
 	}
 	if d := resolveGroupMemberName(groupName, raw); d != "" {
 		return d
@@ -166,7 +168,7 @@ func senderLabel(personID string, cfg GroupCfg) string {
 }
 
 // senderContextLabel is core.sender_context_label.
-func senderContextLabel(personID string, cfg GroupCfg) string {
+func senderContextLabel(personID string, cfg pyrt.GroupCfg) string {
 	display := senderLabel(personID, cfg)
 	raw := pystr.Strip(personID)
 	verified, _ := cfgOrEmptyMap(cfg, "verified_members")
@@ -176,7 +178,7 @@ func senderContextLabel(personID string, cfg GroupCfg) string {
 	}
 	verifiedLabel := ""
 	if verified != nil {
-		verifiedLabel = pystr.Strip(pyStr(orAny(orAny(verified[raw], verified[memberKey]), "")))
+		verifiedLabel = pystr.Strip(pyrt.PyStr(pyrt.OrAny(pyrt.OrAny(verified[raw], verified[memberKey]), "")))
 	}
 	memberSuffix := ""
 	if verifiedLabel != "" {
@@ -189,7 +191,7 @@ func senderContextLabel(personID string, cfg GroupCfg) string {
 	if wxid == "" {
 		return display + memberSuffix
 	}
-	uid := sha256hex(wxid)[:10]
+	uid := pyrt.Sha256hex(wxid)[:10]
 	suffix := ""
 	if _DB_PRIMARY_OWNER_WXID != "" {
 		if wxid == _DB_PRIMARY_OWNER_WXID {
@@ -203,7 +205,7 @@ func senderContextLabel(personID string, cfg GroupCfg) string {
 
 // cfgOrEmptyMap is group_cfg.get(key, {}) if isinstance(group_cfg, dict)
 // else {}; ok is false when the stored value is not a dict.
-func cfgOrEmptyMap(cfg GroupCfg, key string) (map[string]any, bool) {
+func cfgOrEmptyMap(cfg pyrt.GroupCfg, key string) (map[string]any, bool) {
 	if cfg == nil {
 		return map[string]any{}, true
 	}

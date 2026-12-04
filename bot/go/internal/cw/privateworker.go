@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // PrivateWorker handles one exact one-to-one chat.
@@ -17,7 +19,7 @@ type PrivateWorker struct {
 	chatName         string
 	peerWxid         string
 	contextName      string
-	privateCfg       GroupCfg
+	privateCfg       pyrt.GroupCfg
 	profiles         any
 	botWxid          string
 
@@ -46,8 +48,8 @@ func NewPrivateWorker(resolved *ResolvedPrivate, imagePipeline *ImagePipeline, p
 	}
 	pw.emoticonPipeline = NewEmoticonPipeline("", "")
 	pw.contextName = "private:" + pw.peerWxid
-	digest := sha256hex(pw.peerWxid)[:20]
-	pw.privateCfg = GroupCfg{
+	digest := pyrt.Sha256hex(pw.peerWxid)[:20]
+	pw.privateCfg = pyrt.GroupCfg{
 		"name":          pw.contextName,
 		"chat_username": pw.peerWxid,
 		"enabled":       true,
@@ -61,11 +63,11 @@ func NewPrivateWorker(resolved *ResolvedPrivate, imagePipeline *ImagePipeline, p
 		"member_labels": map[string]any{pw.peerWxid: pw.chatName},
 	}
 	decisionInitialize()
-	name := repr(pw.chatName)
-	log("[v3.21-appmsg-private] chat=" + name + " links=type4+type5 merged_record=type19 miniprogram=unchanged record_media=text-only")
-	log("[v3.22-imagegen-private] chat=" + name + " enabled=yes mode=text-to-image async=yes global_concurrency=1 " +
+	name := pyrt.Repr(pw.chatName)
+	pyrt.Log("[v3.21-appmsg-private] chat=" + name + " links=type4+type5 merged_record=type19 miniprogram=unchanged record_media=text-only")
+	pyrt.Log("[v3.22-imagegen-private] chat=" + name + " enabled=yes mode=text-to-image async=yes global_concurrency=1 " +
 		"backend=imagegen-gateway image_edit=single-reference-v3.23")
-	log("[v3.23-image-edit-private] chat=" + name + " enabled=yes sources=recent-adjacent+quoted-image single_reference=yes proactive=no stickers=no")
+	pyrt.Log("[v3.23-image-edit-private] chat=" + name + " enabled=yes sources=recent-adjacent+quoted-image single_reference=yes proactive=no stickers=no")
 	if startWorkerLoops {
 		go pw.run()
 	}
@@ -84,12 +86,12 @@ func (pw *PrivateWorker) PeerWxid() string { return pw.peerWxid }
 func (pw *PrivateWorker) Update(resolved *ResolvedPrivate, profiles any) error {
 	if resolved != nil {
 		if resolved.ChatUsername != pw.peerWxid {
-			return newErr("ValueError", "private worker cannot change peer identity")
+			return pyrt.NewErr("ValueError", "private worker cannot change peer identity")
 		}
 		pw.mu.Lock()
 		pw.resolved = resolved
 		pw.chatName = resolved.ChatName
-		cfg := copyMap(pw.privateCfg)
+		cfg := pyrt.CopyMap(pw.privateCfg)
 		cfg["member_labels"] = map[string]any{pw.peerWxid: pw.chatName}
 		pw.privateCfg = cfg
 		pw.mu.Unlock()
@@ -116,14 +118,14 @@ func (pw *PrivateWorker) Stopped() bool {
 	}
 }
 
-func (pw *PrivateWorker) name() string { return repr(pw.ChatName()) }
+func (pw *PrivateWorker) name() string { return pyrt.Repr(pw.ChatName()) }
 
 func (pw *PrivateWorker) send(text string) (float64, error) {
 	return privateFocusAndSend(pw.ChatName(), text)
 }
 
 func (pw *PrivateWorker) run() {
-	log(fmt.Sprintf("[v3.10-private] worker_started chat=%s peer=%s", pw.name(), repr(pw.peerWxid)))
+	pyrt.Log(fmt.Sprintf("[v3.10-private] worker_started chat=%s peer=%s", pw.name(), pyrt.Repr(pw.peerWxid)))
 	for !pw.Stopped() {
 		ev, ok := pw.q.Get(24 * 3600 * 1e9)
 		if !ok {
@@ -135,7 +137,7 @@ func (pw *PrivateWorker) run() {
 		err := func() (err error) {
 			defer func() {
 				if r := recover(); r != nil {
-					err = panicErr(r)
+					err = pyrt.PanicErr(r)
 				}
 			}()
 			return pw.handle(ev)
@@ -144,14 +146,14 @@ func (pw *PrivateWorker) run() {
 			pw.logError(err)
 		}
 	}
-	log("[v3.10-private] worker_stopped chat=" + pw.name())
+	pyrt.Log("[v3.10-private] worker_stopped chat=" + pw.name())
 }
 
 func (pw *PrivateWorker) logError(err error) {
 	name := pw.name()
 	var ve *VisionGenerationError
 	if !errors.As(err, &ve) {
-		log(fmt.Sprintf("[v3.10-private] chat=%s worker_error=%s: %s", name, errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s worker_error=%s: %s", name, pyrt.ErrName(err), err.Error()))
 		return
 	}
 	final := BOT_PREFIX + "这次识图链路失败了，" + "你可以稍后再试一次。"
@@ -163,10 +165,10 @@ func (pw *PrivateWorker) logError(err error) {
 		if saveErr := saveMessage(pw.contextName, "bot", final); saveErr != nil {
 			return saveErr
 		}
-		log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=yes send=%.2fs error=%s", name, seconds, errName(err)))
+		pyrt.Log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=yes send=%.2fs error=%s", name, seconds, pyrt.ErrName(err)))
 		return nil
 	}()
 	if serr != nil {
-		log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=failed error=%s: %s", name, errName(serr), serr.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.14-vision-retry-private] chat=%s exhausted_notice=failed error=%s: %s", name, pyrt.ErrName(serr), serr.Error()))
 	}
 }

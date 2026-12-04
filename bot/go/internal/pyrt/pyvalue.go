@@ -1,4 +1,4 @@
-package cw
+package pyrt
 
 import (
 	"wxchatwarden/bot/internal/pyjson"
@@ -15,7 +15,7 @@ import (
 type GroupCfg = map[string]any
 
 // pyStr is Python's str() of a JSON-decoded value.
-func pyStr(v any) string {
+func PyStr(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "None"
@@ -24,9 +24,9 @@ func pyStr(v any) string {
 	case bool:
 		return pyBool(x)
 	case float64:
-		return pyFloatRepr(x)
+		return PyFloatRepr(x)
 	case pyjson.Float:
-		return pyFloatRepr(float64(x))
+		return PyFloatRepr(float64(x))
 	case json.Number:
 		return x.String()
 	case int:
@@ -46,7 +46,7 @@ func pyStr(v any) string {
 		}
 		parts := make([]string, 0, len(keys))
 		for _, k := range keys {
-			parts = append(parts, repr(k)+": "+pyReprValue(x[k]))
+			parts = append(parts, Repr(k)+": "+pyReprValue(x[k]))
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	}
@@ -55,14 +55,14 @@ func pyStr(v any) string {
 
 func pyReprValue(v any) string {
 	if s, ok := v.(string); ok {
-		return repr(s)
+		return Repr(s)
 	}
-	return pyStr(v)
+	return PyStr(v)
 }
 
 // pyFloatRepr is repr(float) for JSON numbers; integral JSON numbers decode
 // to Python int, so they print without ".0".
-func pyFloatRepr(f float64) string {
+func PyFloatRepr(f float64) string {
 	if f == math.Trunc(f) && math.Abs(f) < 1e18 {
 		return strconv.FormatInt(int64(f), 10)
 	}
@@ -70,7 +70,7 @@ func pyFloatRepr(f float64) string {
 }
 
 // truthy is Python's bool(value) for JSON values.
-func truthy(v any) bool {
+func Truthy(v any) bool {
 	switch x := v.(type) {
 	case nil:
 		return false
@@ -98,23 +98,23 @@ func truthy(v any) bool {
 }
 
 // orAny is Python's `a or b`.
-func orAny(a, b any) any {
-	if truthy(a) {
+func OrAny(a, b any) any {
+	if Truthy(a) {
 		return a
 	}
 	return b
 }
 
 // cfgString is str(cfg.get(key) or "").
-func cfgString(cfg GroupCfg, key string) string {
+func CfgString(cfg GroupCfg, key string) string {
 	if cfg == nil {
 		return ""
 	}
 	v := cfg[key]
-	if !truthy(v) {
+	if !Truthy(v) {
 		return ""
 	}
-	return pyStr(v)
+	return PyStr(v)
 }
 
 // cfgMap returns cfg.get(key) when it is a dict, else nil.
@@ -141,7 +141,7 @@ func isBool(v any) (bool, bool) {
 }
 
 // num returns v as float64 when it is a JSON number (not a bool).
-func num(v any) (float64, bool) {
+func Num(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
 		return x, true
@@ -159,7 +159,7 @@ func num(v any) (float64, bool) {
 }
 
 // pyInt is int(v) for JSON values; ok is false where Python raises.
-func pyInt(v any) (int64, bool) {
+func PyInt(v any) (int64, bool) {
 	switch x := v.(type) {
 	case nil:
 		return 0, false
@@ -200,7 +200,7 @@ func pyInt(v any) (int64, bool) {
 }
 
 // pyFloatOf is float(v) for JSON values.
-func pyFloatOf(v any) (float64, bool) {
+func PyFloatOf(v any) (float64, bool) {
 	switch x := v.(type) {
 	case pyjson.Float:
 		return float64(x), true
@@ -227,7 +227,7 @@ func pyFloatOf(v any) (float64, bool) {
 
 // sortedKeys returns a map's keys in Python insertion order when the map
 // came from orderedJSON, else sorted.
-func sortedKeys[V any](m map[string]V) []string {
+func SortedKeys[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
@@ -237,7 +237,7 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // copyMap is dict(m).
-func copyMap(m map[string]any) map[string]any {
+func CopyMap(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
 	for k, v := range m {
 		out[k] = v

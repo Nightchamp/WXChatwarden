@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -19,13 +21,13 @@ var (
 	_BRACKET_EMOJI_RE    = pyre.MustCompile(`\[[^\[\]\s]{1,6}\]`)
 	_NON_WORD_RE         = pyre.MustCompile(`[\W_]+`)
 	_INTERJECTION_RE     = pyre.MustCompile(`^(?:哈|呵|嘿|嘻|嗯|哦|噢|喔|啊|嗷|呜|额|呃|唉|哎|嚯|h|6)+$`)
-	_PREFILTER_REACTIONS = strSet("笑死", "笑死我了", "草", "牛", "牛逼", "nb", "绝了", "赞", "顶",
+	_PREFILTER_REACTIONS = pyrt.StrSet("笑死", "笑死我了", "草", "牛", "牛逼", "nb", "绝了", "赞", "顶",
 		"离谱", "好家伙", "卧槽", "wc", "lol", "xswl", "yyds")
 )
 
 func prefilterMode() string {
-	value := strings.ToLower(pystr.Strip(envStr("CW_PREFILTER", "shadow")))
-	if containsStr(PREFILTER_MODES, value) {
+	value := strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_PREFILTER", "shadow")))
+	if pyrt.ContainsStr(PREFILTER_MODES, value) {
 		return value
 	}
 	return "shadow"
@@ -102,7 +104,7 @@ var VISION_ACK_TEXTS = []string{
 }
 
 func slowAckVisionDelay() float64 {
-	raw := pystr.Strip(envStr("CW_VISION_SLOW_ACK_SEC", "20"))
+	raw := pystr.Strip(pyrt.EnvStr("CW_VISION_SLOW_ACK_SEC", "20"))
 	value, ok := pystr.Atof(raw)
 	if !ok {
 		return 20.0
@@ -160,11 +162,11 @@ func (s *SlowAck) fire() {
 			}
 		}()
 		if err := s.send(); err != nil {
-			outcome = "failed:" + errName(err)
+			outcome = "failed:" + pyrt.ErrName(err)
 		}
 	}()
 	s.mu.Unlock()
-	log(fmt.Sprintf("[v3.205-slow-ack] %s after=%.0fs notice=%s", s.label, s.delay, outcome))
+	pyrt.Log(fmt.Sprintf("[v3.205-slow-ack] %s after=%.0fs notice=%s", s.label, s.delay, outcome))
 }
 
 // Finish stops the timer; it returns true if the notice was sent.

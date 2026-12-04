@@ -4,6 +4,8 @@ package cw
 import (
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -13,7 +15,7 @@ var _ = pystr.Strip
 
 var BUS_FILE = `/run/wechat-dbus-address`
 
-var UI_MAIN_MARKER_FILE = envStr(`CW_UI_MAIN_MARKER`, `/home/wechat/.cache/wechat-atspi/ui-main.ready`)
+var UI_MAIN_MARKER_FILE = pyrt.EnvStr(`CW_UI_MAIN_MARKER`, `/home/wechat/.cache/wechat-atspi/ui-main.ready`)
 
 var GROUPS_FILE = `/var/lib/chatwarden/groups.json`
 
@@ -21,9 +23,9 @@ var PAUSE_FILE = `/var/lib/chatwarden/bot.pause`
 
 var DB_FILE = `/var/lib/chatwarden/bot.sqlite3`
 
-var FOLLOWUP_GATE_CONTEXT_MESSAGES = maxI(1, minI(6, envInt(`CW_V315_GATE_CONTEXT_MESSAGES`, `4`)))
+var FOLLOWUP_GATE_CONTEXT_MESSAGES = pyrt.MaxI(1, pyrt.MinI(6, pyrt.EnvInt(`CW_V315_GATE_CONTEXT_MESSAGES`, `4`)))
 
-var FOLLOWUP_GATE_CONTEXT_CHARS = maxI(80, minI(500, envInt(`CW_V315_GATE_CONTEXT_CHARS`, `240`)))
+var FOLLOWUP_GATE_CONTEXT_CHARS = pyrt.MaxI(80, pyrt.MinI(500, pyrt.EnvInt(`CW_V315_GATE_CONTEXT_CHARS`, `240`)))
 
 var AGENT_REACH_MARKER = `[开始调查]`
 
@@ -50,7 +52,7 @@ var _EXTERNAL_FEEDBACK_CARD_MARKERS = []string{
 	`【DB-native 相邻分享卡片上下文】`,
 }
 
-var _GROUP_HISTORY_TZ = mustZone(`Asia/Shanghai`)
+var _GROUP_HISTORY_TZ = pyrt.MustZone(`Asia/Shanghai`)
 
 var _GROUP_HISTORY_SUMMARY_ACTION_RE = pyre.MustCompile(`(?:总结(?:一下|下)?|概括(?:一下|下)?|回顾(?:一下|下)?|梳理(?:一下|下)?|归纳(?:一下|下)?|整理(?:一下|下)?|复盘(?:一下|下)?)`, pyre.I)
 
@@ -80,15 +82,15 @@ var _GROUP_HISTORY_ABSENCE_MIN_GAP_SEC = (float64(30) * 60.0)
 
 var _GROUP_HISTORY_MEDIA_QUOTE_GARBAGE_RE = pyre.MustCompile(`eyJwaGFzaCI6[A-Za-z0-9+/=_-]{16,}|&#x0A;[^\n]{0,400}wxf\d{3,}`, pyre.I)
 
-var _GROUP_HISTORY_MAX_ROWS = maxI(50, minI(3000, envInt(`CW_V352_HISTORY_MAX_ROWS`, `1600`)))
+var _GROUP_HISTORY_MAX_ROWS = pyrt.MaxI(50, pyrt.MinI(3000, pyrt.EnvInt(`CW_V352_HISTORY_MAX_ROWS`, `1600`)))
 
-var _GROUP_HISTORY_MAX_CHARS = maxI(12000, minI(160000, envInt(`CW_V352_HISTORY_MAX_CHARS`, `90000`)))
+var _GROUP_HISTORY_MAX_CHARS = pyrt.MaxI(12000, pyrt.MinI(160000, pyrt.EnvInt(`CW_V352_HISTORY_MAX_CHARS`, `90000`)))
 
-var _GROUP_HISTORY_MESSAGE_MAX_CHARS = maxI(100, minI(600, envInt(`CW_V352_HISTORY_MESSAGE_MAX_CHARS`, `180`)))
+var _GROUP_HISTORY_MESSAGE_MAX_CHARS = pyrt.MaxI(100, pyrt.MinI(600, pyrt.EnvInt(`CW_V352_HISTORY_MESSAGE_MAX_CHARS`, `180`)))
 
 var _GROUP_HISTORY_CLASSIFIER_MAX_WINDOW = time.Duration(7 * 24 * time.Hour)
 
-var _GROUP_HISTORY_CURSOR_TTL_SEC = maxF(300.0, minF(7200.0, envFloat(`CW_V380_HISTORY_CURSOR_TTL_SEC`, `1800`)))
+var _GROUP_HISTORY_CURSOR_TTL_SEC = pyrt.MaxF(300.0, pyrt.MinF(7200.0, pyrt.EnvFloat(`CW_V380_HISTORY_CURSOR_TTL_SEC`, `1800`)))
 
 var IMAGE_GEN_ACK = `我画一下～`
 
@@ -96,17 +98,23 @@ var IMAGE_EDIT_ACK = `我改一下～`
 
 var IMAGE_GEN_DISABLE_FILE = `/var/lib/chatwarden/imagegen.disabled`
 
-var IMAGE_GEN_KEY_FILE = envStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, `/etc/chatwarden/secrets/imagegen_gateway.key`)
+var IMAGE_GEN_KEY_FILE = pyrt.EnvStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, `/etc/chatwarden/secrets/imagegen_gateway.key`)
 
-var IMAGE_GEN_ENDPOINT = pystr.Strip(envStr(`CW_IMAGEGEN_ENDPOINT`, `http://127.0.0.1:8652/v1/generate`))
+var IMAGE_GEN_ENDPOINT = pystr.Strip(pyrt.EnvStr(`CW_IMAGEGEN_ENDPOINT`, `http://127.0.0.1:8652/v1/generate`))
 
-var IMAGE_GEN_HTTP_TIMEOUT = maxI(30, envInt(`CW_IMAGEGEN_HTTP_TIMEOUT`, `240`))
+var IMAGE_GEN_HTTP_TIMEOUT = pyrt.MaxI(30, pyrt.EnvInt(`CW_IMAGEGEN_HTTP_TIMEOUT`, `240`))
 
 var IMAGE_GEN_MAX_BYTES = ((25 * 1024) * 1024)
 
 var IMAGE_GEN_REFERENCE_MAX_BYTES = ((25 * 1024) * 1024)
 
-var AGENT_REACH_SEND_CHUNK_CHARS = maxI(800, envInt(`CW_V311_REACH_SEND_CHUNK_CHARS`, `1800`))
+var AGENT_REACH_SEND_CHUNK_CHARS = pyrt.MaxI(800, pyrt.EnvInt(`CW_V311_REACH_SEND_CHUNK_CHARS`, `1800`))
+
+// namedPattern is a (name, compiled regex) pair from the Python tuples.
+type namedPattern struct {
+	Name string
+	Re   *pyre.Regexp
+}
 
 var _CW_HUMAN_FEEL_COOLDOWN_PATTERNS = []namedPattern{
 	{`主打一个`, pyre.MustCompile(`主打一个`)},
@@ -130,21 +138,21 @@ var _CW_HUMAN_FEEL_MICRO_TURN_RE = pyre.MustCompile(`(?:笑死|哈哈+|确实|�
 
 var _CW_HUMAN_FEEL_INFO_REQUEST_RE = pyre.MustCompile(`(?:什么|怎么|为什么|为何|如何|哪(?:个|些|里)?|多少|几(?:个|点|块)?|推荐|分析|调查|查(?:一下|下)?|搜|搜索|帮我|告诉我|有没有|是否|好喝吗|能买吗|走势|行情|天气|价格|汇率|新品|评价|介绍|解释|说说|讲讲|列(?:一下|下)?|写(?:一下|下)?|画(?:一下|下)?|改(?:一下|下)?|生成|播放|报(?:一下|下)?)`, pyre.I)
 
-var TRIGGER = envStr(`BOT_TRIGGER`, `AI:`)
+var TRIGGER = pyrt.EnvStr(`BOT_TRIGGER`, `AI:`)
 
-var FORMAL_REPLY_SEND_CHUNK_CHARS = maxI(800, envInt(`BOT_REPLY_SEND_CHUNK_CHARS`, `1600`))
+var FORMAL_REPLY_SEND_CHUNK_CHARS = pyrt.MaxI(800, pyrt.EnvInt(`BOT_REPLY_SEND_CHUNK_CHARS`, `1600`))
 
 var BOT_PREFIX = ``
 
 var _RECENT_OUTGOING_TEXT_TTL_SEC = 30.0
 
-var ME_LABEL = orStr(pystr.Strip(envStr(`BOT_ME_LABEL`, `用户本人`)), `用户本人`)
+var ME_LABEL = pyrt.OrStr(pystr.Strip(pyrt.EnvStr(`BOT_ME_LABEL`, `用户本人`)), `用户本人`)
 
-var OTHER_LABEL = orStr(pystr.Strip(envStr(`BOT_OTHER_LABEL`, `另一位真人`)), `另一位真人`)
+var OTHER_LABEL = pyrt.OrStr(pystr.Strip(pyrt.EnvStr(`BOT_OTHER_LABEL`, `另一位真人`)), `另一位真人`)
 
-var _DB_PRIMARY_BOT_WXID = envStr(`CW_BOT_WXID`, `wxid_example0082`)
+var _DB_PRIMARY_BOT_WXID = pyrt.EnvStr(`CW_BOT_WXID`, `wxid_example0082`)
 
-var _DB_PRIMARY_OWNER_WXID = envStr(`CW_OWNER_WXID`, `wxid_example0284`)
+var _DB_PRIMARY_OWNER_WXID = pyrt.EnvStr(`CW_OWNER_WXID`, `wxid_example0284`)
 
 var _V317_RECENT_MAX = 12
 
@@ -277,9 +285,9 @@ var _V340_DURABLE_MARKERS = []string{
 	`梗`,
 }
 
-var _V35_CONTEXT_MESSAGES = maxI(20, envInt(`CW_V35_CONTEXT_MESSAGES`, `20`))
+var _V35_CONTEXT_MESSAGES = pyrt.MaxI(20, pyrt.EnvInt(`CW_V35_CONTEXT_MESSAGES`, `20`))
 
-var _V35_MESSAGE_MAX_CHARS = maxI(120, envInt(`CW_V35_MESSAGE_MAX_CHARS`, `500`))
+var _V35_MESSAGE_MAX_CHARS = pyrt.MaxI(120, pyrt.EnvInt(`CW_V35_MESSAGE_MAX_CHARS`, `500`))
 
 var _V3193_PRIVATE_NAME_MAX = 64
 
@@ -289,15 +297,15 @@ var _V3171_MANUAL_GROUP_MAX = 10
 
 var _V3171_GROUP_SETTING_SENDER = `setting:group`
 
-var _V3171_MEMBER_MAPS = strSet(`member_labels`, `verified_members`)
+var _V3171_MEMBER_MAPS = pyrt.StrSet(`member_labels`, `verified_members`)
 
 var GROUP_MESSAGES_KEEP = 10000
 
-var GROUP_MESSAGES_PER_CHAT = maxI(0, envIntLoose(`CW_GROUP_MESSAGES_PER_CHAT`, 50000))
+var GROUP_MESSAGES_PER_CHAT = pyrt.MaxI(0, pyrt.EnvIntLoose(`CW_GROUP_MESSAGES_PER_CHAT`, 50000))
 
-var GROUP_MESSAGES_MAX_TOTAL = maxI(GROUP_MESSAGES_KEEP, envIntLoose(`CW_GROUP_MESSAGES_MAX_TOTAL`, 300000))
+var GROUP_MESSAGES_MAX_TOTAL = pyrt.MaxI(GROUP_MESSAGES_KEEP, pyrt.EnvIntLoose(`CW_GROUP_MESSAGES_MAX_TOTAL`, 300000))
 
-var GROUP_MESSAGES_MAX_AGE_DAYS = maxI(0, envIntLoose(`CW_GROUP_MESSAGES_MAX_AGE_DAYS`, 30))
+var GROUP_MESSAGES_MAX_AGE_DAYS = pyrt.MaxI(0, pyrt.EnvIntLoose(`CW_GROUP_MESSAGES_MAX_AGE_DAYS`, 30))
 
 var _OPEN_DB_SCHEMA_OBJECTS = []string{
 	`group_messages`,
@@ -321,9 +329,9 @@ var RUNTIME_PRIVACY_REPLIES = []string{
 	`具体哪套模型我不公布哈，反正现在在这个群里给你们打工。`,
 }
 
-var _CONTEXT_FREEZE_NORMAL_TIMEOUT_SEC = maxF(0.5, minF(8.0, envFloat(`CW_V392_CONTEXT_FREEZE_TIMEOUT_SEC`, `3`)))
+var _CONTEXT_FREEZE_NORMAL_TIMEOUT_SEC = pyrt.MaxF(0.5, pyrt.MinF(8.0, pyrt.EnvFloat(`CW_V392_CONTEXT_FREEZE_TIMEOUT_SEC`, `3`)))
 
-var _CONTEXT_FREEZE_HISTORY_TIMEOUT_SEC = maxF(22.0, minF(30.0, envFloat(`CW_V392_HISTORY_FREEZE_TIMEOUT_SEC`, `22`)))
+var _CONTEXT_FREEZE_HISTORY_TIMEOUT_SEC = pyrt.MaxF(22.0, pyrt.MinF(30.0, pyrt.EnvFloat(`CW_V392_HISTORY_FREEZE_TIMEOUT_SEC`, `22`)))
 
 var _CW_HISTORY_SUMMARY_MAX_CHARS = 1000
 

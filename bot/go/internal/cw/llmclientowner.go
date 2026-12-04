@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -122,7 +124,7 @@ func verifiedOwnerEvent(ev *Event, owner string, privateChat bool) bool {
 	if ev.LocalType != 1 || ev.LocalID <= 0 || ev.ServerID <= 0 {
 		return false
 	}
-	diff := now() - float64(ev.Timestamp)
+	diff := pyrt.Now() - float64(ev.Timestamp)
 	if diff < 0 {
 		diff = -diff
 	}
@@ -229,7 +231,7 @@ func ownerHTTP(method, target string, body string, timeoutSec int, key string) (
 	return resp.StatusCode, raw, nil
 }
 
-var ownerStates = strSet("queued", "running", "succeeded", "failed", "interrupted")
+var ownerStates = pyrt.StrSet("queued", "running", "succeeded", "failed", "interrupted")
 
 // submitOwner is llm_client.submit_owner.
 func submitOwner(ev *Event, instruction, owner string, privateChat bool, context []OwnerContextItem) (map[string]any, error) {
@@ -352,4 +354,4 @@ func ownerCancel(requestID string) (map[string]any, error) {
 	return state, nil
 }
 
-func itoa64(n int64) string { return pyStr(n) }
+func itoa64(n int64) string { return pyrt.PyStr(n) }

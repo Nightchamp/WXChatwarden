@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -149,9 +151,9 @@ type MemberPrompt struct {
 func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary bool) (*MemberPrompt, error) {
 	groups := mdEnabledGroups()
 	chats := make([]string, len(groups))
-	cfgByName := map[string]GroupCfg{}
+	cfgByName := map[string]pyrt.GroupCfg{}
 	for i, g := range groups {
-		chats[i] = pyStr(g["name"])
+		chats[i] = pyrt.PyStr(g["name"])
 		cfgByName[chats[i]] = g
 	}
 	if len(chats) == 0 {
@@ -180,7 +182,7 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 		reverse[tagMap[tag]] = tag
 	}
 	var lines []string
-	active := set{}
+	active := pyrt.Set{}
 	for _, r := range rows {
 		if v := mdLine(r.Content); v != "" {
 			lines = append(lines, "["+reverse[r.Chat]+" "+mdStamp(r.Created)+"] "+v)
@@ -218,7 +220,7 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 			"只写在该群里观察到的关系、外号和梗；其他三节不写群代号，写跨群稳定的个人特征。",
 		mdCommonRules,
 		"群代号：" + namesText,
-		"旧画像：\n" + orStr(mdToPromptTags(entry.Doc, reverse), "（无，首次建立）"),
+		"旧画像：\n" + pyrt.OrStr(mdToPromptTags(entry.Doc, reverse), "（无，首次建立）"),
 	}
 	pinned, err := mdPinnedFor(wxid, chats)
 	if err != nil {
@@ -268,9 +270,9 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 }
 
 func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
-	var cfg GroupCfg
+	var cfg pyrt.GroupCfg
 	for _, g := range mdEnabledGroups() {
-		if pyStr(g["name"]) == chatName {
+		if pyrt.PyStr(g["name"]) == chatName {
 			cfg = g
 		}
 	}
@@ -327,7 +329,7 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 		"“约定和近期大事”每条带日期（如 09-26），只保留仍有参考价值的；个人琐事不要写进群记忆。",
 		"提到成员时用其群内显示名，不要写任何 ID。",
 		mdCommonRules,
-		"旧群记忆：\n" + orStr(entry.Doc, "（无，首次建立）"),
+		"旧群记忆：\n" + pyrt.OrStr(entry.Doc, "（无，首次建立）"),
 	}
 	memories, err := groupMemorySnapshot(chatName)
 	if err != nil {

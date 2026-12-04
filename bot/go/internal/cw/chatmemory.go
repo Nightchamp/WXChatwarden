@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -14,7 +16,7 @@ func _v3171_member_map_get(mapping map[string]any, wxid string) string {
 	if mapping == nil {
 		return ""
 	}
-	return pystr.Strip(pyStr(orAny(orAny(mapping[wxid], mapping["dbwxid:"+wxid]), "")))
+	return pystr.Strip(pyrt.PyStr(pyrt.OrAny(pyrt.OrAny(mapping[wxid], mapping["dbwxid:"+wxid]), "")))
 }
 
 // MemberMemory is member_memory_snapshot's result.
@@ -49,7 +51,7 @@ func memberMemorySnapshot(chatName, wxid string) (MemberMemory, error) {
 }
 
 // errValue is a Python ValueError with a short code.
-func errValue(code string) error { return newErr("ValueError", "%s", code) }
+func errValue(code string) error { return pyrt.NewErr("ValueError", "%s", code) }
 
 func dumpsList(items []string) string {
 	if items == nil {
@@ -78,7 +80,7 @@ func memberMemoryEdit(chatName, wxid, action, text, kind string, index int, have
 			_, err := tx.Exec("DELETE FROM v317_user_memory WHERE chat=? AND sender_wxid=?", chat, wxid)
 			return err
 		}
-		t := now()
+		t := pyrt.Now()
 		facts := []string{}
 		pinned := []string{}
 		if found {
@@ -111,7 +113,7 @@ func memberMemoryEdit(chatName, wxid, action, text, kind string, index int, have
 			}
 			*target = append((*target)[:index], (*target)[index+1:]...)
 		default:
-			return newErr("RuntimeError", "unsupported member memory action %s", repr(action))
+			return pyrt.NewErr("RuntimeError", "unsupported member memory action %s", pyrt.Repr(action))
 		}
 		if !found {
 			_, err = tx.Exec("INSERT INTO v317_user_memory (chat, sender_wxid, recent_json, facts_json, pinned_json, "+
@@ -216,7 +218,7 @@ func groupMemoryEdit(chatName, action, text, memoryID string) error {
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		t := now()
+		t := pyrt.Now()
 		switch action {
 		case "add":
 			value := _v317_clean_text(text, _V340_MESSAGE_MAX_CHARS)
@@ -239,7 +241,7 @@ func groupMemoryEdit(chatName, action, text, memoryID string) error {
 				return errValue("full")
 			}
 			memories = append(memories, GroupMemory{
-				ID:       "manual-" + sha256hex(chat + "\x00" + value + "\x00" + pyjson.FloatRepr(t))[:16],
+				ID:       "manual-" + pyrt.Sha256hex(chat + "\x00" + value + "\x00" + pyjson.FloatRepr(t))[:16],
 				At:       t,
 				Anchor:   value,
 				Messages: []GroupMemoryMessage{{Sender: _V3171_GROUP_SETTING_SENDER, Text: value}},
@@ -258,7 +260,7 @@ func groupMemoryEdit(chatName, action, text, memoryID string) error {
 			}
 			memories = kept
 		default:
-			return newErr("RuntimeError", "unsupported group memory action %s", repr(action))
+			return pyrt.NewErr("RuntimeError", "unsupported group memory action %s", pyrt.Repr(action))
 		}
 		_, err = tx.Exec("INSERT INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, ?, ?) "+
 			"ON CONFLICT(chat) DO UPDATE SET memories_json=excluded.memories_json,memory_count=excluded.memory_count,updated_at=excluded.updated_at",

@@ -11,6 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 )
 
@@ -25,7 +29,7 @@ func normRelKey(value string) string {
 }
 
 // ErrDirectQueryUnavailable is db_backend.DirectQueryUnavailable.
-var ErrDirectQueryUnavailable = newErr("DirectQueryUnavailable", "direct query unavailable")
+var ErrDirectQueryUnavailable = pyrt.NewErr("DirectQueryUnavailable", "direct query unavailable")
 
 // Backend is the message-source interface (db_backend.PlainBackend's
 // attributes and methods).
@@ -69,13 +73,13 @@ type PlainBackend struct {
 
 // NewPlainBackend is PlainBackend.__init__.
 func NewPlainBackend() (*PlainBackend, error) {
-	root := strip(envStr("CW_PLAIN_DB_DIR", ""))
+	root := pyrt.Strip(pyrt.EnvStr("CW_PLAIN_DB_DIR", ""))
 	if root == "" {
 		return nil, errors.New("CW_PLAIN_DB_DIR is not set; point it at a directory of readable SQLite stores")
 	}
 	info, err := os.Stat(root)
 	if err != nil || !info.IsDir() {
-		return nil, newErr("RuntimeError", "store directory not found: %s", root)
+		return nil, pyrt.NewErr("RuntimeError", "store directory not found: %s", root)
 	}
 	b := &PlainBackend{dbDir: root, accountRoot: filepath.Dir(filepath.Clean(root)), stamps: map[string]stamp{}}
 	b.Reload()
@@ -88,7 +92,7 @@ func (b *PlainBackend) DBDir() string            { return b.dbDir }
 func (b *PlainBackend) AccountRoot() string      { return b.accountRoot }
 
 func (b *PlainBackend) AccountID() string {
-	if explicit := strip(envStr("CW_ACCOUNT_ID", "")); explicit != "" {
+	if explicit := pyrt.Strip(pyrt.EnvStr("CW_ACCOUNT_ID", "")); explicit != "" {
 		return explicit
 	}
 	name := filepath.Base(b.accountRoot)
@@ -284,9 +288,9 @@ func (b *PlainBackend) ContactDBPath() (string, bool) { return "", false }
 // db_backend_local.py or CW_DB_BACKEND=package.module:Class) is reached
 // through the Python bridge.
 func loadBackend() (Backend, error) {
-	spec := strip(envStr("CW_DB_BACKEND", ""))
+	spec := pyrt.Strip(pyrt.EnvStr("CW_DB_BACKEND", ""))
 	if spec == "" {
-		if bridgeHasLocalModule("db_backend_local") {
+		if pybridge.HasLocalModule("db_backend_local") {
 			return newBridgeBackend("")
 		}
 		return NewPlainBackend()

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -18,14 +20,14 @@ const (
 )
 
 func v3211BurstMaxAge() float64 {
-	value, err := strconv.ParseFloat(pystr.Strip(envStr("CW_V3211_BURST_IMAGE_MAX_AGE", "180")), 64)
+	value, err := strconv.ParseFloat(pystr.Strip(pyrt.EnvStr("CW_V3211_BURST_IMAGE_MAX_AGE", "180")), 64)
 	if err != nil {
 		value = 180
 	}
 	if value <= 0 || math.IsNaN(value) {
 		return 0
 	}
-	return maxF(1.0, value)
+	return pyrt.MaxF(1.0, value)
 }
 
 func (w *GroupWorker) v3211NoteImage(ev *Event) {
@@ -34,7 +36,7 @@ func (w *GroupWorker) v3211NoteImage(ev *Event) {
 		return
 	}
 	w.mu.Lock()
-	w.burst[sender] = &burstEntry{localID: ev.LocalID, created: monotonic()}
+	w.burst[sender] = &burstEntry{localID: ev.LocalID, created: pyrt.Monotonic()}
 	w.mu.Unlock()
 }
 
@@ -103,11 +105,11 @@ func (w *GroupWorker) v3211MatchBurstImage(ev *Event, entry *burstEntry, text st
 		return nil
 	}
 	localID := entry.localID
-	age := monotonic() - entry.created
-	ownTexts := maxI(0, entry.ownTexts-1)
+	age := pyrt.Monotonic() - entry.created
+	ownTexts := pyrt.MaxI(0, entry.ownTexts-1)
 	others := entry.others
 	prefix := fmt.Sprintf("[v3.211-burst-image] group=%s local_id=%d image_local_id=%d age=%.1fs own_texts=%d others=%d ",
-		repr(w.chatName), ev.LocalID, localID, age, ownTexts, others)
+		pyrt.Repr(w.chatName), ev.LocalID, localID, age, ownTexts, others)
 	reason := ""
 	residue := w.v3211MentionResidue(ev, text)
 	switch {
@@ -125,31 +127,31 @@ func (w *GroupWorker) v3211MatchBurstImage(ev *Event, entry *burstEntry, text st
 		reason = "not-vague-ask"
 	}
 	if reason != "" {
-		log(prefix + "image=no reason=" + reason)
+		pyrt.Log(prefix + "image=no reason=" + reason)
 		return nil
 	}
 	sender := pystr.Strip(ev.SenderUsername)
 	target, err := w.db().EventByLocalID(w.cfg(), localID, nil)
 	if err != nil {
-		log(prefix + "image=no reason=decode-failed error=" + errName(err))
+		pyrt.Log(prefix + "image=no reason=decode-failed error=" + pyrt.ErrName(err))
 		return nil
 	}
 	if target == nil || target.LocalType != 3 || pystr.Strip(target.SenderUsername) != sender {
-		log(prefix + "image=no reason=target-mismatch")
+		pyrt.Log(prefix + "image=no reason=target-mismatch")
 		return nil
 	}
 	path, err := w.imagePipeline.DecodeEvent(target, false)
 	if err != nil {
-		log(prefix + "image=no reason=decode-failed error=" + errName(err))
+		pyrt.Log(prefix + "image=no reason=decode-failed error=" + pyrt.ErrName(err))
 		return nil
 	}
 	if path == "" {
-		log(prefix + "image=no reason=decode-empty")
+		pyrt.Log(prefix + "image=no reason=decode-empty")
 		return nil
 	}
 	ev.Set("_v3211_burst_image", map[string]any{"age": int64(pyRound(age)), "own_texts": int64(ownTexts), "bare": residue == ""})
-	log(prefix + "image=yes")
-	return &ImageRef{Sender: sender, Path: path, HasPath: true, LocalID: localID, Created: monotonic()}
+	pyrt.Log(prefix + "image=yes")
+	return &ImageRef{Sender: sender, Path: path, HasPath: true, LocalID: localID, Created: pyrt.Monotonic()}
 }
 
 func (w *GroupWorker) v3211BurstPromptNote(ev *Event) string {

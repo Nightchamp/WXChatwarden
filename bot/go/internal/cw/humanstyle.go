@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -48,7 +50,7 @@ func _wechat_human_feel_context(context string, recentBotTexts []string, haveRec
 	}
 	var voice string
 	if len(humanLengths) > 0 {
-		medianChars := maxI(1, pyRound(medianInts(humanLengths)))
+		medianChars := pyrt.MaxI(1, pyRound(medianInts(humanLengths)))
 		short := 0
 		for _, l := range humanLengths {
 			if l <= 20 {
@@ -172,8 +174,8 @@ func _log_wechat_human_style(chatName, content string) {
 	if len(cooled) > 0 {
 		catch = strings.Join(cooled, ",")
 	}
-	log("[v3.65-human-style] " +
-		"group=" + repr(chatName) + fmt.Sprintf(" chars=%d ", pystr.Len(text)) +
+	pyrt.Log("[v3.65-human-style] " +
+		"group=" + pyrt.Repr(chatName) + fmt.Sprintf(" chars=%d ", pystr.Len(text)) +
 		fmt.Sprintf("paragraphs=%d newlines=%d ", paragraphs, strings.Count(text, "\n")) +
 		"catchphrases=" + catch)
 }

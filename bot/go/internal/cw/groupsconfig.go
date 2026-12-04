@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -23,17 +25,17 @@ var (
 )
 
 func sessionKeyForChat(chatName string) string {
-	return "wechat:group:" + sha256hex(chatName)[:20]
+	return "wechat:group:" + pyrt.Sha256hex(chatName)[:20]
 }
 
 func normalizeSessionKey(value any, chatName string) string {
-	v := pystr.Strip(pyStr(orAny(value, "")))
+	v := pystr.Strip(pyrt.PyStr(pyrt.OrAny(value, "")))
 	if v == "" {
 		return sessionKeyForChat(chatName)
 	}
 	for _, r := range v {
 		if r > 0x7f {
-			log("group " + repr(chatName) + " has non-ASCII session_key; using deterministic hash instead")
+			pyrt.Log("group " + pyrt.Repr(chatName) + " has non-ASCII session_key; using deterministic hash instead")
 			return sessionKeyForChat(chatName)
 		}
 	}
@@ -47,7 +49,7 @@ func readGroupsRaw() (*pyjson.Object, []byte, error) {
 	}
 	v, err := pyjson.Loads(data)
 	if err != nil {
-		return nil, data, newErr("JSONDecodeError", "%v", err)
+		return nil, data, pyrt.NewErr("JSONDecodeError", "%v", err)
 	}
 	obj, ok := v.(*pyjson.Object)
 	if !ok {
@@ -57,7 +59,7 @@ func readGroupsRaw() (*pyjson.Object, []byte, error) {
 }
 
 // loadGroupsConfig is groups_config.load_groups_config.
-func loadGroupsConfig() ([]GroupCfg, error) {
+func loadGroupsConfig() ([]pyrt.GroupCfg, error) {
 	if _, err := os.Stat(GROUPS_FILE); err != nil {
 		return nil, errors.New("groups.json missing; pure v3 requires explicit group config")
 	}
@@ -67,7 +69,7 @@ func loadGroupsConfig() ([]GroupCfg, error) {
 	}
 	v, err := pyjson.Loads(data)
 	if err != nil {
-		return nil, newErr("JSONDecodeError", "%v", err)
+		return nil, pyrt.NewErr("JSONDecodeError", "%v", err)
 	}
 	return normalizeGroupsConfig(v)
 }
@@ -76,7 +78,7 @@ func lenCode(s string) int { return pystr.Len(s) }
 
 // normalizeGroupsConfig is groups_config._normalize_groups_config. raw is
 // a pyjson tree (*pyjson.Object at the root).
-func normalizeGroupsConfig(rawV any) ([]GroupCfg, error) {
+func normalizeGroupsConfig(rawV any) ([]pyrt.GroupCfg, error) {
 	root, ok := rawV.(*pyjson.Object)
 	if !ok {
 		return nil, errors.New("groups.json root must be an object")
@@ -100,7 +102,7 @@ func normalizeGroupsConfig(rawV any) ([]GroupCfg, error) {
 	if !ok {
 		return nil, errors.New("groups.json groups must be a list")
 	}
-	var groups []GroupCfg
+	var groups []pyrt.GroupCfg
 	seen := map[string]bool{}
 	seenUsernames := map[string]string{}
 	for _, it := range list {
@@ -109,41 +111,41 @@ func normalizeGroupsConfig(rawV any) ([]GroupCfg, error) {
 			return nil, errors.New("each group config must be an object")
 		}
 		item := pyjson.ToPlain(itemObj).(map[string]any)
-		name := pystr.Strip(cfgString(item, "name"))
+		name := pystr.Strip(pyrt.CfgString(item, "name"))
 		if name == "" {
 			return nil, errors.New("group name cannot be empty")
 		}
 		if seen[name] {
-			return nil, newErr("RuntimeError", "duplicate group name: %s", repr(name))
+			return nil, pyrt.NewErr("RuntimeError", "duplicate group name: %s", pyrt.Repr(name))
 		}
 		seen[name] = true
-		n := copyMap(item)
+		n := pyrt.CopyMap(item)
 		n["name"] = name
 		if v, ok := item["enabled"]; ok {
-			n["enabled"] = truthy(v)
+			n["enabled"] = pyrt.Truthy(v)
 		} else {
 			n["enabled"] = true
 		}
-		n["pending"] = truthy(item["pending"])
+		n["pending"] = pyrt.Truthy(item["pending"])
 		n["session_key"] = normalizeSessionKey(item["session_key"], name)
-		personality := pystr.Strip(cfgString(item, "personality"))
+		personality := pystr.Strip(pyrt.CfgString(item, "personality"))
 		if lenCode(personality) > 2000 {
-			return nil, newErr("RuntimeError", "group %s personality exceeds 2000 characters", repr(name))
+			return nil, pyrt.NewErr("RuntimeError", "group %s personality exceeds 2000 characters", pyrt.Repr(name))
 		}
 		n["personality"] = personality
 		var defaultPersonality string
 		if v, ok := item["default_personality"]; ok {
-			defaultPersonality = pystr.Strip(pyStr(v))
+			defaultPersonality = pystr.Strip(pyrt.PyStr(v))
 		} else {
 			defaultPersonality = personality
 		}
 		if lenCode(defaultPersonality) > 2000 {
-			return nil, newErr("RuntimeError", "group %s default_personality exceeds 2000 characters", repr(name))
+			return nil, pyrt.NewErr("RuntimeError", "group %s default_personality exceeds 2000 characters", pyrt.Repr(name))
 		}
 		n["default_personality"] = defaultPersonality
-		namePrefix := pystr.Strip(cfgString(item, "name_prefix"))
+		namePrefix := pystr.Strip(pyrt.CfgString(item, "name_prefix"))
 		if lenCode(namePrefix) > 200 {
-			return nil, newErr("RuntimeError", "group %s name_prefix exceeds 200 characters", repr(name))
+			return nil, pyrt.NewErr("RuntimeError", "group %s name_prefix exceeds 200 characters", pyrt.Repr(name))
 		}
 		if namePrefix != "" {
 			n["name_prefix"] = namePrefix
@@ -151,7 +153,7 @@ func normalizeGroupsConfig(rawV any) ([]GroupCfg, error) {
 		if v, ok := item["muted"]; ok {
 			b, isB := v.(bool)
 			if !isB {
-				return nil, newErr("RuntimeError", "group %s muted must be a boolean", repr(name))
+				return nil, pyrt.NewErr("RuntimeError", "group %s muted must be a boolean", pyrt.Repr(name))
 			}
 			n["muted"] = b
 		}
@@ -160,43 +162,43 @@ func normalizeGroupsConfig(rawV any) ([]GroupCfg, error) {
 			if !ok {
 				continue
 			}
-			f, okf := pyFloatOf(v)
+			f, okf := pyrt.PyFloatOf(v)
 			if !okf {
-				return nil, newErr("RuntimeError", "group %s %s must be numeric", repr(name), key)
+				return nil, pyrt.NewErr("RuntimeError", "group %s %s must be numeric", pyrt.Repr(name), key)
 			}
 			if !(f >= 0 && f <= 86400) {
-				return nil, newErr("RuntimeError", "group %s %s must be between 0 and 86400 seconds", repr(name), key)
+				return nil, pyrt.NewErr("RuntimeError", "group %s %s must be between 0 and 86400 seconds", pyrt.Repr(name), key)
 			}
 			n[key] = pyjson.Float(f)
 		}
 		for _, key := range []string{"member_labels", "verified_members"} {
-			v := orAny(item[key], map[string]any{})
+			v := pyrt.OrAny(item[key], map[string]any{})
 			m, ok := v.(map[string]any)
 			if !ok {
-				return nil, newErr("RuntimeError", "group %s %s must be an object", repr(name), key)
+				return nil, pyrt.NewErr("RuntimeError", "group %s %s must be an object", pyrt.Repr(name), key)
 			}
 			clean := map[string]any{}
 			for k, x := range m {
-				if s := pystr.Strip(pyStr(x)); s != "" {
+				if s := pystr.Strip(pyrt.PyStr(x)); s != "" {
 					clean[k] = s
 				}
 			}
 			n[key] = clean
 		}
-		chatUsername := pystr.Strip(orStr(cfgString(item, "chat_username"), cfgString(item, "db_username")))
+		chatUsername := pystr.Strip(pyrt.OrStr(pyrt.CfgString(item, "chat_username"), pyrt.CfgString(item, "db_username")))
 		if chatUsername != "" {
 			if !strings.Contains(chatUsername, "@chatroom") {
-				return nil, newErr("RuntimeError", "group %s chat_username is not a chatroom", repr(name))
+				return nil, pyrt.NewErr("RuntimeError", "group %s chat_username is not a chatroom", pyrt.Repr(name))
 			}
 			if prev, ok := seenUsernames[chatUsername]; ok {
-				return nil, newErr("RuntimeError", "duplicate chat_username %s: %s and %s", repr(chatUsername), repr(prev), repr(name))
+				return nil, pyrt.NewErr("RuntimeError", "duplicate chat_username %s: %s and %s", pyrt.Repr(chatUsername), pyrt.Repr(prev), pyrt.Repr(name))
 			}
 			seenUsernames[chatUsername] = name
 			n["chat_username"] = chatUsername
 		}
 		groups = append(groups, n)
 	}
-	var enabled []GroupCfg
+	var enabled []pyrt.GroupCfg
 	for _, g := range groups {
 		if g["enabled"] == true {
 			enabled = append(enabled, g)
@@ -257,16 +259,16 @@ func objGroups(raw *pyjson.Object) ([]any, bool) {
 
 func objStr(o *pyjson.Object, key string) string {
 	v, _ := o.Get(key)
-	if !truthy(pyjson.ToPlain(v)) {
+	if !pyrt.Truthy(pyjson.ToPlain(v)) {
 		return ""
 	}
-	return pyStr(pyjson.ToPlain(v))
+	return pyrt.PyStr(pyjson.ToPlain(v))
 }
 
 // AutoRegisterResult is auto_register_group_config's result.
 type AutoRegisterResult struct {
 	Created bool
-	Group   GroupCfg
+	Group   pyrt.GroupCfg
 }
 
 func autoRegisterGroupConfig(chatUsername, displayName string) (*AutoRegisterResult, error) {
@@ -298,7 +300,7 @@ func autoRegisterGroupConfig(chatUsername, displayName string) (*AutoRegisterRes
 		if !ok {
 			continue
 		}
-		existing := pystr.Strip(orStr(objStr(item, "chat_username"), objStr(item, "db_username")))
+		existing := pystr.Strip(pyrt.OrStr(objStr(item, "chat_username"), objStr(item, "db_username")))
 		if existing == chatUsername {
 			return &AutoRegisterResult{Created: false, Group: pyjson.ToPlain(item).(map[string]any)}, nil
 		}
@@ -310,7 +312,7 @@ func autoRegisterGroupConfig(chatUsername, displayName string) (*AutoRegisterRes
 	}
 	logical := displayName
 	if used[logical] {
-		suffix := sha256hex(chatUsername)[:8]
+		suffix := pyrt.Sha256hex(chatUsername)[:8]
 		logical = displayName + " [" + suffix + "]"
 		counter := 2
 		for used[logical] {
@@ -331,7 +333,7 @@ func autoRegisterGroupConfig(chatUsername, displayName string) (*AutoRegisterRes
 		Set("auto_registered", true).
 		Set("muted", true)
 	raw.Set("groups", append(groups, item))
-	tmp := filepath.Join(filepath.Dir(GROUPS_FILE), fmt.Sprintf(".%s.autoreg-%d-%d.tmp", filepath.Base(GROUPS_FILE), os.Getpid(), goid()))
+	tmp := filepath.Join(filepath.Dir(GROUPS_FILE), fmt.Sprintf(".%s.autoreg-%d-%d.tmp", filepath.Base(GROUPS_FILE), os.Getpid(), pyrt.Goid()))
 	if err := writeGroupsFileAtomic(raw, info, tmp); err != nil {
 		return nil, err
 	}
@@ -371,7 +373,7 @@ func updateGroupPersonalityConfig(groupName string, personality *string, restore
 	}
 	target := findGroupObj(raw, name)
 	if target == nil {
-		return "", newErr("RuntimeError", "group not found: %s", repr(name))
+		return "", pyrt.NewErr("RuntimeError", "group not found: %s", pyrt.Repr(name))
 	}
 	current := pystr.Strip(objStr(target, "personality"))
 	var defaultP string
@@ -382,7 +384,7 @@ func updateGroupPersonalityConfig(groupName string, personality *string, restore
 		target.Set("default_personality", defaultP)
 	}
 	if lenCode(defaultP) > 2000 {
-		return "", newErr("RuntimeError", "group %s default_personality exceeds 2000 characters", repr(name))
+		return "", pyrt.NewErr("RuntimeError", "group %s default_personality exceeds 2000 characters", pyrt.Repr(name))
 	}
 	var final string
 	if restoreDefault {

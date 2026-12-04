@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/etree"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -67,7 +69,7 @@ func (db *MessageDb) readDeltaRows(path, table string, cursor int64, limit int, 
 		metadata = ", source, WCDB_CT_source"
 		predicate, order = "local_id", "local_id"
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -160,9 +162,9 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 				rows = r
 				directUsed = true
 			} else {
-				log("[v3.30-direct-query] " +
-					"rel_key=" + repr(meta.RelKey) + " " +
-					"fallback=yes error=" + errName(err))
+				pyrt.Log("[v3.30-direct-query] " +
+					"rel_key=" + pyrt.Repr(meta.RelKey) + " " +
+					"fallback=yes error=" + pyrt.ErrName(err))
 			}
 		}
 		if !directUsed {

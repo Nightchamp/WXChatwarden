@@ -6,11 +6,13 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
 func osMemberName(info MemberCandidate) string {
-	return orStr(info.Label, orStr(info.Nickname, orStr(info.Contact, "未命名成员")))
+	return pyrt.OrStr(info.Label, pyrt.OrStr(info.Nickname, pyrt.OrStr(info.Contact, "未命名成员")))
 }
 
 func osMemberLine(wxid string, info MemberCandidate) string {
@@ -33,10 +35,10 @@ func osMemberLine(wxid string, info MemberCandidate) string {
 	if !info.IsMember {
 		extra = append(extra, "不在当前成员名单")
 	}
-	return name + "（" + orStr(strings.Join(extra, "；"), "无更多信息") + "）" + osMemberTag(wxid)
+	return name + "（" + pyrt.OrStr(strings.Join(extra, "；"), "无更多信息") + "）" + osMemberTag(wxid)
 }
 
-func (o *OwnerSettings) member(cfg GroupCfg, args []string, raw string) error {
+func (o *OwnerSettings) member(cfg pyrt.GroupCfg, args []string, raw string) error {
 	if len(args) == 0 {
 		o.reply("用法：/设置 <群号> 成员 <关键词>，或 /设置 <群号> 成员 #编号 …")
 		return nil
@@ -73,10 +75,10 @@ func (o *OwnerSettings) member(cfg GroupCfg, args []string, raw string) error {
 	return nil
 }
 
-func (o *OwnerSettings) memberSearch(cfg GroupCfg, keyword string) {
+func (o *OwnerSettings) memberSearch(cfg pyrt.GroupCfg, keyword string) {
 	keyword = pystr.Strip(keyword)
 	needle := pystr.Casefold(keyword)
-	name := cfgString(cfg, "name")
+	name := pyrt.CfgString(cfg, "name")
 	type hit struct {
 		exact    int
 		messages int64
@@ -121,7 +123,7 @@ func (o *OwnerSettings) memberSearch(cfg GroupCfg, keyword string) {
 		o.reply(name + " 里没找到“" + keyword + "”")
 		return
 	}
-	shown := hits[:minI(OS_SEARCH_LIMIT, len(hits))]
+	shown := hits[:pyrt.MinI(OS_SEARCH_LIMIT, len(hits))]
 	var wx []string
 	for _, h := range shown {
 		wx = append(wx, h.wxid)
@@ -141,7 +143,7 @@ func (o *OwnerSettings) memberSearch(cfg GroupCfg, keyword string) {
 	o.reply(strings.Join(lines, "\n"))
 }
 
-func (o *OwnerSettings) selectedMember(cfg GroupCfg, token string) (string, MemberCandidate, bool) {
+func (o *OwnerSettings) selectedMember(cfg pyrt.GroupCfg, token string) (string, MemberCandidate, bool) {
 	m := osMemberRefRe.Match(token)
 	o.mu.Lock()
 	sel := o.selection
@@ -154,12 +156,12 @@ func (o *OwnerSettings) selectedMember(cfg GroupCfg, token string) (string, Memb
 		return "", MemberCandidate{}, false
 	}
 	wxid := sel.wxids[n-1]
-	info, ok := groupMemberCandidates(cfgString(cfg, "name"), cfg)[wxid]
+	info, ok := groupMemberCandidates(pyrt.CfgString(cfg, "name"), cfg)[wxid]
 	return wxid, info, ok
 }
 
-func (o *OwnerSettings) memberDetail(cfg GroupCfg, wxid string, info MemberCandidate) (string, error) {
-	name := cfgString(cfg, "name")
+func (o *OwnerSettings) memberDetail(cfg pyrt.GroupCfg, wxid string, info MemberCandidate) (string, error) {
+	name := pyrt.CfgString(cfg, "name")
 	mem, err := memberMemorySnapshot(name, wxid)
 	if err != nil {
 		return "", err
@@ -170,13 +172,13 @@ func (o *OwnerSettings) memberDetail(cfg GroupCfg, wxid string, info MemberCandi
 	}
 	return strings.Join([]string{
 		name + " · " + osMemberLine(wxid, info),
-		"称呼：" + orStr(info.Label, "无"),
-		"认证：" + orStr(info.Verified, "否"),
+		"称呼：" + pyrt.OrStr(info.Label, "无"),
+		"认证：" + pyrt.OrStr(info.Verified, "否"),
 		fmt.Sprintf("画像：主人设定 %d 条；整理画像", len(mem.Pinned)) + state + fmt.Sprintf("（本群累计发言 %d 条）", mem.MessageCount),
 	}, "\n"), nil
 }
 
-func (o *OwnerSettings) memberLabel(cfg GroupCfg, wxid string, info MemberCandidate, rest []string) error {
+func (o *OwnerSettings) memberLabel(cfg pyrt.GroupCfg, wxid string, info MemberCandidate, rest []string) error {
 	if len(rest) == 0 {
 		o.reply("用法：/设置 <群号> 成员 #编号 称呼 <称呼>|清除")
 		return nil
@@ -186,7 +188,7 @@ func (o *OwnerSettings) memberLabel(cfg GroupCfg, wxid string, info MemberCandid
 		v := strings.Join(rest, " ")
 		value = &v
 	}
-	name := cfgString(cfg, "name")
+	name := pyrt.CfgString(cfg, "name")
 	if err := updateGroupMemberMap(name, osIdentityOf(cfg).ChatUsername, "member_labels", wxid, value); err != nil {
 		return err
 	}
@@ -194,7 +196,7 @@ func (o *OwnerSettings) memberLabel(cfg GroupCfg, wxid string, info MemberCandid
 	if value == nil {
 		vs = "clear"
 	}
-	log("[v3.171-owner-settings] group=" + repr(name) + " action=member_label member=" + osMemberTag(wxid) + " value=" + vs + " changed=yes")
+	pyrt.Log("[v3.171-owner-settings] group=" + pyrt.Repr(name) + " action=member_label member=" + osMemberTag(wxid) + " value=" + vs + " changed=yes")
 	if value == nil {
 		o.reply(name + "：" + osMemberName(info) + " 的称呼已清除")
 	} else {
@@ -203,13 +205,13 @@ func (o *OwnerSettings) memberLabel(cfg GroupCfg, wxid string, info MemberCandid
 	return nil
 }
 
-func (o *OwnerSettings) memberVerify(cfg GroupCfg, wxid string, info MemberCandidate, rest []string) {
+func (o *OwnerSettings) memberVerify(cfg pyrt.GroupCfg, wxid string, info MemberCandidate, rest []string) {
 	if len(rest) == 0 {
 		o.reply("用法：/设置 <群号> 成员 #编号 认证 <标签>|取消")
 		return
 	}
 	name := osMemberName(info)
-	group := cfgString(cfg, "name")
+	group := pyrt.CfgString(cfg, "name")
 	if len(rest) == 1 && rest[0] == "取消" {
 		if info.Verified == "" {
 			o.reply(name + " 目前不是认证成员")
@@ -244,21 +246,21 @@ func (o *OwnerSettings) rebuildAsync(label string, fn func() (string, error)) {
 	o.async(func() {
 		rendered, err := fn()
 		if err != nil {
-			kind := errName(err)
+			kind := pyrt.ErrName(err)
 			if e, ok := err.(*MemoryDocError); ok {
 				kind = e.Kind
 			}
-			log("[v3.172-owner-settings] rebuild_failed=yes error=" + kind)
+			pyrt.Log("[v3.172-owner-settings] rebuild_failed=yes error=" + kind)
 			o.reply(label + "重建失败，原内容没有改动")
 			return
 		}
-		o.reply(label + "已重建：\n" + orStr(rendered, "（空）"))
+		o.reply(label + "已重建：\n" + pyrt.OrStr(rendered, "（空）"))
 	})
 }
 
-func (o *OwnerSettings) memberProfile(cfg GroupCfg, wxid string, info MemberCandidate, rest []string, raw string) error {
+func (o *OwnerSettings) memberProfile(cfg pyrt.GroupCfg, wxid string, info MemberCandidate, rest []string, raw string) error {
 	name := osMemberName(info)
-	group := cfgString(cfg, "name")
+	group := pyrt.CfgString(cfg, "name")
 	mem, err := memberMemorySnapshot(group, wxid)
 	if err != nil {
 		return err
@@ -308,7 +310,7 @@ func (o *OwnerSettings) memberProfile(cfg GroupCfg, wxid string, info MemberCand
 	case action == "删" && len(rest) == 2 && pystr.IsDigit(rest[1]):
 		n, ok := pystr.Atoi(rest[1])
 		if !ok {
-			verr = newErr("ValueError", "invalid literal for int()")
+			verr = pyrt.NewErr("ValueError", "invalid literal for int()")
 		} else if n-1 < 0 || n-1 >= len(pinned) {
 			verr = errValue("index")
 		} else {
@@ -333,8 +335,8 @@ func (o *OwnerSettings) memberProfile(cfg GroupCfg, wxid string, info MemberCand
 		return nil
 	}
 	if verr != nil {
-		if pe, ok := verr.(*pyErr); ok && pe.name == "ValueError" {
-			o.reply(orStr(osValueErrors[pe.msg], "内容无效，没有保存"))
+		if pe, ok := verr.(*pyrt.PyErr); ok && pe.Name == "ValueError" {
+			o.reply(pyrt.OrStr(osValueErrors[pe.Msg], "内容无效，没有保存"))
 			return nil
 		}
 		return verr
@@ -343,13 +345,13 @@ func (o *OwnerSettings) memberProfile(cfg GroupCfg, wxid string, info MemberCand
 	if action == "加" {
 		act = "add"
 	}
-	log("[v3.171-owner-settings] group=" + repr(group) + " action=profile_" + act + " member=" + osMemberTag(wxid) + " changed=yes")
+	pyrt.Log("[v3.171-owner-settings] group=" + pyrt.Repr(group) + " action=profile_" + act + " member=" + osMemberTag(wxid) + " changed=yes")
 	o.reply(done)
 	return nil
 }
 
-func (o *OwnerSettings) groupMemory(cfg GroupCfg, args []string, raw string) error {
-	group := cfgString(cfg, "name")
+func (o *OwnerSettings) groupMemory(cfg pyrt.GroupCfg, args []string, raw string) error {
+	group := pyrt.CfgString(cfg, "name")
 	memories, err := groupMemorySnapshot(group)
 	if err != nil {
 		return err
@@ -408,14 +410,14 @@ func (o *OwnerSettings) groupMemory(cfg GroupCfg, args []string, raw string) err
 			text = pystr.Strip(m.Group(1))
 		}
 		if verr = groupMemoryEdit(group, "add", text, ""); verr == nil {
-			log("[v3.171-owner-settings] group=" + repr(group) + " action=group_memory_add changed=yes")
+			pyrt.Log("[v3.171-owner-settings] group=" + pyrt.Repr(group) + " action=group_memory_add changed=yes")
 			o.reply(group + "：已添加群内设定")
 			return nil
 		}
 	case args[0] == "删" && len(args) == 2 && pystr.IsDigit(args[1]):
 		n, ok := pystr.Atoi(args[1])
 		if !ok {
-			verr = newErr("ValueError", "invalid literal for int()")
+			verr = pyrt.NewErr("ValueError", "invalid literal for int()")
 		} else if n-1 < 0 || n-1 >= len(manual) {
 			verr = errValue("index")
 		} else {
@@ -428,8 +430,8 @@ func (o *OwnerSettings) groupMemory(cfg GroupCfg, args []string, raw string) err
 		o.reply("用法：/设置 <群号> 群记忆 [加 <内容>|删 <编号>|重建]")
 		return nil
 	}
-	if pe, ok := verr.(*pyErr); ok && pe.name == "ValueError" {
-		o.reply(orStr(osValueErrors[pe.msg], "内容无效，没有保存"))
+	if pe, ok := verr.(*pyrt.PyErr); ok && pe.Name == "ValueError" {
+		o.reply(pyrt.OrStr(osValueErrors[pe.Msg], "内容无效，没有保存"))
 		return nil
 	}
 	return verr

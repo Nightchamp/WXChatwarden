@@ -16,6 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 var imageTokenRe = regexp.MustCompile(`[0-9a-fA-F]{32}`)
@@ -60,9 +64,9 @@ func (bridgeImageCodec) Decode(raw []byte) ([]byte, string, string, error) {
 		Format string `json:"format"`
 		Mode   string `json:"mode"`
 	}
-	err := bridgeCall("image_codec.decode", map[string]any{"data": base64.StdEncoding.EncodeToString(raw)}, 2*time.Minute, &out)
+	err := pybridge.Call("image_codec.decode", map[string]any{"data": base64.StdEncoding.EncodeToString(raw)}, 2*time.Minute, &out)
 	if err != nil {
-		var be *BridgeError
+		var be *pybridge.Error
 		if errors.As(err, &be) && be.Type == "ImageNotReadable" {
 			return nil, "", "", &ImageNotReadable{be.Message}
 		}
@@ -73,7 +77,7 @@ func (bridgeImageCodec) Decode(raw []byte) ([]byte, string, string, error) {
 }
 
 func loadImageCodec() ImageCodec {
-	if bridgeHasLocalModule("image_codec_local") {
+	if pybridge.HasLocalModule("image_codec_local") {
 		return bridgeImageCodec{}
 	}
 	return plainImageCodec{}
@@ -99,14 +103,14 @@ func NewImagePipeline(db *MessageDb, cacheDir string) *ImagePipeline {
 	os.Chmod(cacheDir, 0o700)
 	return &ImagePipeline{
 		db: db, CacheDir: cacheDir,
-		maxAge:       envFloat("CW_V3_IMAGE_CACHE_MAX_AGE", "600"),
-		resourceWait: envFloat("CW_V3_RESOURCE_WAIT", "8"),
+		maxAge:       pyrt.EnvFloat("CW_V3_IMAGE_CACHE_MAX_AGE", "600"),
+		resourceWait: pyrt.EnvFloat("CW_V3_RESOURCE_WAIT", "8"),
 		sleep:        func(s float64) { time.Sleep(time.Duration(s * float64(time.Second))) },
 	}
 }
 
 func (p *ImagePipeline) GC(force bool) {
-	t := now()
+	t := pyrt.Now()
 	p.mu.Lock()
 	if !force && t-p.lastGC < 300 {
 		p.mu.Unlock()
@@ -129,7 +133,7 @@ func (p *ImagePipeline) GC(force bool) {
 		}
 	}
 	if removed > 0 {
-		log(fmt.Sprintf("image-cache GC removed %d stale file(s)", removed))
+		pyrt.Log(fmt.Sprintf("image-cache GC removed %d stale file(s)", removed))
 	}
 }
 
@@ -140,9 +144,9 @@ func (p *ImagePipeline) Cleanup(path string) {
 }
 
 func (p *ImagePipeline) resourceToken(ev *Event) (string, error) {
-	deadline := monotonic() + p.resourceWait
+	deadline := pyrt.Monotonic() + p.resourceWait
 	attempt := 0
-	for monotonic() < deadline {
+	for pyrt.Monotonic() < deadline {
 		attempt++
 		packed, err := p.lookupPacked(ev)
 		if err != nil {
@@ -150,8 +154,8 @@ func (p *ImagePipeline) resourceToken(ev *Event) (string, error) {
 		}
 		if m := imageTokenRe.Find(packed); m != nil {
 			if attempt > 1 {
-				log(fmt.Sprintf("resource token became ready after %d attempt(s); group=%s local_id=%d",
-					attempt, repr(ev.ChatName), ev.LocalID))
+				pyrt.Log(fmt.Sprintf("resource token became ready after %d attempt(s); group=%s local_id=%d",
+					attempt, pyrt.Repr(ev.ChatName), ev.LocalID))
 			}
 			return strings.ToLower(string(m)), nil
 		}
@@ -165,7 +169,7 @@ func (p *ImagePipeline) lookupPacked(ev *Event) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -214,32 +218,32 @@ func (p *ImagePipeline) lookupPacked(ev *Event) ([]byte, error) {
 }
 
 func (p *ImagePipeline) resourcePaths(ev *Event, token string) (string, string) {
-	chatHash := md5hex(ev.ChatUsername)
+	chatHash := pyrt.Md5hex(ev.ChatUsername)
 	month := localStamp(float64(ev.Timestamp), "2006-01")
 	dir := filepath.Join(p.db.accountRootDir(), "msg", "attach", chatHash, month, "Img")
 	return filepath.Join(dir, token+".dat"), filepath.Join(dir, token+"_t.dat")
 }
 
-func isFile(path string) bool { return fileExists(path) }
+func isFile(path string) bool { return pyrt.FileExists(path) }
 
 func (p *ImagePipeline) datPath(ev *Event, token string) (string, error) {
 	original, thumbnail := p.resourcePaths(ev, token)
-	started := monotonic()
+	started := pyrt.Monotonic()
 	deadline := started + p.resourceWait
-	grace := minF(p.resourceWait, maxF(0, envFloat("CW_V3_ORIGINAL_GRACE", "1.5")))
-	for monotonic() < deadline {
+	grace := pyrt.MinF(p.resourceWait, pyrt.MaxF(0, pyrt.EnvFloat("CW_V3_ORIGINAL_GRACE", "1.5")))
+	for pyrt.Monotonic() < deadline {
 		if isFile(original) {
 			return original, nil
 		}
-		if isFile(thumbnail) && monotonic()-started >= grace {
-			log("image resource original pending; group=" + repr(ev.ChatName) +
+		if isFile(thumbnail) && pyrt.Monotonic()-started >= grace {
+			pyrt.Log("image resource original pending; group=" + pyrt.Repr(ev.ChatName) +
 				fmt.Sprintf(" local_id=%d using exact-token thumbnail fallback", ev.LocalID))
 			return thumbnail, nil
 		}
 		p.sleep(0.2)
 	}
 	if isFile(thumbnail) {
-		log("image resource original unavailable; group=" + repr(ev.ChatName) +
+		pyrt.Log("image resource original unavailable; group=" + pyrt.Repr(ev.ChatName) +
 			fmt.Sprintf(" local_id=%d using exact-token thumbnail fallback", ev.LocalID))
 		return thumbnail, nil
 	}
@@ -248,8 +252,8 @@ func (p *ImagePipeline) datPath(ev *Event, token string) (string, error) {
 
 func (p *ImagePipeline) waitForOriginalDat(ev *Event, token string, timeout float64) string {
 	original, _ := p.resourcePaths(ev, token)
-	deadline := monotonic() + maxF(0, timeout)
-	for monotonic() < deadline {
+	deadline := pyrt.Monotonic() + pyrt.MaxF(0, timeout)
+	for pyrt.Monotonic() < deadline {
 		if isFile(original) {
 			return original
 		}
@@ -310,9 +314,9 @@ func imageBytesAreTiny(data []byte) bool {
 	if !ok {
 		return false
 	}
-	minEdge := maxI(1, envInt("CW_V396_THUMB_MIN_LONG_EDGE", "160"))
-	minPixels := maxI(1, envInt("CW_V396_THUMB_MIN_PIXELS", "12000"))
-	return maxI(w, h) < minEdge || w*h < minPixels
+	minEdge := pyrt.MaxI(1, pyrt.EnvInt("CW_V396_THUMB_MIN_LONG_EDGE", "160"))
+	minPixels := pyrt.MaxI(1, pyrt.EnvInt("CW_V396_THUMB_MIN_PIXELS", "12000"))
+	return pyrt.MaxI(w, h) < minEdge || w*h < minPixels
 }
 
 func (p *ImagePipeline) VisionFileIsTiny(path string) bool {
@@ -403,7 +407,7 @@ func ffmpegJPEG(data []byte, inputKind string) ([]byte, error) {
 		args = append(args, "-f", "hevc")
 	}
 	args = append(args, "-i", "pipe:0", "-map_metadata", "-1", "-frames:v", "1", "-c:v", "mjpeg",
-		"-q:v", envStr("CW_V3_JPEG_QSCALE", "3"), "-f", "image2", "pipe:1")
+		"-q:v", pyrt.EnvStr("CW_V3_JPEG_QSCALE", "3"), "-f", "image2", "pipe:1")
 	cmd := exec.Command(ffmpeg, args...)
 	cmd.Stdin = bytes.NewReader(data)
 	var stdout, stderr bytes.Buffer
@@ -418,7 +422,7 @@ func ffmpegJPEG(data []byte, inputKind string) ([]byte, error) {
 	case <-time.After(30 * time.Second):
 		cmd.Process.Kill()
 		<-done
-		return nil, newErr("TimeoutExpired", "ffmpeg timed out")
+		return nil, pyrt.NewErr("TimeoutExpired", "ffmpeg timed out")
 	}
 	out := stdout.Bytes()
 	if err != nil || len(out) == 0 || !bytes.HasPrefix(out, []byte{0xff, 0xd8, 0xff}) {
@@ -432,7 +436,7 @@ func ffmpegJPEG(data []byte, inputKind string) ([]byte, error) {
 }
 
 func toVisionJPEG(decoded []byte, format string) ([]byte, string, error) {
-	limit := envInt("CW_V3_DIRECT_JPEG_MAX_BYTES", "1000000")
+	limit := pyrt.EnvInt("CW_V3_DIRECT_JPEG_MAX_BYTES", "1000000")
 	if format == "jpg" && len(decoded) <= limit {
 		return decoded, "direct-jpeg", nil
 	}
@@ -503,18 +507,18 @@ func (p *ImagePipeline) DecodeEvent(ev *Event, requireVisionQuality bool) (strin
 	}
 	if requireVisionQuality && variant == "thumbnail" && imageBytesAreTiny(img.vision) {
 		w, h, ok := imageVisionDimensions(img.vision)
-		waitCap := maxF(0, envFloat("CW_V396_TINY_THUMB_ORIGINAL_WAIT_SEC", "35"))
-		window := maxF(0, envFloat("CW_V396_ORIGINAL_ARRIVAL_WINDOW_SEC", "35"))
+		waitCap := pyrt.MaxF(0, pyrt.EnvFloat("CW_V396_TINY_THUMB_ORIGINAL_WAIT_SEC", "35"))
+		window := pyrt.MaxF(0, pyrt.EnvFloat("CW_V396_ORIGINAL_ARRIVAL_WINDOW_SEC", "35"))
 		messageTS := float64(ev.Timestamp)
 		age := 0.0
 		if messageTS > 0 {
-			age = maxF(0, now()-messageTS)
+			age = pyrt.MaxF(0, pyrt.Now()-messageTS)
 		}
 		wait := waitCap
 		if messageTS > 0 {
-			wait = minF(waitCap, maxF(0, window-age))
+			wait = pyrt.MinF(waitCap, pyrt.MaxF(0, window-age))
 		}
-		log("[v3.96-vision-quality] group=" + repr(ev.ChatName) +
+		pyrt.Log("[v3.96-vision-quality] group=" + pyrt.Repr(ev.ChatName) +
 			fmt.Sprintf(" local_id=%d thumbnail_dims=%s tiny=yes message_age=%.1fs wait_original=%.1fs",
 				ev.LocalID, dimsRepr(w, h, ok), age, wait))
 		original := p.waitForOriginalDat(ev, token, wait)
@@ -525,7 +529,7 @@ func (p *ImagePipeline) DecodeEvent(ev *Event, requireVisionQuality bool) (strin
 		if img, err = p.decodeDat(original); err != nil {
 			return "", err
 		}
-		log("[v3.96-vision-quality] group=" + repr(ev.ChatName) + fmt.Sprintf(" local_id=%d original_ready=yes upgraded=yes", ev.LocalID))
+		pyrt.Log("[v3.96-vision-quality] group=" + pyrt.Repr(ev.ChatName) + fmt.Sprintf(" local_id=%d original_ready=yes upgraded=yes", ev.LocalID))
 	}
 	// Each consumer owns its decoded Vision file; never share a path.
 	prefix := fmt.Sprintf("%s-%d-%s-", ev.ChatName, ev.LocalID, token)
@@ -541,8 +545,8 @@ func (p *ImagePipeline) DecodeEvent(ev *Event, requireVisionQuality bool) (strin
 	}
 	f.Close()
 	os.Chmod(out, 0o600)
-	ratio := float64(len(img.vision)) / float64(maxI(1, len(img.decoded)))
-	log("image ready group=" + repr(ev.ChatName) + fmt.Sprintf(" local_id=%d source_format=%s mode=%s vision_format=jpeg vision_mode=%s bytes=%d decoded_bytes=%d ratio=%.3f source=message_resource; resource_variant=%s; screenshot=no",
+	ratio := float64(len(img.vision)) / float64(pyrt.MaxI(1, len(img.decoded)))
+	pyrt.Log("image ready group=" + pyrt.Repr(ev.ChatName) + fmt.Sprintf(" local_id=%d source_format=%s mode=%s vision_format=jpeg vision_mode=%s bytes=%d decoded_bytes=%d ratio=%.3f source=message_resource; resource_variant=%s; screenshot=no",
 		ev.LocalID, img.format, img.mode, img.vmod, len(img.vision), len(img.decoded), ratio, variant))
 	return out, nil
 }

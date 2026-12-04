@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -76,13 +78,13 @@ func (o *OwnerSettings) nlContextText() string {
 				break
 			}
 		}
-		var cfg GroupCfg
+		var cfg pyrt.GroupCfg
 		if index > 0 {
 			cfg = o.groupAt(fmt.Sprint(index))
 		}
 		if cfg != nil {
-			cands := groupMemberCandidates(cfgString(cfg, "name"), cfg)
-			lines = append(lines, fmt.Sprintf("最近的成员候选（%d 群 %s，可用 #编号 指代）：", index, cfgString(cfg, "name")))
+			cands := groupMemberCandidates(pyrt.CfgString(cfg, "name"), cfg)
+			lines = append(lines, fmt.Sprintf("最近的成员候选（%d 群 %s，可用 #编号 指代）：", index, pyrt.CfgString(cfg, "name")))
 			for n, wxid := range sel.wxids {
 				if info, ok := cands[wxid]; ok {
 					lines = append(lines, fmt.Sprintf("#%d %s", n+1, osMemberName(info)))
@@ -143,7 +145,7 @@ func (o *OwnerSettings) naturalLanguage(raw string) error {
 	result, err := executeAuxiliary("settings_intent", prompt, true, "")
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
-			log("[v3.178-owner-nl] translated=no error=" + e.Kind + " changed=no")
+			pyrt.Log("[v3.178-owner-nl] translated=no error=" + e.Kind + " changed=no")
 			o.reply("暂时没能理解（模型不可用），请稍后再试或用标准命令（/设置 帮助）")
 			return nil
 		}
@@ -176,8 +178,8 @@ func (o *OwnerSettings) naturalLanguage(raw string) error {
 	if problem != "" {
 		valid = "no"
 	}
-	log("[v3.179-owner-nl] " + fmt.Sprintf("translated=yes commands=%d valid=%s ", len(lines), valid) +
-		fmt.Sprintf("members=%d read_only=%s", members, yesNo(readOnly)))
+	pyrt.Log("[v3.179-owner-nl] " + fmt.Sprintf("translated=yes commands=%d valid=%s ", len(lines), valid) +
+		fmt.Sprintf("members=%d read_only=%s", members, pyrt.YesNo(readOnly)))
 	if ambiguous {
 		return nil
 	}
@@ -190,7 +192,7 @@ func (o *OwnerSettings) naturalLanguage(raw string) error {
 		return nil
 	}
 	if len(items) == 0 {
-		o.reply(orStr(reply, "没理解要改什么，可以说得具体些，或发 /设置 帮助"))
+		o.reply(pyrt.OrStr(reply, "没理解要改什么，可以说得具体些，或发 /设置 帮助"))
 		return nil
 	}
 	if readOnly {
@@ -244,10 +246,10 @@ func (o *OwnerSettings) nlResolve(shapes []osShape) ([]osNLItem, string, bool) {
 				}
 				wxid, info = w, i
 			} else {
-				cands := groupMemberCandidates(cfgString(cfg, "name"), cfg)
+				cands := groupMemberCandidates(pyrt.CfgString(cfg, "name"), cfg)
 				hits := fuzzyMembers(memberFuzzyCands(cands), shape.member.value)
 				if len(hits) == 0 {
-					return nil, cfgString(cfg, "name") + " 里没找到像“" + shape.member.value + "”的成员", false
+					return nil, pyrt.CfgString(cfg, "name") + " 里没找到像“" + shape.member.value + "”的成员", false
 				}
 				if !(len(hits) == 1 || hits[0].Score-hits[1].Score >= OS_FUZZY_MARGIN) {
 					o.nlShowCandidates(cfg, shape.member.value, hits)
@@ -266,8 +268,8 @@ func (o *OwnerSettings) nlResolve(shapes []osShape) ([]osNLItem, string, bool) {
 	return items, "", false
 }
 
-func (o *OwnerSettings) nlShowCandidates(cfg GroupCfg, query string, hits []osFuzzyHit) {
-	shown := hits[:minI(5, len(hits))]
+func (o *OwnerSettings) nlShowCandidates(cfg pyrt.GroupCfg, query string, hits []osFuzzyHit) {
+	shown := hits[:pyrt.MinI(5, len(hits))]
 	var wx []string
 	for _, h := range shown {
 		wx = append(wx, h.Wxid)
@@ -275,8 +277,8 @@ func (o *OwnerSettings) nlShowCandidates(cfg GroupCfg, query string, hits []osFu
 	o.mu.Lock()
 	o.selection = &osSelection{identity: osIdentityOf(cfg), wxids: wx, created: o.clock()}
 	o.mu.Unlock()
-	cands := groupMemberCandidates(cfgString(cfg, "name"), cfg)
-	lines := []string{cfgString(cfg, "name") + " 里有几位像“" + query + "”，你指的是哪位？"}
+	cands := groupMemberCandidates(pyrt.CfgString(cfg, "name"), cfg)
+	lines := []string{pyrt.CfgString(cfg, "name") + " 里有几位像“" + query + "”，你指的是哪位？"}
 	for n, h := range shown {
 		lines = append(lines, fmt.Sprintf("#%d %s", n+1, osMemberLine(h.Wxid, cands[h.Wxid])))
 	}
@@ -327,7 +329,7 @@ func (o *OwnerSettings) runBatch(items []osNLItem) {
 			o.privateSelect([]string{item.privateWxid})
 		}
 		if err := osCatch(func() error { return o.dispatch(osTokens(item.line), item.line) }); err != nil {
-			log(fmt.Sprintf("[v3.179-owner-nl] step=%d failed=yes error=%s", n+1, errName(err)))
+			pyrt.Log(fmt.Sprintf("[v3.179-owner-nl] step=%d failed=yes error=%s", n+1, pyrt.ErrName(err)))
 			o.reply(fmt.Sprintf("第 %d 条执行失败：%s", n+1, item.display))
 		}
 		rest := items[n+1:]

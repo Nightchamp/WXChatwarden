@@ -4,6 +4,8 @@ package cw
 import (
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -25,7 +27,7 @@ func (o *OwnerSettings) setPending(id osIdentity, kind, summary string, preview 
 	replaced := o.pending != nil
 	o.pending = &osPending{identity: id, kind: kind, summary: summary, value: value, wxid: wxid, memoryID: memoryID, created: o.clock()}
 	o.mu.Unlock()
-	log("[v3.170-owner-settings] group=" + repr(id.Name) + " action=" + kind + " pending=yes")
+	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + kind + " pending=yes")
 	if o.nlAuto.Load() {
 		if !osNLManualKinds[kind] {
 			o.resolvePending(true)
@@ -39,7 +41,7 @@ func (o *OwnerSettings) setPending(id osIdentity, kind, summary string, preview 
 	}
 	lines = append(lines, "待确认："+summary)
 	if preview != nil {
-		lines = append(lines, "预览：\n"+orStr(pystr.Strip(*preview), "（空）"))
+		lines = append(lines, "预览：\n"+pyrt.OrStr(pystr.Strip(*preview), "（空）"))
 	}
 	lines = append(lines, "2分钟内回复“确认”执行，回复“取消”放弃")
 	o.reply(strings.Join(lines, "\n"))
@@ -56,7 +58,7 @@ func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 	}
 	id := p.identity
 	if !confirmed {
-		log("[v3.170-owner-settings] group=" + repr(id.Name) + " action=" + p.kind + " cancelled=yes changed=no")
+		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + p.kind + " cancelled=yes changed=no")
 		o.reply("已取消，配置没有改动")
 		return true
 	}
@@ -164,19 +166,19 @@ func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 			}
 			done = id.Name + "：群记忆已删除"
 		default:
-			return newErr("RuntimeError", "unknown pending kind")
+			return pyrt.NewErr("RuntimeError", "unknown pending kind")
 		}
 		return nil
 	})
 	if err != nil {
-		log("[v3.170-owner-settings] group=" + repr(id.Name) + " action=" + p.kind + " confirm_failed=yes error=" + errName(err) + " changed=no")
+		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + p.kind + " confirm_failed=yes error=" + pyrt.ErrName(err) + " changed=no")
 		o.reply("执行失败，配置没有改动")
 		return true
 	}
 	if stop {
 		return true
 	}
-	log("[v3.170-owner-settings] group=" + repr(id.Name) + " action=" + p.kind + " confirmed=yes changed=yes")
+	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + p.kind + " confirmed=yes changed=yes")
 	o.reply(done)
 	return true
 }

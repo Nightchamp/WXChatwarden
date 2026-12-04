@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -24,7 +26,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 			if !isRuntimeErr(err) || cfg["pending"] != true {
 				return err
 			}
-			log(fmt.Sprintf("[v3.38-pending-group] group=%s raw_backfill=skipped state=waiting reason=%s", repr(cfgString(cfg, "name")), errName(err)))
+			pyrt.Log(fmt.Sprintf("[v3.38-pending-group] group=%s raw_backfill=skipped state=waiting reason=%s", pyrt.Repr(pyrt.CfgString(cfg, "name")), pyrt.ErrName(err)))
 			continue
 		}
 		chat := resolved.ChatName
@@ -40,7 +42,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 				return err
 			}
 			if len(batch) == 0 {
-				return newErr("RuntimeError", "v3.17 raw history backfill stalled for %s at local_id=%d target=%d", repr(chat), cursor, target)
+				return pyrt.NewErr("RuntimeError", "v3.17 raw history backfill stalled for %s at local_id=%d target=%d", pyrt.Repr(chat), cursor, target)
 			}
 			events = append(events, batch...)
 			next := int64(0)
@@ -48,7 +50,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 				next = max(next, ev.LocalID)
 			}
 			if next <= cursor {
-				return newErr("RuntimeError", "v3.17 raw history backfill made no progress for %s at local_id=%d", repr(chat), cursor)
+				return pyrt.NewErr("RuntimeError", "v3.17 raw history backfill made no progress for %s at local_id=%d", pyrt.Repr(chat), cursor)
 			}
 			cursor = next
 		}
@@ -60,8 +62,8 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 			order = append(order, chat)
 		}
 		stats[chat] = st
-		log(fmt.Sprintf("[v3.17-user-memory] raw_backfill_group=yes group=%s scanned=%d remembered=%d users=%d max_local_id=%d",
-			repr(chat), st.Scanned, st.Remembered, st.Users, target))
+		pyrt.Log(fmt.Sprintf("[v3.17-user-memory] raw_backfill_group=yes group=%s scanned=%d remembered=%d users=%d max_local_id=%d",
+			pyrt.Repr(chat), st.Scanned, st.Remembered, st.Users, target))
 	}
 	if err := v317FinishRawWechatBackfill(stats); err != nil {
 		return err
@@ -72,7 +74,7 @@ func (r *Runtime) v317BackfillRawWechatHistory() error {
 		remembered += st.Remembered
 		users += st.Users
 	}
-	log(fmt.Sprintf("[v3.17-user-memory] raw_backfill_v2=yes groups=%d scanned=%d remembered=%d users_sum=%d source=raw-wechat-msg-tables",
+	pyrt.Log(fmt.Sprintf("[v3.17-user-memory] raw_backfill_v2=yes groups=%d scanned=%d remembered=%d users_sum=%d source=raw-wechat-msg-tables",
 		len(stats), scanned, remembered, users))
 	return nil
 }
@@ -82,9 +84,9 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 	if err != nil {
 		return 0, err
 	}
-	configured := map[string]GroupCfg{}
+	configured := map[string]pyrt.GroupCfg{}
 	for _, cfg := range r.groups {
-		if u := pystr.Strip(cfgString(cfg, "chat_username")); u != "" {
+		if u := pystr.Strip(pyrt.CfgString(cfg, "chat_username")); u != "" {
 			configured[u] = cfg
 		}
 	}
@@ -99,7 +101,7 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 		}
 		for u, cfg := range configured {
 			if _, ok := baseline[u]; !ok {
-				baseline[u] = pystr.Strip(cfgString(cfg, "name"))
+				baseline[u] = pystr.Strip(pyrt.CfgString(cfg, "name"))
 			}
 		}
 		if _, err := r.state.RememberChatrooms(baseline); err != nil {
@@ -108,7 +110,7 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 		if err := r.state.MarkAutoGroupRegistryInitialized(); err != nil {
 			return 0, err
 		}
-		log(fmt.Sprintf("[v3.127-auto-group-register] state=baseline reason=%s joined=%d configured=%d remembered=%d auto_registered=0",
+		pyrt.Log(fmt.Sprintf("[v3.127-auto-group-register] state=baseline reason=%s joined=%d configured=%d remembered=%d auto_registered=0",
 			reason, len(joined), len(configured), len(baseline)))
 		return 0, nil
 	}
@@ -119,7 +121,7 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 	configuredSeen := map[string]string{}
 	for u, cfg := range configured {
 		if _, ok := seen[u]; !ok {
-			configuredSeen[u] = pystr.Strip(cfgString(cfg, "name"))
+			configuredSeen[u] = pystr.Strip(pyrt.CfgString(cfg, "name"))
 		}
 	}
 	if len(configuredSeen) > 0 {
@@ -131,7 +133,7 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 		}
 	}
 	created := 0
-	for _, u := range sortedKeys(joined) {
+	for _, u := range pyrt.SortedKeys(joined) {
 		if _, ok := seen[u]; ok {
 			continue
 		}
@@ -140,13 +142,13 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 		}
 		display := pystr.Strip(joined[u])
 		if display == "" {
-			log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s state=waiting-title reason=%s", repr(u), reason))
+			pyrt.Log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s state=waiting-title reason=%s", pyrt.Repr(u), reason))
 			continue
 		}
 		res, err := autoRegisterGroupConfig(u, display)
 		if err != nil {
-			log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s state=register-error reason=%s error=%s: %s",
-				repr(u), repr(display), reason, errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s state=register-error reason=%s error=%s: %s",
+				pyrt.Repr(u), pyrt.Repr(display), reason, pyrt.ErrName(err), err.Error()))
 			continue
 		}
 		if _, err := r.state.RememberChatrooms(map[string]string{u: display}); err != nil {
@@ -155,10 +157,10 @@ func (r *Runtime) autoRegisterGroups(snap *Snapshot, reason string) (int, error)
 		seen[u] = display
 		if res.Created {
 			created++
-			log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s logical_name=%s state=registered reason=%s pending=yes",
-				repr(u), repr(display), repr(cfgString(res.Group, "name")), reason))
+			pyrt.Log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s logical_name=%s state=registered reason=%s pending=yes",
+				pyrt.Repr(u), pyrt.Repr(display), pyrt.Repr(pyrt.CfgString(res.Group, "name")), reason))
 		} else {
-			log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s state=already-configured", repr(u), repr(display)))
+			pyrt.Log(fmt.Sprintf("[v3.127-auto-group-register] chatroom=%s title=%s state=already-configured", pyrt.Repr(u), pyrt.Repr(display)))
 		}
 	}
 	return created, nil
@@ -183,7 +185,7 @@ func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *ResolvedGroup, s
 			}
 		}
 		if len(eligible) == 0 {
-			return newErr("RuntimeError", "history-only backfill made no progress for %s at local_id=%d target=%d", repr(resolved.ChatName), cursor, target)
+			return pyrt.NewErr("RuntimeError", "history-only backfill made no progress for %s at local_id=%d target=%d", pyrt.Repr(resolved.ChatName), cursor, target)
 		}
 		st, err := backfillGroupHistoryEvents(resolved.ChatName, resolved.ChatUsername, eligible)
 		if err != nil {
@@ -198,13 +200,13 @@ func (r *Runtime) backfillGroupHistory(e *groupEntry, resolved *ResolvedGroup, s
 			next = max(next, ev.LocalID)
 		}
 		if next <= cursor {
-			return newErr("RuntimeError", "history-only backfill cursor did not advance for %s at local_id=%d", repr(resolved.ChatName), cursor)
+			return pyrt.NewErr("RuntimeError", "history-only backfill cursor did not advance for %s at local_id=%d", pyrt.Repr(resolved.ChatName), cursor)
 		}
 		cursor = next
 	}
-	log(fmt.Sprintf("[v3.95-history-only-backfill] group=%s from=%d to=%d scanned=%d inserted=%d duplicates=%d bot_skipped=%d "+
+	pyrt.Log(fmt.Sprintf("[v3.95-history-only-backfill] group=%s from=%d to=%d scanned=%d inserted=%d duplicates=%d bot_skipped=%d "+
 		"route=no replay=no vision=no reach=no imagegen=no proactive=no",
-		repr(resolved.ChatName), start, target, res.Scanned, res.Inserted, res.Duplicates, res.BotSkipped))
+		pyrt.Repr(resolved.ChatName), start, target, res.Scanned, res.Inserted, res.Duplicates, res.BotSkipped))
 	return nil
 }
 
@@ -229,8 +231,8 @@ func (r *Runtime) filterHistoryOnlyEvents(resolved *ResolvedGroup, events []*Eve
 			filtered = append(filtered, ev)
 		}
 	}
-	log(fmt.Sprintf("[v3.95-history-only-backfill] group=%s live_dispatch_suppressed=%d reason=already-history-only",
-		repr(resolved.ChatName), len(events)-len(filtered)))
+	pyrt.Log(fmt.Sprintf("[v3.95-history-only-backfill] group=%s live_dispatch_suppressed=%d reason=already-history-only",
+		pyrt.Repr(resolved.ChatName), len(events)-len(filtered)))
 	return filtered, nil
 }
 
@@ -241,7 +243,7 @@ type entryOpts struct {
 	skipReady      bool
 }
 
-func (r *Runtime) newEntry(cfg GroupCfg, snap *Snapshot, reason string, opt entryOpts) (*groupEntry, error) {
+func (r *Runtime) newEntry(cfg pyrt.GroupCfg, snap *Snapshot, reason string, opt entryOpts) (*groupEntry, error) {
 	resolved, err := r.db.ResolveGroup(cfg, snap)
 	if err != nil {
 		return nil, err
@@ -261,21 +263,21 @@ func (r *Runtime) newEntry(cfg GroupCfg, snap *Snapshot, reason string, opt entr
 	if v, ok := snap.Names[resolved.ChatUsername]; ok {
 		title = v
 	}
-	updateGroupUITitle(resolved.ChatName, pystr.Strip(orStr(title, resolved.ChatName)))
+	updateGroupUITitle(resolved.ChatName, pystr.Strip(pyrt.OrStr(title, resolved.ChatName)))
 	if !opt.skipCheckpoint {
 		if err := r.state.SetCheckpoint(resolved.ChatName, resolved.ChatUsername, resolved.TableName, cursor); err != nil {
 			return nil, err
 		}
 	}
 	if !opt.skipReady {
-		log(fmt.Sprintf("group=%s ready reason=%s; chatroom=%s; table=%s; checkpoint_local_id=%d",
-			repr(resolved.ChatName), reason, repr(resolved.ChatUsername), repr(resolved.TableName), cursor))
+		pyrt.Log(fmt.Sprintf("group=%s ready reason=%s; chatroom=%s; table=%s; checkpoint_local_id=%d",
+			pyrt.Repr(resolved.ChatName), reason, pyrt.Repr(resolved.ChatUsername), pyrt.Repr(resolved.TableName), cursor))
 	}
 	return &groupEntry{resolved: resolved, cursor: cursor, worker: worker}, nil
 }
 
-func (r *Runtime) startupEntry(cfg GroupCfg, snap *Snapshot) (*groupEntry, error) {
-	chat := cfgString(cfg, "name")
+func (r *Runtime) startupEntry(cfg pyrt.GroupCfg, snap *Snapshot) (*groupEntry, error) {
+	chat := pyrt.CfgString(cfg, "name")
 	if groupMuted(chat) {
 		e, err := r.newEntry(cfg, snap, "startup-muted-baseline", entryOpts{})
 		if err != nil {
@@ -306,7 +308,7 @@ func (r *Runtime) startupEntry(cfg GroupCfg, snap *Snapshot) (*groupEntry, error
 		if !same {
 			why = "identity-change"
 		}
-		log(fmt.Sprintf("[v3.139-cold-start-backfill] group=%s recovered=no reason=%s checkpoint=%d target=%d", repr(chat), why, previous, target))
+		pyrt.Log(fmt.Sprintf("[v3.139-cold-start-backfill] group=%s recovered=no reason=%s checkpoint=%d target=%d", pyrt.Repr(chat), why, previous, target))
 		return r.newEntry(cfg, snap, "startup-baseline", entryOpts{})
 	}
 	e, err := r.newEntry(cfg, snap, "startup-recovery", entryOpts{cursorOverride: &previous, skipCheckpoint: true, skipReady: true})
@@ -324,39 +326,39 @@ func (r *Runtime) startupEntry(cfg GroupCfg, snap *Snapshot) (*groupEntry, error
 	if err := r.state.SetCheckpoint(chat, resolved.ChatUsername, resolved.TableName, target); err != nil {
 		return nil, err
 	}
-	log(fmt.Sprintf("[v3.139-cold-start-backfill] group=%s recovered=yes from=%d to=%d route=no replay=no", repr(chat), previous, target))
-	log(fmt.Sprintf("group=%s ready reason=startup-recovered; chatroom=%s; table=%s; checkpoint_local_id=%d",
-		repr(chat), repr(resolved.ChatUsername), repr(resolved.TableName), target))
+	pyrt.Log(fmt.Sprintf("[v3.139-cold-start-backfill] group=%s recovered=yes from=%d to=%d route=no replay=no", pyrt.Repr(chat), previous, target))
+	pyrt.Log(fmt.Sprintf("group=%s ready reason=startup-recovered; chatroom=%s; table=%s; checkpoint_local_id=%d",
+		pyrt.Repr(chat), pyrt.Repr(resolved.ChatUsername), pyrt.Repr(resolved.TableName), target))
 	return e, nil
 }
 
 func (r *Runtime) logStartupReadiness() {
 	ready := 0
 	for _, cfg := range r.groups {
-		chat := cfgString(cfg, "name")
+		chat := pyrt.CfgString(cfg, "name")
 		e := r.entry(chat)
 		if e == nil {
 			status := "missing"
 			if r.waitingPending[chat] {
 				status = "waiting-pending"
 			}
-			log(fmt.Sprintf("[v3.139-startup-ready] group=%s status=%s", repr(chat), status))
+			pyrt.Log(fmt.Sprintf("[v3.139-startup-ready] group=%s status=%s", pyrt.Repr(chat), status))
 			continue
 		}
 		ready++
-		log(fmt.Sprintf("[v3.139-startup-ready] group=%s status=ready chatroom=%s table=%s checkpoint_local_id=%d",
-			repr(chat), repr(e.resolved.ChatUsername), repr(e.resolved.TableName), e.cursor))
+		pyrt.Log(fmt.Sprintf("[v3.139-startup-ready] group=%s status=ready chatroom=%s table=%s checkpoint_local_id=%d",
+			pyrt.Repr(chat), pyrt.Repr(e.resolved.ChatUsername), pyrt.Repr(e.resolved.TableName), e.cursor))
 	}
-	log(fmt.Sprintf("[v3.139-startup-ready] summary ready=%d configured=%d waiting_pending=%d complete=%s",
-		ready, len(r.groups), len(r.waitingPending), yesNo(ready == len(r.groups))))
+	pyrt.Log(fmt.Sprintf("[v3.139-startup-ready] summary ready=%d configured=%d waiting_pending=%d complete=%s",
+		ready, len(r.groups), len(r.waitingPending), pyrt.YesNo(ready == len(r.groups))))
 }
 
 // syncGroups is Runtime.sync_groups.
 func (r *Runtime) syncGroups(snap *Snapshot, reason string, rebaseline bool) error {
-	wanted := map[string]GroupCfg{}
+	wanted := map[string]pyrt.GroupCfg{}
 	var wantedOrder []string
 	for _, cfg := range r.groups {
-		name := cfgString(cfg, "name")
+		name := pyrt.CfgString(cfg, "name")
 		if _, ok := wanted[name]; !ok {
 			wantedOrder = append(wantedOrder, name)
 		}
@@ -377,7 +379,7 @@ func (r *Runtime) syncGroups(snap *Snapshot, reason string, rebaseline bool) err
 		if err := r.state.DeleteGroup(name); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("group=%s removed from v3 runtime", repr(name)))
+		pyrt.Log(fmt.Sprintf("group=%s removed from v3 runtime", pyrt.Repr(name)))
 	}
 	for _, name := range wantedOrder {
 		cfg := wanted[name]
@@ -389,7 +391,7 @@ func (r *Runtime) syncGroups(snap *Snapshot, reason string, rebaseline bool) err
 						return err
 					}
 					r.waitingPending[name] = true
-					log(fmt.Sprintf("[v3.38-pending-group] group=%s state=waiting runtime_healthy=yes reason=%s", repr(name), errName(err)))
+					pyrt.Log(fmt.Sprintf("[v3.38-pending-group] group=%s state=waiting runtime_healthy=yes reason=%s", pyrt.Repr(name), pyrt.ErrName(err)))
 					continue
 				}
 			}
@@ -438,7 +440,7 @@ func (r *Runtime) syncGroups(snap *Snapshot, reason string, rebaseline bool) err
 			if err := r.state.SetCheckpoint(name, resolved.ChatUsername, resolved.TableName, cursor); err != nil {
 				return err
 			}
-			log(fmt.Sprintf("group=%s re-baselined safely; checkpoint_local_id=%d", repr(name), cursor))
+			pyrt.Log(fmt.Sprintf("group=%s re-baselined safely; checkpoint_local_id=%d", pyrt.Repr(name), cursor))
 		}
 	}
 	return nil
@@ -454,14 +456,14 @@ func (r *Runtime) syncPendingGroups(snap *Snapshot, reason string) (int, error) 
 	if len(r.waitingPending) == 0 {
 		return 0, nil
 	}
-	pendingByName := map[string]GroupCfg{}
+	pendingByName := map[string]pyrt.GroupCfg{}
 	for _, cfg := range r.groups {
 		if cfg["pending"] == true {
-			pendingByName[cfgString(cfg, "name")] = cfg
+			pendingByName[pyrt.CfgString(cfg, "name")] = cfg
 		}
 	}
 	activated := 0
-	for _, name := range sortedKeys(r.waitingPending) {
+	for _, name := range pyrt.SortedKeys(r.waitingPending) {
 		cfg, ok := pendingByName[name]
 		if !ok || r.entry(name) != nil {
 			delete(r.waitingPending, name)
@@ -472,7 +474,7 @@ func (r *Runtime) syncPendingGroups(snap *Snapshot, reason string) (int, error) 
 			if !isRuntimeErr(err) {
 				return activated, err
 			}
-			t := monotonic()
+			t := pyrt.Monotonic()
 			if tableMissing(err) {
 				if t < r.tableRefreshAfter[name] {
 					continue
@@ -497,7 +499,7 @@ func (r *Runtime) syncPendingGroups(snap *Snapshot, reason string) (int, error) 
 					interval = 5.0
 				}
 				r.nameRefreshAfter[name] = t + interval
-				r.nameRefreshInterval[name] = minF(60.0, maxF(5.0, interval*2.0))
+				r.nameRefreshInterval[name] = pyrt.MinF(60.0, pyrt.MaxF(5.0, interval*2.0))
 				candidate, err = r.db.Snapshot(true, nil, false, false)
 				if err != nil {
 					return activated, err
@@ -533,8 +535,8 @@ func (r *Runtime) syncPendingGroups(snap *Snapshot, reason string) (int, error) 
 		delete(r.nameRefreshAfter, name)
 		delete(r.nameRefreshInterval, name)
 		activated++
-		log(fmt.Sprintf("[v3.38-pending-group] group=%s state=bound chatroom=%s checkpoint_local_id=%d latest_message_replay=yes older_history_replay=no",
-			repr(name), repr(e.resolved.ChatUsername), e.cursor))
+		pyrt.Log(fmt.Sprintf("[v3.38-pending-group] group=%s state=bound chatroom=%s checkpoint_local_id=%d latest_message_replay=yes older_history_replay=no",
+			pyrt.Repr(name), pyrt.Repr(e.resolved.ChatUsername), e.cursor))
 	}
 	return activated, nil
 }

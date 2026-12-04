@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 // ------------------------------------------------------------ v3.9.2 state
 
 func (w *GroupWorker) v392Conn(fn func(ctx context.Context, c *sql.Conn) error) error {
-	db, err := openSQLiteBusy(w.proactive.stateDB, 20000)
+	db, err := pyrt.OpenSQLiteBusy(w.proactive.stateDB, 20000)
 	if err != nil {
 		return err
 	}
@@ -75,7 +77,7 @@ func (w *GroupWorker) v392InitStateDB() error {
 				rows.Close()
 				return err
 			}
-			if pyStr(bodyStr(vals[1])) == "last_proactive_sent_at" {
+			if pyrt.PyStr(bodyStr(vals[1])) == "last_proactive_sent_at" {
 				has = true
 			}
 		}
@@ -105,7 +107,7 @@ func (w *GroupWorker) v392NoteAnyBotSend(sentAt float64) error {
 		return nil
 	}
 	if sentAt == 0 {
-		sentAt = now()
+		sentAt = pyrt.Now()
 	}
 	today := v392DayKey(sentAt)
 	return w.v392Conn(func(ctx context.Context, c *sql.Conn) error {
@@ -125,7 +127,7 @@ func (w *GroupWorker) v392NoteAnyBotSend(sentAt float64) error {
 }
 
 // v39NoteBotSent resets the proactive cooldown after any confirmed send.
-func (w *GroupWorker) v39NoteBotSent() { w.v39NoteBotSentAt(monotonic(), 0, true) }
+func (w *GroupWorker) v39NoteBotSent() { w.v39NoteBotSentAt(pyrt.Monotonic(), 0, true) }
 
 func (w *GroupWorker) v39NoteBotSentAt(sentMono, sentAt float64, persist bool) {
 	p := &w.proactive
@@ -136,7 +138,7 @@ func (w *GroupWorker) v39NoteBotSentAt(sentMono, sentAt float64, persist bool) {
 		return
 	}
 	if err := w.v392NoteAnyBotSend(sentAt); err != nil {
-		log(fmt.Sprintf("[v3.78-proactive-cooldown] group=%s any_bot_send_persist_failed=yes error=%s: %s", repr(w.chatName), errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.78-proactive-cooldown] group=%s any_bot_send_persist_failed=yes error=%s: %s", pyrt.Repr(w.chatName), pyrt.ErrName(err), err.Error()))
 	}
 }
 
@@ -170,7 +172,7 @@ type v392State struct {
 
 func (w *GroupWorker) v392ReadState() (*v392State, error) {
 	if !w.proactive.stateReady {
-		return nil, newErr("RuntimeError", "proactive state DB unavailable")
+		return nil, pyrt.NewErr("RuntimeError", "proactive state DB unavailable")
 	}
 	var row *v392Row
 	latest := 0.0
@@ -190,7 +192,7 @@ func (w *GroupWorker) v392ReadState() (*v392State, error) {
 	if err != nil {
 		return nil, err
 	}
-	today := v392DayKey(now())
+	today := v392DayKey(pyrt.Now())
 	if row == nil {
 		return &v392State{dayKey: today, lastSentAt: latest}, nil
 	}
@@ -215,10 +217,10 @@ func (w *GroupWorker) v392SendGate(nowMono float64) (bool, string, gateMeta, err
 	lastBot, lastPro := p.lastBotSentMono, p.lastProactiveSentMono
 	p.sentMu.Unlock()
 	if lastBot > 0 && nowMono-lastBot < p.anyBotCooldown {
-		return false, "bot-cooldown", gateMeta{botGap: maxF(0, nowMono-lastBot)}, nil
+		return false, "bot-cooldown", gateMeta{botGap: pyrt.MaxF(0, nowMono-lastBot)}, nil
 	}
 	if lastPro > 0 && nowMono-lastPro < p.sendCooldown {
-		return false, "send-cooldown", gateMeta{proactiveGap: maxF(0, nowMono-lastPro)}, nil
+		return false, "send-cooldown", gateMeta{proactiveGap: pyrt.MaxF(0, nowMono-lastPro)}, nil
 	}
 	st, err := w.v392ReadState()
 	if err != nil {
@@ -226,13 +228,13 @@ func (w *GroupWorker) v392SendGate(nowMono float64) (bool, string, gateMeta, err
 	}
 	meta := gateMeta{sendCount: st.sendCount}
 	if st.lastSentAt != 0 {
-		if gap := maxF(0, now()-st.lastSentAt); gap < p.anyBotCooldown {
+		if gap := pyrt.MaxF(0, pyrt.Now()-st.lastSentAt); gap < p.anyBotCooldown {
 			meta.botGap = gap
 			return false, "bot-cooldown", meta, nil
 		}
 	}
 	if st.lastProactive != 0 {
-		if gap := maxF(0, now()-st.lastProactive); gap < p.sendCooldown {
+		if gap := pyrt.MaxF(0, pyrt.Now()-st.lastProactive); gap < p.sendCooldown {
 			meta.proactiveGap = gap
 			return false, "send-cooldown", meta, nil
 		}
@@ -252,7 +254,7 @@ type v392Reservation struct {
 
 func (w *GroupWorker) v392ReserveSend() (*v392Reservation, string, error) {
 	p := &w.proactive
-	nowEpoch := now()
+	nowEpoch := pyrt.Now()
 	today := v392DayKey(nowEpoch)
 	var res *v392Reservation
 	reason := ""
@@ -304,23 +306,23 @@ func (w *GroupWorker) v392ReserveSend() (*v392Reservation, string, error) {
 
 func (w *GroupWorker) v392ConfirmSend(res *v392Reservation, sentAt float64) error {
 	if res == nil {
-		return newErr("RuntimeError", "proactive send confirmation requires reservation")
+		return pyrt.NewErr("RuntimeError", "proactive send confirmation requires reservation")
 	}
 	if sentAt == 0 {
-		sentAt = now()
+		sentAt = pyrt.Now()
 	}
 	return w.v392Tx(func(ctx context.Context, c *sql.Conn) (bool, error) {
 		var day sql.NullString
 		var count sql.NullInt64
 		err := c.QueryRowContext(ctx, "SELECT day_key, send_count FROM v392_proactive_state WHERE chat_name=?", w.chatName).Scan(&day, &count)
 		if err == sql.ErrNoRows {
-			return false, newErr("RuntimeError", "proactive send reservation disappeared before confirmation")
+			return false, pyrt.NewErr("RuntimeError", "proactive send reservation disappeared before confirmation")
 		}
 		if err != nil {
 			return false, err
 		}
 		if day.String != res.dayKey || count.Int64 != res.sendCount {
-			return false, newErr("RuntimeError", "proactive send reservation changed before confirmation")
+			return false, pyrt.NewErr("RuntimeError", "proactive send reservation changed before confirmation")
 		}
 		_, err = c.ExecContext(ctx, "UPDATE v392_proactive_state SET last_sent_at=?, last_proactive_sent_at=?, updated_at=? WHERE chat_name=?",
 			sentAt, sentAt, sentAt, w.chatName)
@@ -351,7 +353,7 @@ func (w *GroupWorker) v392RollbackReservation(res *v392Reservation) error {
 		} else {
 			pr := res.previous
 			_, err = c.ExecContext(ctx, "UPDATE v392_proactive_state SET day_key=?, send_count=?, last_sent_at=?, last_proactive_sent_at=?, updated_at=? WHERE chat_name=?",
-				pr.dayKey, pr.sendCount, pr.lastSent, pr.lastProactiveSent, now(), w.chatName)
+				pr.dayKey, pr.sendCount, pr.lastSent, pr.lastProactiveSent, pyrt.Now(), w.chatName)
 		}
 		return err == nil, err
 	})

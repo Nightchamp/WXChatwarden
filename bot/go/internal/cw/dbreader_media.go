@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -17,7 +19,7 @@ func (e *ErrVoiceMediaNotFound) Error() string  { return e.msg }
 func (e *ErrVoiceMediaNotFound) PyName() string { return "VoiceMediaNotFound" }
 
 // EventByLocalID is MessageDb.event_by_local_id.
-func (db *MessageDb) EventByLocalID(cfg GroupCfg, localID int64, snap *Snapshot) (*Event, error) {
+func (db *MessageDb) EventByLocalID(cfg pyrt.GroupCfg, localID int64, snap *Snapshot) (*Event, error) {
 	if snap == nil {
 		s, err := db.Snapshot(true, nil, false, false)
 		if err != nil {
@@ -34,7 +36,7 @@ func (db *MessageDb) EventByLocalID(cfg GroupCfg, localID int64, snap *Snapshot)
 		if !m.Tables[table] {
 			continue
 		}
-		conn, err := openSQLite(m.path())
+		conn, err := pyrt.OpenSQLite(m.path())
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +73,7 @@ func (db *MessageDb) EventByLocalID(cfg GroupCfg, localID int64, snap *Snapshot)
 			MentionedWxids: v313MentionsFromSource(r.source, r.sourceCT),
 		}, nil
 	}
-	return nil, newErr("RuntimeError", "group=%s local_id=%d not found", repr(cfgString(cfg, "name")), localID)
+	return nil, pyrt.NewErr("RuntimeError", "group=%s local_id=%d not found", pyrt.Repr(pyrt.CfgString(cfg, "name")), localID)
 }
 
 // ResourceKey is MessageDb.resource_key.
@@ -87,7 +89,7 @@ func (db *MessageDb) ResourceKey() (string, error) {
 		db.keysMu.Lock()
 		db.resourceKeyCache = key
 		db.keysMu.Unlock()
-		log("message_resource.db located")
+		pyrt.Log("message_resource.db located")
 		return key, nil
 	}
 	return "", errors.New("message_resource.db not found")
@@ -108,7 +110,7 @@ func (db *MessageDb) VoiceKeys() []string {
 	db.voiceKeysLoaded = true
 	db.keysMu.Unlock()
 	if len(keys) > 0 {
-		log(fmt.Sprintf("voice media store ready; shards=%d", len(keys)))
+		pyrt.Log(fmt.Sprintf("voice media store ready; shards=%d", len(keys)))
 	}
 	return append([]string(nil), keys...)
 }
@@ -117,11 +119,11 @@ func (db *MessageDb) VoiceKeys() []string {
 func (db *MessageDb) VoiceDataForEvent(ev *Event) ([]byte, error) {
 	base, _ := splitLocalType(ev.LocalType)
 	if base != 34 {
-		return nil, newErr("ValueError", "event is not a voice message")
+		return nil, pyrt.NewErr("ValueError", "event is not a voice message")
 	}
 	chatUsername := pystr.Strip(ev.ChatUsername)
 	if chatUsername == "" || ev.LocalID <= 0 {
-		return nil, newErr("ValueError", "voice identity is incomplete")
+		return nil, pyrt.NewErr("ValueError", "voice identity is incomplete")
 	}
 	keys := db.VoiceKeys()
 	if len(keys) == 0 {
@@ -133,7 +135,7 @@ func (db *MessageDb) VoiceDataForEvent(ev *Event) ([]byte, error) {
 			continue
 		}
 		payload, found, err := func() ([]byte, bool, error) {
-			conn, err := openSQLite(path)
+			conn, err := pyrt.OpenSQLite(path)
 			if err != nil {
 				return nil, false, err
 			}
@@ -191,7 +193,7 @@ func (db *MessageDb) VoiceDataForEvent(ev *Event) ([]byte, error) {
 		}
 		return payload, nil
 	}
-	return nil, &ErrVoiceMediaNotFound{msg: fmt.Sprintf("voice media not found for chat=%s local_id=%d", repr(chatUsername), ev.LocalID)}
+	return nil, &ErrVoiceMediaNotFound{msg: fmt.Sprintf("voice media not found for chat=%s local_id=%d", pyrt.Repr(chatUsername), ev.LocalID)}
 }
 
 // ResourceDBPath is MessageDb.resource_db_path.

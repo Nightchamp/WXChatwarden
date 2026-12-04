@@ -13,6 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 const (
@@ -26,7 +30,7 @@ var VOICE_MEDIA_RETRY_DELAYS = []float64{0.5, 1.0, 1.5, 2.0, 3.0}
 // silkDecode is replaceable in tests; it returns 16-bit mono PCM.
 var silkDecode = func(silk []byte, sampleRate int) ([]byte, error) {
 	var out string
-	err := bridgeCall("silk.decode", map[string]any{
+	err := pybridge.Call("silk.decode", map[string]any{
 		"data": base64.StdEncoding.EncodeToString(silk), "sample_rate": sampleRate,
 	}, 2*time.Minute, &out)
 	if err != nil {
@@ -57,7 +61,7 @@ func NewVoicePipeline(db *MessageDb, cacheDir string) *VoicePipeline {
 }
 
 func (v *VoicePipeline) GC(force bool) {
-	t := now()
+	t := pyrt.Now()
 	v.mu.Lock()
 	if !force && t-v.lastGC < 300 {
 		v.mu.Unlock()
@@ -95,7 +99,7 @@ func (v *VoicePipeline) voiceDataWithRetry(ev *Event) ([]byte, error) {
 		var nf *ErrVoiceMediaNotFound
 		if errors.As(err, &nf) {
 			if attempt > len(VOICE_MEDIA_RETRY_DELAYS) {
-				log(fmt.Sprintf("[v3.183-voice-media] local_id=%d found=no attempts=%d waited=%.1fs", ev.LocalID, attempt, waited))
+				pyrt.Log(fmt.Sprintf("[v3.183-voice-media] local_id=%d found=no attempts=%d waited=%.1fs", ev.LocalID, attempt, waited))
 				return nil, err
 			}
 			delay := VOICE_MEDIA_RETRY_DELAYS[attempt-1]
@@ -107,7 +111,7 @@ func (v *VoicePipeline) voiceDataWithRetry(ev *Event) ([]byte, error) {
 			return nil, err
 		}
 		if attempt > 1 {
-			log(fmt.Sprintf("[v3.183-voice-media] local_id=%d found=yes attempts=%d waited=%.1fs", ev.LocalID, attempt, waited))
+			pyrt.Log(fmt.Sprintf("[v3.183-voice-media] local_id=%d found=yes attempts=%d waited=%.1fs", ev.LocalID, attempt, waited))
 		}
 		return silk, nil
 	}
@@ -143,7 +147,7 @@ func (v *VoicePipeline) DecodeEvent(ev *Event) (string, error) {
 	if len(silk) == 0 || len(silk) > VOICE_MAX_SILK_BYTES {
 		return "", errors.New("invalid voice media payload")
 	}
-	headEnd := minI(16, len(silk))
+	headEnd := pyrt.MinI(16, len(silk))
 	if !bytes.Contains(silk[:headEnd], []byte("#!SILK_V3")) {
 		return "", errors.New("unsupported WeChat voice codec")
 	}
@@ -154,7 +158,7 @@ func (v *VoicePipeline) DecodeEvent(ev *Event) (string, error) {
 	if len(pcm) == 0 || len(pcm)%2 != 0 || len(pcm) > VOICE_MAX_PCM_BYTES {
 		return "", errors.New("decoded voice PCM outside budget")
 	}
-	chatHash := sha256hex(ev.ChatUsername)[:12]
+	chatHash := pyrt.Sha256hex(ev.ChatUsername)[:12]
 	final := filepath.Join(v.CacheDir, fmt.Sprintf("%s-%d-%d.wav", chatHash, ev.LocalID, ev.ServerID))
 	f, err := os.CreateTemp(v.CacheDir, ".voice-next-*.wav")
 	if err != nil {
@@ -171,7 +175,7 @@ func (v *VoicePipeline) DecodeEvent(ev *Event) (string, error) {
 	if err := os.Rename(stage, final); err != nil {
 		return "", err
 	}
-	log(fmt.Sprintf("[v3.135-voice-media] local_id=%d silk_bytes=%d pcm_bytes=%d duration=%.2fs codec=silk-to-pcm asr=no",
+	pyrt.Log(fmt.Sprintf("[v3.135-voice-media] local_id=%d silk_bytes=%d pcm_bytes=%d duration=%.2fs codec=silk-to-pcm asr=no",
 		ev.LocalID, len(silk), len(pcm), float64(len(pcm))/float64(VOICE_SAMPLE_RATE*2)))
 	return final, nil
 }

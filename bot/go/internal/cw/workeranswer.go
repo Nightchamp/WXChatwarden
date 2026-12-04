@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -41,8 +43,8 @@ type answerTurn struct {
 // answer is GroupWorker._answer; ref may be nil. Python runs it as one
 // long method; here each stage returns done=true where Python returned.
 func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
-	t := &answerTurn{ev: ev, name: repr(w.chatName), sender: ev.SenderUsername, ref: ref}
-	t.display = orStr(ev.SenderDisplay, orStr(t.sender, "未识别群成员"))
+	t := &answerTurn{ev: ev, name: pyrt.Repr(w.chatName), sender: ev.SenderUsername, ref: ref}
+	t.display = pyrt.OrStr(ev.SenderDisplay, pyrt.OrStr(t.sender, "未识别群成员"))
 	t.legacy = w.legacySender(t.sender, t.display)
 	if ref != nil {
 		t.imagePath, t.imageError = ref.Path, ref.Error
@@ -74,7 +76,7 @@ func (w *GroupWorker) answerImageFailed(t *answerTurn) (bool, error) {
 	if t.ref != nil && t.ref.LocalID != 0 {
 		w.v396NoteVisionSource(t.ev, t.ref.LocalID, "decode-failed", "")
 	}
-	log(fmt.Sprintf("group=%s local_id=%d paired image unavailable; generation suppressed", t.name, t.ev.LocalID))
+	pyrt.Log(fmt.Sprintf("group=%s local_id=%d paired image unavailable; generation suppressed", t.name, t.ev.LocalID))
 	return true, w.sendFixed("这张图的本地原图暂时解析失败，我现在看不到图片内容。")
 }
 
@@ -91,11 +93,11 @@ func (w *GroupWorker) answerPrompt(t *answerTurn) (bool, error) {
 	if t.imagePath != "" {
 		if ev.Has("_v38_quote_target_event") {
 			ev.Del("_v38_quote_target_event")
-			log(fmt.Sprintf("[v3.8-quote-image] group=%s local_id=%d quoted_target_vision=skipped reason=current-image-precedence", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.8-quote-image] group=%s local_id=%d quoted_target_vision=skipped reason=current-image-precedence", name, ev.LocalID))
 		}
 		if ev.Has("_v312_quote_emoticon_target_event") {
 			ev.Del("_v312_quote_emoticon_target_event")
-			log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d quoted_emoticon_vision=skipped reason=current-image-precedence", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d quoted_emoticon_vision=skipped reason=current-image-precedence", name, ev.LocalID))
 		}
 		return false, nil
 	}
@@ -154,7 +156,7 @@ func (w *GroupWorker) answerQuestion(t *answerTurn) (bool, error) {
 				"再自然地描述、评价、接梗或回应这个视觉内容。不要把引用位置附近" +
 				"的其他群聊话题当成当前被问对象。"
 			t.providerPrompt = t.question
-			log(fmt.Sprintf("[v3.142-quoted-media-bare-mention] group=%s local_id=%d source=%s quoted_media_is_current_object=yes", name, ev.LocalID, t.refSource))
+			pyrt.Log(fmt.Sprintf("[v3.142-quoted-media-bare-mention] group=%s local_id=%d source=%s quoted_media_is_current_object=yes", name, ev.LocalID, t.refSource))
 		} else {
 			t.question = w.v313ContextualizeBareMention(ev, t.question)
 		}
@@ -166,7 +168,7 @@ func (w *GroupWorker) answerQuestion(t *answerTurn) (bool, error) {
 		if qm := v37ParseQuotePayload(ev.RawContent); qm != nil {
 			referType = qm.ReferType
 		}
-		log(fmt.Sprintf("[v3.80-quoted-media-prompt] group=%s local_id=%d refer_type=%d quoted_preview_removed=yes", name, ev.LocalID, referType))
+		pyrt.Log(fmt.Sprintf("[v3.80-quoted-media-prompt] group=%s local_id=%d refer_type=%d quoted_preview_removed=yes", name, ev.LocalID, referType))
 	}
 	burstNote := ""
 	if t.imagePath != "" && t.refSource == "adjacent" {
@@ -174,7 +176,7 @@ func (w *GroupWorker) answerQuestion(t *answerTurn) (bool, error) {
 	}
 	if burstNote != "" {
 		t.providerPrompt = t.providerPrompt + "\n\n" + burstNote
-		if bi, _ := ev.Get("_v3211_burst_image").(map[string]any); truthy(bi["bare"]) {
+		if bi, _ := ev.Get("_v3211_burst_image").(map[string]any); pyrt.Truthy(bi["bare"]) {
 			t.question = burstNote
 		} else {
 			t.question = t.question + "\n\n" + burstNote
@@ -203,7 +205,7 @@ func (w *GroupWorker) answerImageEdit(t *answerTurn) (bool, error) {
 		} else if imageEditNeedsRecentContext(t.instruction) {
 			editInstruction = imageEditContextualPrompt(t.instruction, t.providerPrompt)
 		}
-		if err := w.v323StartImageEdit(ev, owned, orStr(t.refSource, "adjacent"), editInstruction); err != nil {
+		if err := w.v323StartImageEdit(ev, owned, pyrt.OrStr(t.refSource, "adjacent"), editInstruction); err != nil {
 			w.cleanupImageRef(owned)
 			return true, err
 		}
@@ -232,10 +234,10 @@ func (w *GroupWorker) answerRouteMedia(t *answerTurn) (bool, error) {
 			w.cleanupImageRef(t.ref)
 			t.ref, t.imagePath = nil, ""
 		}
-		override := pystr.Strip(orStr(t.instruction, t.question))
+		override := pystr.Strip(pyrt.OrStr(t.instruction, t.question))
 		override = w.v3192ImagegenPromptWithQuotedText(ev, override)
 		if w.v322StartImagegen(ev, imagegenStart{promptOverride: &override}) {
-			log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=imagegen fallback=no", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=imagegen fallback=no", name, ev.LocalID))
 			return true, nil
 		}
 		t.mediaRoute = "host_fallback"
@@ -246,15 +248,15 @@ func (w *GroupWorker) answerRouteMedia(t *answerTurn) (bool, error) {
 				return true, w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
 			}
 			owned := t.ref
-			editInstruction := pystr.Strip(orStr(t.instruction, t.question))
+			editInstruction := pystr.Strip(pyrt.OrStr(t.instruction, t.question))
 			if imageEditNeedsRecentContext(editInstruction) {
 				editInstruction = imageEditContextualPrompt(editInstruction, t.providerPrompt)
 			}
-			if err := w.v323StartImageEdit(ev, owned, orStr(t.refSource, orStr(t.visualSource, "resolved")), editInstruction); err != nil {
+			if err := w.v323StartImageEdit(ev, owned, pyrt.OrStr(t.refSource, pyrt.OrStr(t.visualSource, "resolved")), editInstruction); err != nil {
 				w.cleanupImageRef(owned)
 				return true, err
 			}
-			log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=image_edit fallback=no", name, ev.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=image_edit fallback=no", name, ev.LocalID))
 			return true, nil
 		}
 		t.mediaRoute = "host_fallback"
@@ -266,7 +268,7 @@ func (w *GroupWorker) answerRouteMedia(t *answerTurn) (bool, error) {
 		t.mediaRoute = "host_fallback"
 	}
 	if t.mediaRoute == "vision" || t.mediaRoute == "text" {
-		log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=%s fallback=no", name, ev.LocalID, t.mediaRoute))
+		pyrt.Log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=%s fallback=no", name, ev.LocalID, t.mediaRoute))
 	} else {
 		t.mediaRoute = "host_fallback"
 	}
@@ -277,15 +279,15 @@ func (w *GroupWorker) answerRouteMedia(t *answerTurn) (bool, error) {
 // vision lane, reserving the sender so their replies stay in order.
 func (w *GroupWorker) answerSubmit(t *answerTurn) error {
 	ev, name, sender, ref, imagePath := t.ev, t.name, t.sender, t.ref, t.imagePath
-	cfgSnapshot := copyMap(w.cfg())
+	cfgSnapshot := pyrt.CopyMap(w.cfg())
 	snap, _ := ev.Get("_v335_context_snapshot").(*ContextSnapshot)
 	if snap == nil {
 		hist := w.v380ProviderQuestion(ev)
-		snap = freezeLLMContextBounded(cfgSnapshot, orStr(sender, t.legacy), t.question, &hist)
+		snap = freezeLLMContextBounded(cfgSnapshot, pyrt.OrStr(sender, t.legacy), t.question, &hist)
 	}
 	evSnapshot := ev.Copy()
 	evSnapshot.Del("_v335_context_snapshot")
-	queuedAt := monotonic()
+	queuedAt := pyrt.Monotonic()
 	lane := "text"
 	if imagePath != "" {
 		lane = "vision"
@@ -330,7 +332,7 @@ func (w *GroupWorker) answerSubmit(t *answerTurn) error {
 	if !submitted {
 		w.v335CancelSenderReservation(senderKey)
 		cleanup()
-		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d lane=%s queued=no reason=max-outstanding-or-stopped", name, ev.LocalID, lane))
+		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d lane=%s queued=no reason=max-outstanding-or-stopped", name, ev.LocalID, lane))
 		if !w.Stopped() {
 			return w.sendFixed("当前回复任务排队有点多，这条没有继续挤队列。你稍后再发一次。")
 		}
@@ -338,9 +340,9 @@ func (w *GroupWorker) answerSubmit(t *answerTurn) error {
 	}
 	routeAge := 0.0
 	if ev.Timestamp != 0 {
-		routeAge = maxF(0, now()-float64(ev.Timestamp))
+		routeAge = pyrt.MaxF(0, pyrt.Now()-float64(ev.Timestamp))
 	}
-	log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d lane=%s sender_scoped=yes queued=yes route_age=%.2fs", name, ev.LocalID, lane, routeAge))
+	pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d lane=%s sender_scoped=yes queued=yes route_age=%.2fs", name, ev.LocalID, lane, routeAge))
 	return nil
 }
 
@@ -366,9 +368,9 @@ type AuxGeneration struct {
 func (w *GroupWorker) callAuxiliaryGeneration(kind, prompt, imagePath string) (*AuxGeneration, error) {
 	protocol, ok := auxProtocols[kind]
 	if !ok {
-		return nil, newErr("ValueError", "unsupported auxiliary generation task")
+		return nil, pyrt.NewErr("ValueError", "unsupported auxiliary generation task")
 	}
-	started := monotonic()
+	started := pyrt.Monotonic()
 	if kind == "proactive" {
 		select {
 		case proactiveSem <- struct{}{}:
@@ -380,7 +382,7 @@ func (w *GroupWorker) callAuxiliaryGeneration(kind, prompt, imagePath string) (*
 	res, err := callLLMAuxiliary(kind, prompt+"\n\n输出协议以官方 schema 为准："+protocol, kind == "personality" || kind == "personality_random", imagePath)
 	if err != nil {
 		if e, ok := asLLMError(err); ok && kind == "proactive" && e.Kind == "invalid_structured_output" {
-			return &AuxGeneration{Content: "", Usage: map[string]any{}, Seconds: monotonic() - started, Backend: "gateway:proactive"}, nil
+			return &AuxGeneration{Content: "", Usage: map[string]any{}, Seconds: pyrt.Monotonic() - started, Backend: "gateway:proactive"}, nil
 		}
 		return nil, err
 	}
@@ -388,9 +390,9 @@ func (w *GroupWorker) callAuxiliaryGeneration(kind, prompt, imagePath string) (*
 	var content string
 	switch kind {
 	case "welcome":
-		content = pyStr(data["text"])
+		content = pyrt.PyStr(data["text"])
 	case "personality":
-		content = pyStr(data["personality"])
+		content = pyrt.PyStr(data["personality"])
 	default:
 		content = structuredJSON(res)
 	}
@@ -400,7 +402,7 @@ func (w *GroupWorker) callAuxiliaryGeneration(kind, prompt, imagePath string) (*
 		toolCount = 0
 	}
 	return &AuxGeneration{Content: content, Usage: map[string]any{
-		"prompt_tokens": orAny(usage["input_tokens"], 0), "completion_tokens": orAny(usage["output_tokens"], 0),
+		"prompt_tokens": pyrt.OrAny(usage["input_tokens"], 0), "completion_tokens": pyrt.OrAny(usage["output_tokens"], 0),
 		"tool_count": toolCount, "web_used": res["web_used"] == true, "image_viewed": res["image_viewed"] == true,
-	}, Seconds: monotonic() - started, Backend: "gateway:" + kind}, nil
+	}, Seconds: pyrt.Monotonic() - started, Backend: "gateway:" + kind}, nil
 }

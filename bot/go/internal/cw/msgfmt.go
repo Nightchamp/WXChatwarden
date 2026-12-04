@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"github.com/klauspost/compress/zstd"
 
 	"wxchatwarden/bot/internal/etree"
@@ -184,7 +186,7 @@ func _app_text(content string, localType int64) (string, bool) {
 		if pystr.Len(quoted) > 160 {
 			quoted = pystr.Head(quoted, 160) + "..."
 		}
-		text := orStr(title, "[引用消息]")
+		text := pyrt.OrStr(title, "[引用消息]")
 		if quoted != "" {
 			lead := "回复: "
 			if quotedFrom != "" {
@@ -298,7 +300,7 @@ func formatMessageTextBase(localType int64, content string, present bool, isByte
 
 // loadContactNames is msgfmt.load_contact_names.
 func loadContactNames(path string) (map[string]string, error) {
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +320,7 @@ func loadContactNames(path string) (map[string]string, error) {
 		if _, seen := names[username.String]; !seen {
 			order = append(order, username.String)
 		}
-		names[username.String] = orStr(orStr(remark.String, nick.String), username.String)
+		names[username.String] = pyrt.OrStr(pyrt.OrStr(remark.String, nick.String), username.String)
 	}
 	rows.Close()
 
@@ -357,7 +359,7 @@ func loadContactNames(path string) (map[string]string, error) {
 				continue
 			}
 			if len(shown) < 5 {
-				shown = append(shown, pystr.Head(orStr(orStr(r.String, n.String), u.String), 10))
+				shown = append(shown, pystr.Head(pyrt.OrStr(pyrt.OrStr(r.String, n.String), u.String), 10))
 			}
 		}
 		members.Close()

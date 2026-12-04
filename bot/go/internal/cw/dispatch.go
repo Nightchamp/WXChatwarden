@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -48,7 +50,7 @@ func NewReplyDispatcher(name string, maxOutstanding int, laneLimits, laneMax map
 	}
 	d := &ReplyDispatcher{
 		Name:               name,
-		MaxOutstanding:     maxI(1, maxOutstanding),
+		MaxOutstanding:     pyrt.MaxI(1, maxOutstanding),
 		LaneLimits:         map[string]int{},
 		LaneMaxOutstanding: map[string]int{},
 		activeSenders:      map[string]bool{},
@@ -56,17 +58,17 @@ func NewReplyDispatcher(name string, maxOutstanding int, laneLimits, laneMax map
 		logger:             logger,
 	}
 	for lane, limit := range laneLimits {
-		d.LaneLimits[lane] = maxI(1, limit)
+		d.LaneLimits[lane] = pyrt.MaxI(1, limit)
 	}
 	if len(d.LaneLimits) == 0 {
-		return nil, newErr("ValueError", "ReplyDispatcher requires at least one lane")
+		return nil, pyrt.NewErr("ValueError", "ReplyDispatcher requires at least one lane")
 	}
 	for lane := range d.LaneLimits {
 		v, ok := laneMax[lane]
 		if !ok {
 			v = d.MaxOutstanding
 		}
-		d.LaneMaxOutstanding[lane] = maxI(d.LaneLimits[lane], v)
+		d.LaneMaxOutstanding[lane] = pyrt.MaxI(d.LaneLimits[lane], v)
 		d.activeLanes[lane] = 0
 	}
 	d.cond = sync.NewCond(&d.mu)
@@ -109,16 +111,16 @@ func (d *ReplyDispatcher) laneOutstandingLocked(lane string) int {
 // Submit queues a job; false means it was refused (stopped or full).
 func (d *ReplyDispatcher) Submit(job *ReplyJob) (bool, error) {
 	if _, ok := d.LaneLimits[job.Lane]; !ok {
-		return false, newErr("ValueError", "unsupported reply lane: %s", repr(job.Lane))
+		return false, pyrt.NewErr("ValueError", "unsupported reply lane: %s", pyrt.Repr(job.Lane))
 	}
 	if pystr.Strip(job.SenderKey) == "" {
-		return false, newErr("ValueError", "ReplyJob sender_key must be non-empty")
+		return false, pyrt.NewErr("ValueError", "ReplyJob sender_key must be non-empty")
 	}
 	if job.Cleanup == nil {
 		job.Cleanup = func() {}
 	}
 	if job.QueuedAt == 0 {
-		job.QueuedAt = monotonic()
+		job.QueuedAt = pyrt.Monotonic()
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -170,8 +172,8 @@ func (d *ReplyDispatcher) isCurrent(generation int64) bool {
 func (d *ReplyDispatcher) cleanup(job *ReplyJob) {
 	defer func() {
 		if r := recover(); r != nil {
-			err := panicErr(r)
-			d.log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d cleanup_error=%s: %s", repr(d.Name), job.LocalID, errName(err), err.Error()))
+			err := pyrt.PanicErr(r)
+			d.log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d cleanup_error=%s: %s", pyrt.Repr(d.Name), job.LocalID, pyrt.ErrName(err), err.Error()))
 		}
 	}()
 	job.Cleanup()
@@ -193,15 +195,15 @@ func (d *ReplyDispatcher) run() {
 			}
 		}
 		d.mu.Unlock()
-		wait := maxF(0, monotonic()-job.QueuedAt)
+		wait := pyrt.MaxF(0, pyrt.Monotonic()-job.QueuedAt)
 		d.log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s job_wait=%.2fs started=yes",
-			repr(d.Name), job.LocalID, job.Lane, wait))
+			pyrt.Repr(d.Name), job.LocalID, job.Lane, wait))
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					err := panicErr(r)
+					err := pyrt.PanicErr(r)
 					d.log(fmt.Sprintf("[v3.35-reply-dispatch] name=%s local_id=%d lane=%s uncaught=%s: %s",
-						repr(d.Name), job.LocalID, job.Lane, errName(err), err.Error()))
+						pyrt.Repr(d.Name), job.LocalID, job.Lane, pyrt.ErrName(err), err.Error()))
 				}
 				d.cleanup(job)
 				d.mu.Lock()
@@ -228,7 +230,7 @@ func NewStateStore(path string) (*StateStore, error) {
 	if path == "" {
 		path = "/var/lib/chatwarden/bot.sqlite3"
 	}
-	db, err := sql.Open("sqlite", sqliteDSN(path, 20000, false))
+	db, err := sql.Open("sqlite", pyrt.SqliteDSN(path, 20000, false))
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +304,7 @@ func (s *StateStore) RememberChatrooms(chatrooms map[string]string) (int, error)
 	if len(clean) == 0 {
 		return 0, nil
 	}
-	t := now()
+	t := pyrt.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -340,7 +342,7 @@ func (s *StateStore) MarkAutoGroupRegistryInitialized() error {
                     VALUES ('auto_group_registry_initialized', '1', ?)
                     ON CONFLICT(key) DO UPDATE SET
                         value='1',
-                        updated_at=excluded.updated_at`, now())
+                        updated_at=excluded.updated_at`, pyrt.Now())
 	return err
 }
 
@@ -353,7 +355,7 @@ func (s *StateStore) SetCheckpoint(chatName, chatUsername, tableName string, las
                         chat_username=excluded.chat_username,
                         table_name=excluded.table_name,
                         last_local_id=excluded.last_local_id,
-                        updated_at=excluded.updated_at`, chatName, chatUsername, tableName, lastLocalID, now())
+                        updated_at=excluded.updated_at`, chatName, chatUsername, tableName, lastLocalID, pyrt.Now())
 	return err
 }
 

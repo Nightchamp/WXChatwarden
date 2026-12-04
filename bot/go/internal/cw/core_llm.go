@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -37,19 +39,19 @@ func callLLMAuxiliary(kind, prompt string, explicit bool, imagePath string) (LLM
 	if fallback {
 		provider = result.Py("fallback_provider")
 	}
-	log("[v3.132-llm-aux] task=" + kind + " request_id=" + result.Py("request_id") + " " +
+	pyrt.Log("[v3.132-llm-aux] task=" + kind + " request_id=" + result.Py("request_id") + " " +
 		"completed=yes duration_ms=" + result.Py("duration_ms") + " " +
 		"tools=" + result.Py("tool_count") + " web_used=" + result.Py("web_used") + " " +
-		"session=no fallback=" + yesNo(fallback) + " " +
+		"session=no fallback=" + pyrt.YesNo(fallback) + " " +
 		"provider=" + provider + " " +
-		"model=" + orStr(result.Str("model"), pyModel(result)))
+		"model=" + pyrt.OrStr(result.Str("model"), pyModel(result)))
 	return result, nil
 }
 
 // pyModel is `result.get("model") or ""` for non-string model values.
 func pyModel(r LLMResult) string {
-	if v, ok := r["model"]; ok && truthy(v) {
-		return pyStr(v)
+	if v, ok := r["model"]; ok && pyrt.Truthy(v) {
+		return pyrt.PyStr(v)
 	}
 	return ""
 }
@@ -79,7 +81,7 @@ func runtimePrivacyEnabled(chatName string, privateChat bool) bool {
 	groups, _ := raw["groups"].([]any)
 	for _, it := range groups {
 		item, ok := it.(map[string]any)
-		if ok && pystr.Strip(cfgString(item, "name")) == name {
+		if ok && pystr.Strip(pyrt.CfgString(item, "name")) == name {
 			return item["runtime_privacy_enabled"] != false
 		}
 	}
@@ -122,10 +124,10 @@ var identityAsks = []string{"什么", "哪个", "哪家", "告诉", "透露", "�
 func isRuntimeIdentityQuery(message string) bool {
 	raw := strings.ToLower(pystr.Strip(message))
 	compact := strings.Join(pystr.Split(raw), "")
-	if anyIn(compact, identityDirect) {
+	if pyrt.AnyIn(compact, identityDirect) {
 		return true
 	}
-	if pystr.HasAnyPrefix(compact, "你是", "你是不是", "你是否是", "areyou") && anyIn(compact, identityRuntimeNames) {
+	if pystr.HasAnyPrefix(compact, "你是", "你是不是", "你是否是", "areyou") && pyrt.AnyIn(compact, identityRuntimeNames) {
 		return true
 	}
 	rs := []rune(compact)
@@ -144,7 +146,7 @@ func isRuntimeIdentityQuery(message string) bool {
 			hi = len(rs)
 		}
 		window := string(rs[lo:hi])
-		if anyIn(window, identityFields) && anyIn(window, identityAsks) {
+		if pyrt.AnyIn(window, identityFields) && pyrt.AnyIn(window, identityAsks) {
 			return true
 		}
 		start = anchor + 2
@@ -178,8 +180,8 @@ type ContextSnapshot struct {
 	HistoryRoute   string
 }
 
-func freezeLLMContext(cfg GroupCfg, triggerSender, currentText string, historyRequest *string, nowT time.Time) *ContextSnapshot {
-	chat := cfgString(cfg, "name")
+func freezeLLMContext(cfg pyrt.GroupCfg, triggerSender, currentText string, historyRequest *string, nowT time.Time) *ContextSnapshot {
+	chat := pyrt.CfgString(cfg, "name")
 	text := pystr.Strip(currentText)
 	if strings.Contains(text, TRIGGER) {
 		text = pystr.Strip(strings.ReplaceAll(text, TRIGGER, " "))
@@ -212,13 +214,13 @@ func freezeLLMContext(cfg GroupCfg, triggerSender, currentText string, historyRe
 		CurrentSender:  senderContextLabel(triggerSender, cfg),
 		MemoryContext:  memory,
 		HistoryContext: historyContext,
-		HistoryRoute:   orStr(route, "none"),
+		HistoryRoute:   pyrt.OrStr(route, "none"),
 	}
 }
 
-var _CONTEXT_FREEZE_SLOTS = make(chan struct{}, maxI(1, minI(8, envInt("CW_V392_CONTEXT_FREEZE_SLOTS", "4"))))
+var _CONTEXT_FREEZE_SLOTS = make(chan struct{}, pyrt.MaxI(1, pyrt.MinI(8, pyrt.EnvInt("CW_V392_CONTEXT_FREEZE_SLOTS", "4"))))
 
-func minimalContextSnapshot(cfg GroupCfg, triggerSender string) *ContextSnapshot {
+func minimalContextSnapshot(cfg pyrt.GroupCfg, triggerSender string) *ContextSnapshot {
 	current := "未识别群成员"
 	func() {
 		defer func() { recover() }()
@@ -228,8 +230,8 @@ func minimalContextSnapshot(cfg GroupCfg, triggerSender string) *ContextSnapshot
 }
 
 // freezeLLMContextBounded is core.freeze_llm_context_bounded.
-func freezeLLMContextBounded(cfg GroupCfg, triggerSender, currentText string, historyRequest *string) *ContextSnapshot {
-	chat := cfgString(cfg, "name")
+func freezeLLMContextBounded(cfg pyrt.GroupCfg, triggerSender, currentText string, historyRequest *string) *ContextSnapshot {
+	chat := pyrt.CfgString(cfg, "name")
 	current := currentText
 	if historyRequest != nil {
 		current = *historyRequest
@@ -241,8 +243,8 @@ func freezeLLMContextBounded(cfg GroupCfg, triggerSender, currentText string, hi
 	}
 	fallback := minimalContextSnapshot(cfg, triggerSender)
 	if !trySem(_CONTEXT_FREEZE_SLOTS) {
-		log("[v3.92-context-freeze] " +
-			"group=" + repr(chat) + " fail_soft=yes reason=slots-full " +
+		pyrt.Log("[v3.92-context-freeze] " +
+			"group=" + pyrt.Repr(chat) + " fail_soft=yes reason=slots-full " +
 			"reply_dispatch=continue-without-optional-context")
 		return fallback
 	}
@@ -255,7 +257,7 @@ func freezeLLMContextBounded(cfg GroupCfg, triggerSender, currentText string, hi
 		var out outcome
 		defer func() {
 			if r := recover(); r != nil {
-				out.err = panicErr(r)
+				out.err = pyrt.PanicErr(r)
 			}
 			releaseSem(_CONTEXT_FREEZE_SLOTS)
 			done <- out
@@ -265,22 +267,22 @@ func freezeLLMContextBounded(cfg GroupCfg, triggerSender, currentText string, hi
 	select {
 	case out := <-done:
 		if out.err != nil {
-			log("[v3.92-context-freeze] " +
-				"group=" + repr(chat) + " fail_soft=yes " +
-				"error=" + errName(out.err) + ": " + pystr.Head(out.err.Error(), 180) + " " +
+			pyrt.Log("[v3.92-context-freeze] " +
+				"group=" + pyrt.Repr(chat) + " fail_soft=yes " +
+				"error=" + pyrt.ErrName(out.err) + ": " + pystr.Head(out.err.Error(), 180) + " " +
 				"reply_dispatch=continue-without-optional-context")
 			return fallback
 		}
 		if out.snap == nil {
-			log("[v3.92-context-freeze] " +
-				"group=" + repr(chat) + " fail_soft=yes reason=invalid-snapshot " +
+			pyrt.Log("[v3.92-context-freeze] " +
+				"group=" + pyrt.Repr(chat) + " fail_soft=yes reason=invalid-snapshot " +
 				"reply_dispatch=continue-without-optional-context")
 			return fallback
 		}
 		return out.snap
 	case <-time.After(time.Duration(timeout * float64(time.Second))):
-		log("[v3.92-context-freeze] " +
-			"group=" + repr(chat) + " timeout=" + f2(timeout) + "s fail_soft=yes " +
+		pyrt.Log("[v3.92-context-freeze] " +
+			"group=" + pyrt.Repr(chat) + " timeout=" + pyrt.F2(timeout) + "s fail_soft=yes " +
 			"reply_dispatch=continue-without-optional-context")
 		return fallback
 	}
@@ -288,9 +290,9 @@ func freezeLLMContextBounded(cfg GroupCfg, triggerSender, currentText string, hi
 
 // prepareFormalPrompt is core.prepare_formal_prompt. It returns the prompt
 // or a local reply (runtime-identity interception).
-func prepareFormalPrompt(cfg GroupCfg, trigger, triggerSender string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, string, bool) {
-	chat := cfgString(cfg, "name")
-	personality := pystr.Strip(cfgString(cfg, "personality"))
+func prepareFormalPrompt(cfg pyrt.GroupCfg, trigger, triggerSender string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, string, bool) {
+	chat := pyrt.CfgString(cfg, "name")
+	personality := pystr.Strip(pyrt.CfgString(cfg, "personality"))
 	personalityBlock := ""
 	if personality != "" {
 		if privateChat {
@@ -315,7 +317,7 @@ func prepareFormalPrompt(cfg GroupCfg, trigger, triggerSender string, rawQuestio
 	}
 	privacy := runtimePrivacyEnabled(chat, privateChat)
 	if privacy && isRuntimeIdentityQuery(identityQuestion) {
-		log("group " + repr(chat) + " runtime identity query intercepted locally")
+		pyrt.Log("group " + pyrt.Repr(chat) + " runtime identity query intercepted locally")
 		return "", runtimePrivacyReply(), true
 	}
 	var runtimeInfo string
@@ -324,11 +326,11 @@ func prepareFormalPrompt(cfg GroupCfg, trigger, triggerSender string, rawQuestio
 	} else {
 		runtimeInfo = runtimeDisclosureBlock()
 		if isRuntimeIdentityQuery(identityQuestion) {
-			scope := "group=" + repr(chat)
+			scope := "group=" + pyrt.Repr(chat)
 			if privateChat {
 				scope = "private"
 			}
-			log("[v3.209-runtime-privacy] " + scope + " privacy=off identity_query=yes model_name=gateway")
+			pyrt.Log("[v3.209-runtime-privacy] " + scope + " privacy=off identity_query=yes model_name=gateway")
 		}
 	}
 	var context, currentSender, memory, historyContext, historyRoute string
@@ -338,7 +340,7 @@ func prepareFormalPrompt(cfg GroupCfg, trigger, triggerSender string, rawQuestio
 		context = snap.Context
 		styleTexts = snap.StyleBotTexts
 		haveStyle = snap.HaveStyle
-		currentSender = orStr(snap.CurrentSender, "未识别群成员")
+		currentSender = pyrt.OrStr(snap.CurrentSender, "未识别群成员")
 		memory = snap.MemoryContext
 		historyContext = snap.HistoryContext
 		historyRoute = snap.HistoryRoute
@@ -355,7 +357,7 @@ func prepareFormalPrompt(cfg GroupCfg, trigger, triggerSender string, rawQuestio
 		currentSender = senderContextLabel(triggerSender, cfg)
 		route := ""
 		historyContext = groupHistorySummaryContext(chat, cfg, triggerSender, identityQuestion, time.Time{}, &route)
-		historyRoute = orStr(route, "none")
+		historyRoute = pyrt.OrStr(route, "none")
 		memory = joinNonEmpty("\n\n",
 			groupMemoryContext(chat, cfg, identityQuestion, historyContext != ""),
 			userMemoryContext(chat, triggerSender, identityQuestion))

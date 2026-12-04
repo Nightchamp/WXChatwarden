@@ -1,8 +1,8 @@
-// Package cw is the Go implementation of the bot. Each file mirrors one
-// module of the Python package bot/chatwarden; names of module-level
-// constants and helpers are kept from the Python source so the two can be
-// read side by side.
-package cw
+// Package pyrt holds the small runtime helpers the port needs to behave
+// like the Python bot: logging, environment parsing, errors that carry a
+// Python exception class name, Python value coercion (truthiness, str(),
+// int()), and SQLite connections with the same pragmas.
+package pyrt
 
 import (
 	"crypto/md5"
@@ -19,12 +19,11 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
 // envStr is os.environ.get(key, def): a set-but-empty variable stays "".
-func envStr(key, def string) string {
+func EnvStr(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok {
 		return v
 	}
@@ -32,8 +31,8 @@ func envStr(key, def string) string {
 }
 
 // envInt is int(os.environ.get(key, def)); invalid text falls back to def.
-func envInt(key, def string) int {
-	if n, ok := pystr.Atoi(envStr(key, def)); ok {
+func EnvInt(key, def string) int {
+	if n, ok := pystr.Atoi(EnvStr(key, def)); ok {
 		return n
 	}
 	n, _ := pystr.Atoi(def)
@@ -41,16 +40,16 @@ func envInt(key, def string) int {
 }
 
 // envIntLoose is config._env_int.
-func envIntLoose(key string, def int) int {
-	if n, ok := pystr.Atoi(envStr(key, fmt.Sprint(def))); ok {
+func EnvIntLoose(key string, def int) int {
+	if n, ok := pystr.Atoi(EnvStr(key, fmt.Sprint(def))); ok {
 		return n
 	}
 	return def
 }
 
 // envFloat is float(os.environ.get(key, def)).
-func envFloat(key, def string) float64 {
-	if f, ok := pystr.Atof(envStr(key, def)); ok {
+func EnvFloat(key, def string) float64 {
+	if f, ok := pystr.Atof(EnvStr(key, def)); ok {
 		return f
 	}
 	f, _ := pystr.Atof(def)
@@ -58,11 +57,11 @@ func envFloat(key, def string) float64 {
 }
 
 // envOff is the common `env not in {"0","false","no","off"}` switch.
-func envOn(key, def string) bool {
-	return pystr.Truthy(envStr(key, def))
+func EnvOn(key, def string) bool {
+	return pystr.Truthy(EnvStr(key, def))
 }
 
-func maxI(a int, rest ...int) int {
+func MaxI(a int, rest ...int) int {
 	for _, b := range rest {
 		if b > a {
 			a = b
@@ -71,7 +70,7 @@ func maxI(a int, rest ...int) int {
 	return a
 }
 
-func minI(a int, rest ...int) int {
+func MinI(a int, rest ...int) int {
 	for _, b := range rest {
 		if b < a {
 			a = b
@@ -80,7 +79,7 @@ func minI(a int, rest ...int) int {
 	return a
 }
 
-func maxF(a float64, rest ...float64) float64 {
+func MaxF(a float64, rest ...float64) float64 {
 	for _, b := range rest {
 		if b > a {
 			a = b
@@ -89,7 +88,7 @@ func maxF(a float64, rest ...float64) float64 {
 	return a
 }
 
-func minF(a float64, rest ...float64) float64 {
+func MinF(a float64, rest ...float64) float64 {
 	for _, b := range rest {
 		if b < a {
 			a = b
@@ -98,14 +97,14 @@ func minF(a float64, rest ...float64) float64 {
 	return a
 }
 
-func orStr(a, b string) string {
+func OrStr(a, b string) string {
 	if a != "" {
 		return a
 	}
 	return b
 }
 
-func mustZone(name string) *time.Location {
+func MustZone(name string) *time.Location {
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		panic(err)
@@ -114,19 +113,19 @@ func mustZone(name string) *time.Location {
 }
 
 // set is a Python set/frozenset of strings.
-type set map[string]bool
+type Set map[string]bool
 
-func strSet(items ...string) set {
-	s := set{}
+func StrSet(items ...string) Set {
+	s := Set{}
 	for _, it := range items {
 		s[it] = true
 	}
 	return s
 }
 
-func (s set) has(v string) bool { return s[v] }
+func (s Set) has(v string) bool { return s[v] }
 
-func (s set) sorted() []string {
+func (s Set) sorted() []string {
 	out := make([]string, 0, len(s))
 	for k := range s {
 		out = append(out, k)
@@ -136,47 +135,42 @@ func (s set) sorted() []string {
 }
 
 // namedPattern is one (label, compiled pattern) pair from a Python tuple.
-type namedPattern struct {
-	Name string
-	Re   *pyre.Regexp
-}
-
-var logMu sync.Mutex
+var LogMu sync.Mutex
 
 // logOutput receives every finished log line; tests replace it.
-var logOutput = func(line string) { os.Stdout.WriteString(line) }
+var LogOutput = func(line string) { os.Stdout.WriteString(line) }
 
 // log is core.log: one "[bot] " line on stdout.
-func log(text string) {
-	logMu.Lock()
-	defer logMu.Unlock()
-	logOutput("[bot] " + text + "\n")
+func Log(text string) {
+	LogMu.Lock()
+	defer LogMu.Unlock()
+	LogOutput("[bot] " + text + "\n")
 }
 
-func logf(format string, args ...any) { log(fmt.Sprintf(format, args...)) }
+func logf(format string, args ...any) { Log(fmt.Sprintf(format, args...)) }
 
 // repr is Python's repr() of a str.
-func repr(s string) string { return pystr.Repr(s) }
+func Repr(s string) string { return pystr.Repr(s) }
 
-func sha256hex(s string) string {
+func Sha256hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
-func md5hex(s string) string {
+func Md5hex(s string) string {
 	sum := md5.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
 // now is time.time(); tests freeze it.
-var now = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+var Now = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 var monoStart = time.Now()
 
 // monotonic is time.monotonic().
-var monotonic = func() float64 { return time.Since(monoStart).Seconds() + 1000 }
+var Monotonic = func() float64 { return time.Since(monoStart).Seconds() + 1000 }
 
-func strip(s string) string { return pystr.Strip(s) }
+func Strip(s string) string { return pystr.Strip(s) }
 
 func plen(s string) int { return pystr.Len(s) }
 
@@ -193,7 +187,7 @@ func pyBool(b bool) string {
 	return "False"
 }
 
-func yesNo(b bool) string {
+func YesNo(b bool) string {
 	if b {
 		return "yes"
 	}
@@ -229,9 +223,9 @@ func pyExp(f float64) string {
 }
 
 // f2 is f"{x:.2f}".
-func f2(x float64) string { return fmt.Sprintf("%.2f", x) }
+func F2(x float64) string { return fmt.Sprintf("%.2f", x) }
 
-func containsStr(list []string, v string) bool {
+func ContainsStr(list []string, v string) bool {
 	for _, x := range list {
 		if x == v {
 			return true
@@ -240,7 +234,7 @@ func containsStr(list []string, v string) bool {
 	return false
 }
 
-func anyIn(s string, subs []string) bool {
+func AnyIn(s string, subs []string) bool {
 	for _, sub := range subs {
 		if strings.Contains(s, sub) {
 			return true
@@ -249,7 +243,7 @@ func anyIn(s string, subs []string) bool {
 	return false
 }
 
-func errName(err error) string {
+func ErrName(err error) string {
 	if err == nil {
 		return ""
 	}
@@ -275,30 +269,30 @@ func errName(err error) string {
 	if errors.As(err, &le) {
 		return "OSError"
 	}
-	if isSQLiteError(err) {
+	if IsSQLiteError(err) {
 		return "OperationalError"
 	}
 	return "RuntimeError"
 }
 
 // pyErr is an error carrying a Python exception class name for log lines.
-type pyErr struct {
-	name string
-	msg  string
+type PyErr struct {
+	Name string
+	Msg  string
 }
 
-func (e *pyErr) Error() string  { return e.msg }
-func (e *pyErr) PyName() string { return e.name }
+func (e *PyErr) Error() string  { return e.Msg }
+func (e *PyErr) PyName() string { return e.Name }
 
-func newErr(name, format string, args ...any) error {
-	return &pyErr{name: name, msg: fmt.Sprintf(format, args...)}
+func NewErr(name, format string, args ...any) error {
+	return &PyErr{Name: name, Msg: fmt.Sprintf(format, args...)}
 }
 
 var goidCounter int64
 var goidMu sync.Mutex
 
 // goid stands in for threading.get_ident() in temporary file names.
-func goid() int64 {
+func Goid() int64 {
 	goidMu.Lock()
 	defer goidMu.Unlock()
 	goidCounter++
@@ -306,37 +300,43 @@ func goid() int64 {
 }
 
 // printOut is Python's print() for lines that carry no "[bot] " prefix.
-func printOut(format string, args ...any) {
-	logMu.Lock()
-	defer logMu.Unlock()
+func PrintOut(format string, args ...any) {
+	LogMu.Lock()
+	defer LogMu.Unlock()
 	if len(args) == 0 {
-		logOutput(format)
+		LogOutput(format)
 		return
 	}
-	logOutput(fmt.Sprintf(format, args...))
+	LogOutput(fmt.Sprintf(format, args...))
 }
 
 // panicErr turns a recovered panic value into an error.
-func panicErr(r any) error {
+func PanicErr(r any) error {
 	if err, ok := r.(error); ok {
 		return err
 	}
-	return newErr("RuntimeError", "%v", r)
+	return NewErr("RuntimeError", "%v", r)
 }
 
 // goRecover returns a launcher that runs f on its own goroutine and logs a
 // panic instead of crashing the process, as a Python daemon thread prints
 // its traceback and dies alone.
-func goRecover(label string) func(func()) {
+func GoRecover(label string) func(func()) {
 	return func(f func()) {
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					err := panicErr(r)
-					log("[" + label + "] background_error=" + errName(err) + ": " + err.Error())
+					err := PanicErr(r)
+					Log("[" + label + "] background_error=" + ErrName(err) + ": " + err.Error())
 				}
 			}()
 			f()
 		}()
 	}
+}
+
+// FileExists reports whether path is an existing regular file.
+func FileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }

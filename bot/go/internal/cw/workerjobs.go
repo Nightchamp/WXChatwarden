@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -40,20 +42,20 @@ func (w *GroupWorker) v3192ImagegenPromptWithQuotedText(ev *Event, prompt string
 	if pystr.Len(quoted) > 800 {
 		quoted = pystr.RStrip(pystr.Head(quoted, 800))
 	}
-	log(fmt.Sprintf("[v3.192-imagegen-quoted-text] group=%s local_id=%d quoted_chars=%d", repr(w.chatName), ev.LocalID, pystr.Len(quoted)))
+	pyrt.Log(fmt.Sprintf("[v3.192-imagegen-quoted-text] group=%s local_id=%d quoted_chars=%d", pyrt.Repr(w.chatName), ev.LocalID, pystr.Len(quoted)))
 	return value + "\n\n被引用的文字内容：\n" + quoted
 }
 
 func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, referenceSource string) {
-	name := repr(w.chatName)
-	started := monotonic()
+	name := pyrt.Repr(w.chatName)
+	started := pyrt.Monotonic()
 	var generated *ImageGenResult
 	imageSent := false
 	localID := ev.LocalID
 	defer func() {
 		if generated != nil && generated.Path != "" {
 			if err := os.Remove(generated.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d cleanup_error=%s: %s", name, localID, errName(err), err.Error()))
+				pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d cleanup_error=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 			}
 		}
 		if referencePath != "" {
@@ -63,7 +65,7 @@ func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, 
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = panicErr(r)
+				err = pyrt.PanicErr(r)
 			}
 		}()
 		generated, err = callImageGen(prompt, aspect, w.chatName, referencePath)
@@ -71,7 +73,7 @@ func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, 
 			return err
 		}
 		if w.Stopped() || !imageGenEnabled() {
-			log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d send_suppressed=yes reason=worker-stopping-or-runtime-disabled", name, localID))
+			pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d send_suppressed=yes reason=worker-stopping-or-runtime-disabled", name, localID))
 			return nil
 		}
 		w.sendMu.Lock()
@@ -92,16 +94,16 @@ func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, 
 		if err := saveMessage(w.chatName, "bot", BOT_PREFIX+label+pystr.Head(saved, 500)); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("%sgroup=%s local_id=%d completed=yes image_sent=yes aspect=%s reference_source=%s provider=%s model=%s generate=%.2fs send=%.2fs total=%.2fs",
-			tag, name, localID, aspect, orStr(referenceSource, "none"), orStr(generated.Provider, "unknown"),
-			orStr(generated.Model, "unknown"), generated.Elapsed, sendSeconds, monotonic()-started))
+		pyrt.Log(fmt.Sprintf("%sgroup=%s local_id=%d completed=yes image_sent=yes aspect=%s reference_source=%s provider=%s model=%s generate=%.2fs send=%.2fs total=%.2fs",
+			tag, name, localID, aspect, pyrt.OrStr(referenceSource, "none"), pyrt.OrStr(generated.Provider, "unknown"),
+			pyrt.OrStr(generated.Model, "unknown"), generated.Elapsed, sendSeconds, pyrt.Monotonic()-started))
 		return nil
 	}()
 	if err == nil {
 		return
 	}
 	if imageSent {
-		log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d post_send_error=%s: %s", name, localID, errName(err), err.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d post_send_error=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 		return
 	}
 	var unconfirmed *ImageSendUnconfirmedError
@@ -124,15 +126,15 @@ func (w *GroupWorker) v322ImagegenJob(ev *Event, prompt, aspect, referencePath, 
 	}
 	w.sendMu.Unlock()
 	if serr != nil {
-		log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d failure_notice_send_error=%s: %s", name, localID, errName(serr), serr.Error()))
+		pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d failure_notice_send_error=%s: %s", name, localID, pyrt.ErrName(serr), serr.Error()))
 	}
-	log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d failed=%s: %s", name, localID, errName(err), err.Error()))
+	pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d failed=%s: %s", name, localID, pyrt.ErrName(err), err.Error()))
 }
 
 // v322StartImagegen is _v322_start_imagegen. A send error of the ack is
 // raised in Python; here it is logged as the worker error it would become.
 func (w *GroupWorker) v322StartImagegen(ev *Event, opt imagegenStart) bool {
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	var prompt string
 	if opt.promptOverride != nil {
 		prompt = imageGenPrompt(*opt.promptOverride)
@@ -140,7 +142,7 @@ func (w *GroupWorker) v322StartImagegen(ev *Event, opt imagegenStart) bool {
 		prompt = imageGenRoutedPrompt(opt.routedReply, ev.Text)
 	}
 	if prompt == "" {
-		log(fmt.Sprintf("[v3.29-imagegen-marker-guard] group=%s local_id=%d marker_suppressed=yes reason=empty-prompt", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.29-imagegen-marker-guard] group=%s local_id=%d marker_suppressed=yes reason=empty-prompt", name, ev.LocalID))
 		return false
 	}
 	aspect := imageGenAspectRatio(prompt)
@@ -170,14 +172,14 @@ func (w *GroupWorker) v322StartImagegen(ev *Event, opt imagegenStart) bool {
 	}
 	snapshot := ev.Copy()
 	goAsync(func() { w.v322ImagegenJob(snapshot, prompt, aspect, "", "") })
-	log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d gate=yes ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
+	pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d gate=yes ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
 		name, ev.LocalID, aspect, pystr.Len(prompt), ackSeconds))
 	return true
 }
 
 func (w *GroupWorker) v323StartImageEdit(ev *Event, ref *ImageRef, referenceSource, instructionOverride string) error {
 	if ref == nil || ref.Path == "" {
-		return newErr("RuntimeError", "image edit reference is unavailable")
+		return pyrt.NewErr("RuntimeError", "image edit reference is unavailable")
 	}
 	// Every caller passes instruction_override, so Python never falls back
 	// to the current instruction text here.
@@ -187,7 +189,7 @@ func (w *GroupWorker) v323StartImageEdit(ev *Event, ref *ImageRef, referenceSour
 	}
 	prompt := imageEditPrompt(instruction)
 	if prompt == "" {
-		return newErr("RuntimeError", "image edit request has no prompt")
+		return pyrt.NewErr("RuntimeError", "image edit request has no prompt")
 	}
 	aspect := imageGenAspectRatio(prompt)
 	w.sendMu.Lock()
@@ -201,8 +203,8 @@ func (w *GroupWorker) v323StartImageEdit(ev *Event, ref *ImageRef, referenceSour
 	}
 	owned := ev.Copy()
 	goAsync(func() { w.v322ImagegenJob(owned, prompt, aspect, ref.Path, referenceSource) })
-	log(fmt.Sprintf("[v3.23-image-edit] group=%s local_id=%d route=yes source=%s ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
-		repr(w.chatName), ev.LocalID, referenceSource, aspect, pystr.Len(prompt), ackSeconds))
+	pyrt.Log(fmt.Sprintf("[v3.23-image-edit] group=%s local_id=%d route=yes source=%s ack_sent=yes aspect=%s prompt_chars=%d send=%.2fs async=yes vision=no",
+		pyrt.Repr(w.chatName), ev.LocalID, referenceSource, aspect, pystr.Len(prompt), ackSeconds))
 	return nil
 }
 
@@ -225,10 +227,10 @@ func (w *GroupWorker) reachRun() {
 }
 
 func (w *GroupWorker) reachOne(job *reachJob) {
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	snap := job.snapshot
 	generation := job.generation
-	started := monotonic()
+	started := pyrt.Monotonic()
 	defer func() {
 		select {
 		case <-w.reachSlots:
@@ -238,14 +240,14 @@ func (w *GroupWorker) reachOne(job *reachJob) {
 	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = panicErr(r)
+				err = pyrt.PanicErr(r)
 			}
 		}()
 		if !w.reachJobCurrent(generation) {
-			log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-before-run", name, snap.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-before-run", name, snap.LocalID))
 			return nil
 		}
-		cfg, ok := snap.Get("_research_group_cfg").(GroupCfg)
+		cfg, ok := snap.Get("_research_group_cfg").(pyrt.GroupCfg)
 		if !ok {
 			cfg = w.cfg()
 		}
@@ -255,12 +257,12 @@ func (w *GroupWorker) reachOne(job *reachJob) {
 			return err
 		}
 		if !w.reachJobCurrent(generation) {
-			log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-after-provider", name, snap.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-after-provider", name, snap.LocalID))
 			return nil
 		}
 		chunks := splitAgentReachReply(reply, 0)
 		if len(chunks) == 0 {
-			return newErr("RuntimeError", "Agent Reach reply became empty")
+			return pyrt.NewErr("RuntimeError", "Agent Reach reply became empty")
 		}
 		sendSeconds := 0.0
 		stale, err := func() (bool, error) {
@@ -285,20 +287,20 @@ func (w *GroupWorker) reachOne(job *reachJob) {
 			return err
 		}
 		if stale {
-			log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-before-send", name, snap.LocalID))
+			pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d dropped=yes reason=stale-before-send", name, snap.LocalID))
 			return nil
 		}
 		w.followupAfterSuccess(snap)
 		if err := saveMessage(w.chatName, "bot", BOT_PREFIX+reply); err != nil {
 			return err
 		}
-		log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d reply_sent=yes reach=%.2fs send=%.2fs", name, snap.LocalID, monotonic()-started, sendSeconds))
+		pyrt.Log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d reply_sent=yes reach=%.2fs send=%.2fs", name, snap.LocalID, pyrt.Monotonic()-started, sendSeconds))
 		return nil
 	}()
 	if err == nil {
 		return
 	}
-	log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d failed=%s: %s", name, snap.LocalID, errName(err), err.Error()))
+	pyrt.Log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d failed=%s: %s", name, snap.LocalID, pyrt.ErrName(err), err.Error()))
 	if !w.reachJobCurrent(generation) {
 		return
 	}
@@ -317,11 +319,11 @@ func (w *GroupWorker) startAgentReachAsync(ev *Event, providerPrompt, senderIden
 	if w.Stopped() {
 		return false
 	}
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	select {
 	case w.reachSlots <- struct{}{}:
 	default:
-		log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d queued=no reason=max-inflight", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d queued=no reason=max-inflight", name, ev.LocalID))
 		return false
 	}
 	w.reachStateMu.Lock()
@@ -331,9 +333,9 @@ func (w *GroupWorker) startAgentReachAsync(ev *Event, providerPrompt, senderIden
 	case w.reachQueue <- &reachJob{generation, ev.Copy(), providerPrompt, senderIdentity}:
 	default:
 		<-w.reachSlots
-		log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d queued=no reason=queue-full", name, ev.LocalID))
+		pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s local_id=%d queued=no reason=queue-full", name, ev.LocalID))
 		return false
 	}
-	log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d queued=yes pending=%d max_inflight=%d", name, ev.LocalID, len(w.reachQueue), w.reachMaxInflight))
+	pyrt.Log(fmt.Sprintf("[v3.25-reach-async] group=%s local_id=%d queued=yes pending=%d max_inflight=%d", name, ev.LocalID, len(w.reachQueue), w.reachMaxInflight))
 	return true
 }

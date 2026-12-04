@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
@@ -39,7 +41,7 @@ var (
 	mdStoredTagRe          = pyre.MustCompile(`^\[群:([^\]]{1,80})\]\s*`)
 	mdHeadingRe            = pyre.MustCompile(`^#{2,3}\s*(.+?)\s*$`)
 	mdForbidden            = []string{"wxid_", "@chatroom", "dbwxid", "<think>", "/home/", "/opt/"}
-	mdMediaOnly            = strSet("[图片]", "[表情]", "[语音]", "[视频]", "[文件]")
+	mdMediaOnly            = pyrt.StrSet("[图片]", "[表情]", "[语音]", "[视频]", "[文件]")
 	mdSummaryTagRe         = pyre.MustCompile(`\[G\d{1,2}\]\s*`)
 	mdNewlineRe            = pyre.MustCompile(`\s*\n\s*`)
 	mdFenceOpenRe          = pyre.MustCompile("^```[a-zA-Z]*\\n?")
@@ -190,7 +192,7 @@ func mdStoreSuccess(scope, subject, doc string, cursorID int64) error {
 	if _, err := mdDB(); err != nil {
 		return err
 	}
-	t := now()
+	t := pyrt.Now()
 	mdDocLock.Lock()
 	defer mdDocLock.Unlock()
 	return stateTx(func(tx dbq) error {
@@ -236,7 +238,7 @@ func mdStoreFailure(scope, subject string) error {
 	if _, err := mdDB(); err != nil {
 		return err
 	}
-	t := now()
+	t := pyrt.Now()
 	mdDocLock.Lock()
 	defer mdDocLock.Unlock()
 	return stateTx(func(tx dbq) error {
@@ -270,8 +272,8 @@ var mdCallModel = func(prompt string, explicit bool) (string, error) {
 		}
 		return "", err
 	}
-	if v := res.Structured()["summary"]; truthy(v) {
-		return pyStr(v), nil
+	if v := res.Structured()["summary"]; pyrt.Truthy(v) {
+		return pyrt.PyStr(v), nil
 	}
 	return "", nil
 }
@@ -293,7 +295,7 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 	if wxid == "" {
 		return "", "", mdErr("invalid_member")
 	}
-	started := monotonic()
+	started := pyrt.Monotonic()
 	lock := mdSubjectLock("member", wxid)
 	lock.Lock()
 	// Released early below, and by the defer if anything panics.
@@ -338,7 +340,7 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 			mdLog("member", wxid, reason, false, started, kind, 0, 0)
 			return "", "", err
 		}
-		mdLog("member", wxid, reason, false, started, errName(err), 0, 0)
+		mdLog("member", wxid, reason, false, started, pyrt.ErrName(err), 0, 0)
 		return "", "", mdErr("internal")
 	}
 	serr := mdStoreSuccess("member", wxid, doc, maxID)
@@ -358,7 +360,7 @@ func memoryDocRebuildGroup(chatName string, explicit bool, reason string) (strin
 		reason = "scheduled"
 	}
 	chat := pystr.Strip(chatName)
-	started := monotonic()
+	started := pyrt.Monotonic()
 	lock := mdSubjectLock("group", chat)
 	lock.Lock()
 	locked := true
@@ -392,7 +394,7 @@ func memoryDocRebuildGroup(chatName string, explicit bool, reason string) (strin
 			mdLog("group", chat, reason, false, started, kind, 0, 0)
 			return "", err
 		}
-		mdLog("group", chat, reason, false, started, errName(err), 0, 0)
+		mdLog("group", chat, reason, false, started, pyrt.ErrName(err), 0, 0)
 		return "", mdErr("internal")
 	}
 	serr := mdStoreSuccess("group", chat, doc, maxID)

@@ -15,13 +15,15 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
 var (
-	LLM_ENDPOINT       = envStr("CW_LLM_ENDPOINT", "http://127.0.0.1:8643/v1/execute")
+	LLM_ENDPOINT       = pyrt.EnvStr("CW_LLM_ENDPOINT", "http://127.0.0.1:8643/v1/execute")
 	LLM_KEY_FILE       = "/etc/chatwarden/secrets/gateway.key"
 	LLM_TIMEOUT        = 130
 	LLM_VISION_TIMEOUT = 140
@@ -31,7 +33,7 @@ var (
 	MODEL_TOKEN        = "⟦cw-model-" + tokenHex(8) + "⟧"
 	_LLM_ACTIVE        int
 	_LLM_LOCK          sync.Mutex
-	SESSION_TURN_LIMIT = maxI(2, minI(6, envInt("CW_LLM_SESSION_TURNS", "3")))
+	SESSION_TURN_LIMIT = pyrt.MaxI(2, pyrt.MinI(6, pyrt.EnvInt("CW_LLM_SESSION_TURNS", "3")))
 )
 
 var AUX_TIMEOUTS = map[string]int{
@@ -97,7 +99,7 @@ func (r LLMResult) Py(key string) string {
 	if !ok {
 		return "None"
 	}
-	return pyStr(v)
+	return pyrt.PyStr(v)
 }
 
 // Structured is result["structured"] as a dict.
@@ -125,8 +127,8 @@ func llmBusy() bool {
 }
 
 // executeFormal is llm_client.execute_formal.
-func executeFormal(cfg GroupCfg, prompt string, explicit bool) (LLMResult, error) {
-	chat := pystr.Strip(cfgString(cfg, "chat_username"))
+func executeFormal(cfg pyrt.GroupCfg, prompt string, explicit bool) (LLMResult, error) {
+	chat := pystr.Strip(pyrt.CfgString(cfg, "chat_username"))
 	if !strings.HasSuffix(chat, "@chatroom") || !pystr.IsDigit(chat[:len(chat)-9]) {
 		return nil, llmErr("unpinned_group")
 	}
@@ -134,8 +136,8 @@ func executeFormal(cfg GroupCfg, prompt string, explicit bool) (LLMResult, error
 }
 
 // executePrivate is llm_client.execute_private.
-func executePrivate(cfg GroupCfg, prompt string, explicit bool) (LLMResult, error) {
-	peer := cfgString(cfg, "chat_username")
+func executePrivate(cfg pyrt.GroupCfg, prompt string, explicit bool) (LLMResult, error) {
+	peer := pyrt.CfgString(cfg, "chat_username")
 	if privatePeerRe.FullMatch(peer) == nil || cfg["name"] != "private:"+peer {
 		return nil, llmErr("invalid_private_identity")
 	}

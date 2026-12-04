@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -73,7 +75,7 @@ func (q *eventQueue) Locked(fn func(items *[]*Event)) {
 // GroupWorker is worker.GroupWorker.
 type GroupWorker struct {
 	resolved         *ResolvedGroup
-	groupCfg         GroupCfg
+	groupCfg         pyrt.GroupCfg
 	chatName         string
 	imagePipeline    *ImagePipeline
 	voicePipeline    *VoicePipeline
@@ -138,7 +140,7 @@ var (
 	startWorkerLoops = true
 	// Background jobs run like Python threads: a panic is logged and ends
 	// only that job.
-	goAsync   = goRecover("worker-async")
+	goAsync   = pyrt.GoRecover("worker-async")
 	afterFunc = func(d time.Duration, f func()) interface{ Stop() bool } { return time.AfterFunc(d, f) }
 )
 
@@ -171,59 +173,59 @@ func NewGroupWorker(resolved *ResolvedGroup, imagePipeline *ImagePipeline, profi
 	}
 	w.emoticonPipeline = NewEmoticonPipeline("", "")
 	decisionInitialize()
-	w.imageMaxAge = envFloat("CW_V3_IMAGE_PAIR_MAX_AGE", "120")
-	w.pendingWait = envFloat("CW_V3_NEXT_IMAGE_WAIT", "8")
-	w.adjacentQuoteMaxAge = maxF(1.0, envFloat("CW_V3_ADJACENT_QUOTE_MAX_AGE", "15"))
-	w.appContextMaxChars = maxI(1000, envInt("CW_V321_APP_CONTEXT_MAX_CHARS", "12000"))
-	name := repr(w.chatName)
-	log(fmt.Sprintf("[v3.21-appmsg] group=%s links=type4+type5 merged_record=type19 miniprogram=unchanged adjacent=%.0fs max_chars=%d record_media=text-only",
+	w.imageMaxAge = pyrt.EnvFloat("CW_V3_IMAGE_PAIR_MAX_AGE", "120")
+	w.pendingWait = pyrt.EnvFloat("CW_V3_NEXT_IMAGE_WAIT", "8")
+	w.adjacentQuoteMaxAge = pyrt.MaxF(1.0, pyrt.EnvFloat("CW_V3_ADJACENT_QUOTE_MAX_AGE", "15"))
+	w.appContextMaxChars = pyrt.MaxI(1000, pyrt.EnvInt("CW_V321_APP_CONTEXT_MAX_CHARS", "12000"))
+	name := pyrt.Repr(w.chatName)
+	pyrt.Log(fmt.Sprintf("[v3.21-appmsg] group=%s links=type4+type5 merged_record=type19 miniprogram=unchanged adjacent=%.0fs max_chars=%d record_media=text-only",
 		name, w.adjacentQuoteMaxAge, w.appContextMaxChars))
-	log("[v3.22-imagegen] group=" + name + " enabled=yes mode=text-to-image async=yes global_concurrency=1 " +
+	pyrt.Log("[v3.22-imagegen] group=" + name + " enabled=yes mode=text-to-image async=yes global_concurrency=1 " +
 		"backend=imagegen-gateway image_edit=single-reference-v3.23 proactive_trigger=no")
-	log("[v3.23-image-edit] group=" + name + " enabled=yes sources=adjacent+quoted-image+quoted-emoticon single_reference=yes " +
+	pyrt.Log("[v3.23-image-edit] group=" + name + " enabled=yes sources=adjacent+quoted-image+quoted-emoticon single_reference=yes " +
 		"explicit_mention_required=yes proactive_trigger=no ordinary_stickers=wake-no")
 
-	w.followupTTL = maxF(1.0, envFloat("CW_V36_FOLLOWUP_TTL_SEC", "180"))
+	w.followupTTL = pyrt.MaxF(1.0, pyrt.EnvFloat("CW_V36_FOLLOWUP_TTL_SEC", "180"))
 	w.followupGateQueue = make(chan *Event, 1)
 	w.followupGateSlot = newSemaphore(1)
 	w.voiceSlots = newSemaphore(2)
-	w.replyTextMax = maxI(1, envInt("CW_V335_TEXT_MAX_OUTSTANDING_PER_GROUP", "8"))
-	w.replyVisionMax = maxI(1, envInt("CW_V335_VISION_MAX_OUTSTANDING_PER_GROUP", "4"))
+	w.replyTextMax = pyrt.MaxI(1, pyrt.EnvInt("CW_V335_TEXT_MAX_OUTSTANDING_PER_GROUP", "8"))
+	w.replyVisionMax = pyrt.MaxI(1, pyrt.EnvInt("CW_V335_VISION_MAX_OUTSTANDING_PER_GROUP", "4"))
 	w.replyMax = w.replyTextMax + w.replyVisionMax
-	w.reachMaxInflight = maxI(1, envInt("CW_V325_REACH_MAX_INFLIGHT_PER_GROUP", "2"))
+	w.reachMaxInflight = pyrt.MaxI(1, pyrt.EnvInt("CW_V325_REACH_MAX_INFLIGHT_PER_GROUP", "2"))
 	w.reachQueue = make(chan *reachJob, w.reachMaxInflight)
 	w.reachSlots = newSemaphore(w.reachMaxInflight)
 
-	log(fmt.Sprintf("[v3.15-semantic-followup] group=%s ttl=%.0fs turn_limit=none semantic_gate=text-light+media-integrated", name, w.followupTTL))
-	log(fmt.Sprintf("[v3.24-followup-gate] group=%s pure_text=yes route=llm-classifier async=yes session=no "+
+	pyrt.Log(fmt.Sprintf("[v3.15-semantic-followup] group=%s ttl=%.0fs turn_limit=none semantic_gate=text-light+media-integrated", name, w.followupTTL))
+	pyrt.Log(fmt.Sprintf("[v3.24-followup-gate] group=%s pure_text=yes route=llm-classifier async=yes session=no "+
 		"gateway_timeout=4s client_timeout=5s effort=low context=%dx%d media_fallback=v3.15-integrated fail_closed=yes",
 		name, FOLLOWUP_GATE_CONTEXT_MESSAGES, FOLLOWUP_GATE_CONTEXT_CHARS))
 
-	w.quoteBefore = maxI(0, envInt("CW_V37_QUOTE_BEFORE", "5"))
-	w.quoteAfter = maxI(0, envInt("CW_V37_QUOTE_AFTER", "3"))
-	w.quoteMaxChars = maxI(120, envInt("CW_V37_QUOTE_MESSAGE_MAX_CHARS", "500"))
-	log(fmt.Sprintf("[v3.7-quote-context] group=%s before=%d after=%d max_chars=%d history_images=text-only",
+	w.quoteBefore = pyrt.MaxI(0, pyrt.EnvInt("CW_V37_QUOTE_BEFORE", "5"))
+	w.quoteAfter = pyrt.MaxI(0, pyrt.EnvInt("CW_V37_QUOTE_AFTER", "3"))
+	w.quoteMaxChars = pyrt.MaxI(120, pyrt.EnvInt("CW_V37_QUOTE_MESSAGE_MAX_CHARS", "500"))
+	pyrt.Log(fmt.Sprintf("[v3.7-quote-context] group=%s before=%d after=%d max_chars=%d history_images=text-only",
 		name, w.quoteBefore, w.quoteAfter, w.quoteMaxChars))
-	log("[v3.8-quote-image] group=" + name + " quoted_target=vision surrounding_history_images=text-only " +
+	pyrt.Log("[v3.8-quote-image] group=" + name + " quoted_target=vision surrounding_history_images=text-only " +
 		"exact_quoted_media_over_recent=yes fallback=v3.7-text-only")
 
 	w.initProactive()
 
-	log("[v3.100-newcomer-welcome] group=" + name + " enabled=" + yesNo(w.welcomeEnabled) +
+	pyrt.Log("[v3.100-newcomer-welcome] group=" + name + " enabled=" + pyrt.YesNo(w.welcomeEnabled) +
 		" source=type10000 async=text-dispatch session=no fallback=fixed")
 
 	w.replyDispatcher, _ = newReplyDispatcherHook("wechat-v335-reply-"+w.chatName, w.replyMax,
 		map[string]int{"text": 1, "vision": 2},
-		map[string]int{"text": w.replyTextMax, "vision": w.replyVisionMax}, log)
+		map[string]int{"text": w.replyTextMax, "vision": w.replyVisionMax}, pyrt.Log)
 	ownerJobsRegisterGroupWorker(w)
-	log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s enabled=yes max_outstanding=%d text_outstanding=%d vision_outstanding=%d "+
+	pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s enabled=yes max_outstanding=%d text_outstanding=%d vision_outstanding=%d "+
 		"text_concurrency=1 vision_concurrency=2 same_sender_serial=yes context_snapshot=yes late_send_guard=yes",
 		name, w.replyMax, w.replyTextMax, w.replyVisionMax))
 
 	if startWorkerLoops {
 		go w.reachRun()
 	}
-	log(fmt.Sprintf("[v3.29-reach-hardening] group=%s dispatcher=single-thread max_inflight=%d late_send_guard=yes", name, w.reachMaxInflight))
+	pyrt.Log(fmt.Sprintf("[v3.29-reach-hardening] group=%s dispatcher=single-thread max_inflight=%d late_send_guard=yes", name, w.reachMaxInflight))
 	if startWorkerLoops {
 		go w.v3144FollowupGateRun()
 		go w.run()
@@ -270,7 +272,7 @@ func (w *GroupWorker) Update(resolved *ResolvedGroup, profiles any) {
 	}
 }
 
-func (w *GroupWorker) cfg() GroupCfg {
+func (w *GroupWorker) cfg() pyrt.GroupCfg {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.groupCfg
@@ -326,7 +328,7 @@ func (w *GroupWorker) legacySender(senderWxid, display string) string {
 	if senderWxid != "" && senderWxid == w.ownerWxid {
 		return "me"
 	}
-	if senderWxid == "" && display == envStr("CW_OWNER_DISPLAY", "Owner") {
+	if senderWxid == "" && display == pyrt.EnvStr("CW_OWNER_DISPLAY", "Owner") {
 		return "me"
 	}
 	if senderWxid != "" || display != "" {
@@ -338,7 +340,7 @@ func (w *GroupWorker) legacySender(senderWxid, display string) string {
 const _V315_NO_REPLY_MARKER = "[V3.15_FOLLOWUP_NOT_ADDRESSED]"
 
 func (w *GroupWorker) expire() error {
-	t := monotonic()
+	t := pyrt.Monotonic()
 	w.followupPrune(t)
 	w.v396PruneLastVision(t)
 	w.v3211PruneBurst(t)
@@ -358,7 +360,7 @@ func (w *GroupWorker) expire() error {
 		stale = append(stale, ref)
 	}
 	var expired []string
-	for _, sender := range w.orderedKeys("p:", sortedKeys(w.pending)) {
+	for _, sender := range w.orderedKeys("p:", pyrt.SortedKeys(w.pending)) {
 		if t-w.pending[sender].Created > w.pendingWait {
 			expired = append(expired, sender)
 		}
@@ -378,9 +380,9 @@ func (w *GroupWorker) expire() error {
 			continue
 		}
 		ev := p.Event
-		log(fmt.Sprintf("group=%s pending next-image trigger expired local_id=%d; generation suppressed", repr(w.chatName), ev.LocalID))
-		if truthy(ev.Get("_v3206_quoted_image")) {
-			log(fmt.Sprintf("[v3.206-pending-expired] group=%s local_id=%d notice=suppressed reason=quoted-image", repr(w.chatName), ev.LocalID))
+		pyrt.Log(fmt.Sprintf("group=%s pending next-image trigger expired local_id=%d; generation suppressed", pyrt.Repr(w.chatName), ev.LocalID))
+		if pyrt.Truthy(ev.Get("_v3206_quoted_image")) {
+			pyrt.Log(fmt.Sprintf("[v3.206-pending-expired] group=%s local_id=%d notice=suppressed reason=quoted-image", pyrt.Repr(w.chatName), ev.LocalID))
 			continue
 		}
 		if err := w.sendFixed("我还没收到你说的那张图。"); err != nil {
@@ -461,7 +463,7 @@ func (w *GroupWorker) handle(ev *Event) error {
 
 // run is GroupWorker._run.
 func (w *GroupWorker) run() {
-	log("group-worker started for=" + repr(w.chatName))
+	pyrt.Log("group-worker started for=" + pyrt.Repr(w.chatName))
 	for !w.Stopped() {
 		ev, ok := w.q.Get(250 * time.Millisecond)
 		if !ok {
@@ -484,7 +486,7 @@ func (w *GroupWorker) run() {
 	for _, r := range refs {
 		w.cleanupImageRef(r)
 	}
-	log("group-worker stopped for=" + repr(w.chatName))
+	pyrt.Log("group-worker stopped for=" + pyrt.Repr(w.chatName))
 }
 
 func (w *GroupWorker) dispatchQueued(ev *Event) {
@@ -492,7 +494,7 @@ func (w *GroupWorker) dispatchQueued(ev *Event) {
 		if r := recover(); r != nil {
 			err, ok := r.(error)
 			if !ok {
-				err = newErr("RuntimeError", "%v", r)
+				err = pyrt.NewErr("RuntimeError", "%v", r)
 			}
 			w.logWorkerError(err)
 		}
@@ -514,16 +516,16 @@ func (w *GroupWorker) dispatchQueued(ev *Event) {
 }
 
 func (w *GroupWorker) logWorkerError(err error) {
-	name := repr(w.chatName)
+	name := pyrt.Repr(w.chatName)
 	var ve *VisionGenerationError
 	if errors.As(err, &ve) {
-		log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=yes error=%s", name, errName(err)))
+		pyrt.Log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=yes error=%s", name, pyrt.ErrName(err)))
 		if serr := w.sendFixed("这次识图链路失败了，你可以稍后再试一次。"); serr != nil {
-			log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=failed error=%s: %s", name, errName(serr), serr.Error()))
+			pyrt.Log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=failed error=%s: %s", name, pyrt.ErrName(serr), serr.Error()))
 		}
 		return
 	}
-	log(fmt.Sprintf("group=%s worker error: %s: %s", name, errName(err), err.Error()))
+	pyrt.Log(fmt.Sprintf("group=%s worker error: %s: %s", name, pyrt.ErrName(err), err.Error()))
 }
 
 // orderedKeys returns keys in Python dict insertion order (w.mu held).

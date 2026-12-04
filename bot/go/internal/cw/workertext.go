@@ -5,6 +5,8 @@ package cw
 import (
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -249,7 +251,7 @@ func _v3211_burst_image_ask(residue string) bool {
 
 func _v3100_clean_newcomer_names(values []string) []string {
 	out := []string{}
-	seen := set{}
+	seen := pyrt.Set{}
 	for _, v := range values {
 		name := pystr.Strip(v)
 		if name == "" || name == "你" || name == "我" || seen[name] {
@@ -318,7 +320,7 @@ type FormalReplyWork struct {
 	HasSender         bool
 	Display           string
 	LegacySender      string
-	GroupCfg          GroupCfg
+	GroupCfg          pyrt.GroupCfg
 	ContextSnapshot   *ContextSnapshot
 	QueuedAt          float64
 	ImageLocalID      int64

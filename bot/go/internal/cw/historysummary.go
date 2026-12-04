@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -179,7 +181,7 @@ func _group_history_unread_count(text string) (int, bool) {
 	if !ok || count <= 0 {
 		return 0, false
 	}
-	return minI(count, _GROUP_HISTORY_UNREAD_COUNT_MAX), true
+	return pyrt.MinI(count, _GROUP_HISTORY_UNREAD_COUNT_MAX), true
 }
 
 func _group_history_absence_request(text string) bool {
@@ -285,7 +287,7 @@ func _group_history_absence_window_spec(chatName, trigger, requestText string, n
 		return unresolved
 	}
 	nowTS := tsOf(nowDT)
-	lookback := maxF(0, nowTS-_GROUP_HISTORY_CLASSIFIER_MAX_WINDOW.Seconds())
+	lookback := pyrt.MaxF(0, nowTS-_GROUP_HISTORY_CLASSIFIER_MAX_WINDOW.Seconds())
 	rows, err := queryHistRows("SELECT id, content, created_at FROM group_messages "+
 		"WHERE chat=? AND sender_id=? AND created_at>=? AND created_at<=? ORDER BY created_at ASC, id ASC",
 		chatName, key, lookback, nowTS+5.0)
@@ -311,15 +313,15 @@ func _group_history_absence_window_spec(chatName, trigger, requestText string, n
 			continue
 		}
 		sdt, edt := fromTS(prev), fromTS(ret)
-		log("[v3.86-history-absence] " +
-			"group=" + repr(chatName) + " resolved=yes " +
+		pyrt.Log("[v3.86-history-absence] " +
+			"group=" + pyrt.Repr(chatName) + " resolved=yes " +
 			fmt.Sprintf("gap=%.1fs ", gap) +
 			"start=" + histTime(sdt) + " " +
 			"end=" + histTime(edt))
 		return &HistorySpec{StartTS: start, EndTS: end, StartText: histTime(sdt), EndText: histTime(edt), Source: "sender-absence-gap"}
 	}
-	log("[v3.86-history-absence] " +
-		"group=" + repr(chatName) + " resolved=no reason=no-recent-30m-gap")
+	pyrt.Log("[v3.86-history-absence] " +
+		"group=" + pyrt.Repr(chatName) + " resolved=no reason=no-recent-30m-gap")
 	return unresolved
 }
 
@@ -428,22 +430,22 @@ func _history_intent_shadow_candidate(text string) bool {
 	return _group_history_semantic_candidate(current) || _GROUP_HISTORY_ABSENCE_SELF_RE.Has(current) || ok
 }
 
-func _history_intent_snapshot(chatName string, cfg GroupCfg, trigger, requestText string, nowDT time.Time) *HistoryIntentSnapshot {
+func _history_intent_snapshot(chatName string, cfg pyrt.GroupCfg, trigger, requestText string, nowDT time.Time) *HistoryIntentSnapshot {
 	current := beforeReply(requestText)
 	if current == "" {
 		return nil
 	}
-	sender := orStr(_v317_sender_wxid(trigger), pystr.Strip(trigger))
+	sender := pyrt.OrStr(_v317_sender_wxid(trigger), pystr.Strip(trigger))
 	return &HistoryIntentSnapshot{
 		CurrentMessage: current,
 		Aliases:        [][2]string{{pystr.Strip(chatName), "THIS_CHAT"}, {senderLabel(trigger, cfg), "CURRENT_SENDER"}},
-		ChatIdentity:   orStr(cfgString(cfg, "chat_username"), chatName),
+		ChatIdentity:   pyrt.OrStr(pyrt.CfgString(cfg, "chat_username"), chatName),
 		SenderIdentity: sender,
 		CreatedAt:      tsOf(nowDT),
 	}
 }
 
-func _history_intent_shadow_observe(chatName string, cfg GroupCfg, trigger, requestText string, nowDT time.Time, legacyRoute string) bool {
+func _history_intent_shadow_observe(chatName string, cfg pyrt.GroupCfg, trigger, requestText string, nowDT time.Time, legacyRoute string) bool {
 	if !decisionEnabled() {
 		return false
 	}
@@ -453,7 +455,7 @@ func _history_intent_shadow_observe(chatName string, cfg GroupCfg, trigger, requ
 	}
 	queued := decisionSubmitHistoryIntent(snap, legacyRoute)
 	if !queued {
-		log("[v3.163-decision-history-shadow] queued=no behavior=legacy")
+		pyrt.Log("[v3.163-decision-history-shadow] queued=no behavior=legacy")
 	}
 	return queued
 }
@@ -461,13 +463,13 @@ func _history_intent_shadow_observe(chatName string, cfg GroupCfg, trigger, requ
 func _llm_history_range(prompt string, nowDT time.Time) *HistorySpec {
 	failed := &HistorySpec{Mode: "classification_failed", Source: "llm-classifier-failed"}
 	if !trySem(_GROUP_HISTORY_CLASSIFIER_SEM) {
-		log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=LLMExecutionError fallback=no")
+		pyrt.Log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=LLMExecutionError fallback=no")
 		return failed
 	}
 	defer releaseSem(_GROUP_HISTORY_CLASSIFIER_SEM)
 	res, err := callLLMAuxiliary("history_metadata", prompt, true, "")
 	if err != nil {
-		log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=" + errName(err) + " fallback=no")
+		pyrt.Log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=" + pyrt.ErrName(err) + " fallback=no")
 		return failed
 	}
 	st := res.Structured()
@@ -481,7 +483,7 @@ func _llm_history_range(prompt string, nowDT time.Time) *HistorySpec {
 		return &HistorySpec{StartTS: 0, EndTS: tsOf(nowDT), StartText: "本地最早记录", EndText: histTime(nowDT), Source: "llm-all-history"}
 	case "window":
 	default:
-		log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=ValueError fallback=no")
+		pyrt.Log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=ValueError fallback=no")
 		return failed
 	}
 	startS, _ := st["start"].(string)
@@ -489,7 +491,7 @@ func _llm_history_range(prompt string, nowDT time.Time) *HistorySpec {
 	start, ok1 := _group_history_parse_classifier_datetime(startS)
 	end, ok2 := _group_history_parse_classifier_datetime(endS)
 	if !ok1 || !ok2 || !start.Before(end) || end.After(nowDT.Add(5*time.Minute)) || end.Sub(start) > _GROUP_HISTORY_CLASSIFIER_MAX_WINDOW {
-		log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=ValueError fallback=no")
+		pyrt.Log("[v3.132-llm-aux] task=history_metadata fail_closed=yes error=ValueError fallback=no")
 		return failed
 	}
 	return spec(start, end, "llm-window")
@@ -635,9 +637,9 @@ func _group_history_previous_window_spec(chatName, trigger string, nowDT time.Ti
 		end = tsOf(nowDT) - 24*3600
 		start = end - 24*3600
 	} else {
-		width := minF(maxF(e-s, 3600.0), _GROUP_HISTORY_CLASSIFIER_MAX_WINDOW.Seconds())
+		width := pyrt.MinF(pyrt.MaxF(e-s, 3600.0), _GROUP_HISTORY_CLASSIFIER_MAX_WINDOW.Seconds())
 		end = s
-		start = maxF(0, end-width)
+		start = pyrt.MaxF(0, end-width)
 	}
 	sdt, edt := fromTS(start), fromTS(end)
 	if !sdt.Before(edt) {

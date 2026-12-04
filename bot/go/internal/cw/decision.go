@@ -19,14 +19,18 @@ import (
 	"sync"
 	"time"
 
+	"wxchatwarden/bot/internal/pybridge"
+
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
 var (
-	DECISION_ENDPOINT        = envStr("CW_DECISION_ENDPOINT", "http://127.0.0.1:8645/v1/decide")
-	DECISION_HEALTH_ENDPOINT = envStr("CW_DECISION_HEALTH_ENDPOINT", "http://127.0.0.1:8645/healthz")
+	DECISION_ENDPOINT        = pyrt.EnvStr("CW_DECISION_ENDPOINT", "http://127.0.0.1:8645/v1/decide")
+	DECISION_HEALTH_ENDPOINT = pyrt.EnvStr("CW_DECISION_HEALTH_ENDPOINT", "http://127.0.0.1:8645/healthz")
 	DECISION_KEY_FILE        = "/etc/chatwarden/secrets/decision_gateway.key"
 	CURRENT_DECISIONS        = []string{"followup_v2", "history_intent_v1", "media_route_v3"}
 )
@@ -234,7 +238,7 @@ var decisionContracts = map[string]struct {
 	"media_route_v3":    {3, []string{"wants_generate_new_image", "wants_edit_existing_image", "wants_visual_understanding", "wants_text_only"}},
 }
 
-var decisionKnownErrors = strSet("auth_failed", "invalid_request", "unknown_decision_kind", "upstream_timeout",
+var decisionKnownErrors = pyrt.StrSet("auth_failed", "invalid_request", "unknown_decision_kind", "upstream_timeout",
 	"upstream_auth", "upstream_rate_limit", "upstream_error", "model_unavailable",
 	"response_invalid", "busy", "shutdown")
 
@@ -285,15 +289,15 @@ func validateDecisionResponse(data map[string]any, req *pyjson.Object) (map[stri
 		}
 		switch kind {
 		case "followup_v2":
-			if a, _ := judged["action"].(string); !strSet("reply", "silent", "host_fallback")[a] {
+			if a, _ := judged["action"].(string); !pyrt.StrSet("reply", "silent", "host_fallback")[a] {
 				return nil, decErr("response_invalid")
 			}
 		case "history_intent_v1":
-			if a, _ := judged["route"].(string); !strSet("none", "summary", "targeted_lookup", "count_lookup", "previous_window", "host_fallback")[a] {
+			if a, _ := judged["route"].(string); !pyrt.StrSet("none", "summary", "targeted_lookup", "count_lookup", "previous_window", "host_fallback")[a] {
 				return nil, decErr("response_invalid")
 			}
 		case "media_route_v3":
-			if a, _ := judged["route"].(string); !strSet("imagegen", "image_edit", "vision", "text", "host_fallback")[a] {
+			if a, _ := judged["route"].(string); !pyrt.StrSet("imagegen", "image_edit", "vision", "text", "host_fallback")[a] {
 				return nil, decErr("response_invalid")
 			}
 		default:
@@ -375,7 +379,7 @@ func discoverModes() (map[string]string, error) {
 	out := map[string]string{}
 	for _, k := range CURRENT_DECISIONS {
 		v, _ := modes[k].(string)
-		if !strSet("off", "shadow", "active")[v] {
+		if !pyrt.StrSet("off", "shadow", "active")[v] {
 			return nil, decErr("response_invalid")
 		}
 		out[k] = v
@@ -432,18 +436,18 @@ func (l *shadowLane) run() {
 			l.mu.Lock()
 			l.errors++
 			l.mu.Unlock()
-			kind := errName(err)
+			kind := pyrt.ErrName(err)
 			var de *DecisionClientError
 			if errors.As(err, &de) {
 				kind = de.Kind
 			}
-			printOut("[v3.163-decision-shadow] kind=%s request_id=%s error=%s behavior=unchanged\n", job.kind, rid, kind)
+			pyrt.PrintOut("[v3.163-decision-shadow] kind=%s request_id=%s error=%s behavior=unchanged\n", job.kind, rid, kind)
 			continue
 		}
 		l.mu.Lock()
 		l.completed++
 		l.mu.Unlock()
-		printOut("[v3.163-decision-shadow] kind=%s request_id=%s recorded=yes mode=shadow behavior=%s\n", job.kind, rid, behavior)
+		pyrt.PrintOut("[v3.163-decision-shadow] kind=%s request_id=%s recorded=yes mode=shadow behavior=%s\n", job.kind, rid, behavior)
 	}
 }
 
@@ -462,14 +466,14 @@ func decisionInitialize() {
 		if override, ok := os.LookupEnv("CW_DECISION_SHADOW"); ok {
 			enabled = override == "1"
 		} else {
-			raw, err := os.ReadFile(filepath.Join(botDir(), "decision-shadow.json"))
+			raw, err := os.ReadFile(filepath.Join(pybridge.BotDir(), "decision-shadow.json"))
 			if err != nil {
-				printOut("[v3.167-decision-decision] enabled=no reason=config-or-key-missing behavior=legacy\n")
+				pyrt.PrintOut("[v3.167-decision-decision] enabled=no reason=config-or-key-missing behavior=legacy\n")
 				return
 			}
 			var cfg map[string]any
 			if json.Unmarshal(raw, &cfg) != nil {
-				printOut("[v3.167-decision-decision] enabled=no error=JSONDecodeError behavior=legacy\n")
+				pyrt.PrintOut("[v3.167-decision-decision] enabled=no error=JSONDecodeError behavior=legacy\n")
 				return
 			}
 			enabled = cfg["enabled"] == true
@@ -479,17 +483,17 @@ func decisionInitialize() {
 		}
 		raw, err := os.ReadFile(DECISION_KEY_FILE)
 		if err != nil {
-			printOut("[v3.167-decision-decision] enabled=no reason=config-or-key-missing behavior=legacy\n")
+			pyrt.PrintOut("[v3.167-decision-decision] enabled=no reason=config-or-key-missing behavior=legacy\n")
 			return
 		}
 		key := pystr.Strip(string(raw))
 		if pystr.Len(key) < 32 {
-			printOut("[v3.167-decision-decision] enabled=no error=ValueError behavior=legacy\n")
+			pyrt.PrintOut("[v3.167-decision-decision] enabled=no error=ValueError behavior=legacy\n")
 			return
 		}
 		modes, err := discoverModes()
 		if err != nil {
-			printOut("[v3.167-decision-decision] enabled=no error=%s behavior=legacy\n", errName(err))
+			pyrt.PrintOut("[v3.167-decision-decision] enabled=no error=%s behavior=legacy\n", pyrt.ErrName(err))
 			return
 		}
 		decKey, decHaveKey, decModes = key, true, modes
@@ -505,7 +509,7 @@ func decisionInitialize() {
 		for _, k := range CURRENT_DECISIONS {
 			parts = append(parts, k+":"+modes[k])
 		}
-		printOut("[v3.167-decision-decision] enabled=yes decisions=%s shadow_workers=%d fallback=legacy\n", strings.Join(parts, "+"), workers)
+		pyrt.PrintOut("[v3.167-decision-decision] enabled=yes decisions=%s shadow_workers=%d fallback=legacy\n", strings.Join(parts, "+"), workers)
 	})
 }
 
@@ -555,7 +559,7 @@ func activeDecide(kind string, payload func(key string) *pyjson.Object, field st
 	if _, ok := judged[field]; !ok {
 		shown = "None"
 	}
-	printOut("[v3.167-decision-active] kind=%s request_id=%v judged=%s fallback=no\n", kind, rid, shown)
+	pyrt.PrintOut("[v3.167-decision-active] kind=%s request_id=%v judged=%s fallback=no\n", kind, rid, shown)
 	return result, nil
 }
 

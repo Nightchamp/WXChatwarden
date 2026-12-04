@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -69,7 +71,7 @@ func backfillGroupHistoryEvents(chatName, chatUsername string, events []*Event) 
 	defer lock.Unlock()
 	err := stateTx(func(tx dbq) error {
 		for _, p := range prepared {
-			r, err := tx.Exec("INSERT OR IGNORE INTO v395_history_backfill_seen (chat_username, local_id, recorded_at) VALUES (?, ?, ?)", username, p.localID, now())
+			r, err := tx.Exec("INSERT OR IGNORE INTO v395_history_backfill_seen (chat_username, local_id, recorded_at) VALUES (?, ?, ?)", username, p.localID, pyrt.Now())
 			if err != nil {
 				return err
 			}

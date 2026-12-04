@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyjson"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -58,13 +60,13 @@ func v317ReplaceGroupMemoryFromEvents(chatName string, events []*Event) (Backfil
 			return err
 		}
 		for _, p := range pinnedRows {
-			first := now()
+			first := pyrt.Now()
 			if p.first.Valid && p.first.Float64 != 0 {
 				first = p.first.Float64
 			}
 			if _, err := tx.Exec("INSERT INTO v317_user_memory (chat, sender_wxid, recent_json, facts_json, pinned_json, "+
 				"message_count, first_seen, updated_at) VALUES (?, ?, '[]', '[]', ?, 0, ?, ?)",
-				chat, p.wxid, p.pinned, first, now()); err != nil {
+				chat, p.wxid, p.pinned, first, pyrt.Now()); err != nil {
 				return err
 			}
 		}
@@ -78,7 +80,7 @@ func v317ReplaceGroupMemoryFromEvents(chatName string, events []*Event) (Backfil
 				if st.Oldest <= 0 || ts < st.Oldest {
 					st.Oldest = ts
 				}
-				st.Newest = maxF(st.Newest, ts)
+				st.Newest = pyrt.MaxF(st.Newest, ts)
 			}
 			sender := pystr.Strip(ev.SenderUsername)
 			ok, err := _v317_remember_in_conn(tx, chat, sender, ev.Text, ts)
@@ -100,7 +102,7 @@ func v317ReplaceGroupMemoryFromEvents(chatName string, events []*Event) (Backfil
 
 func v317FinishRawWechatBackfill(stats map[string]BackfillStats) error {
 	obj := pyjson.NewObject()
-	for _, chat := range sortedKeys(stats) {
+	for _, chat := range pyrt.SortedKeys(stats) {
 		s := stats[chat]
 		obj.Set(chat, pyjson.NewObject().
 			Set("scanned", s.Scanned).Set("remembered", s.Remembered).Set("users", s.Users).
@@ -108,12 +110,12 @@ func v317FinishRawWechatBackfill(stats map[string]BackfillStats) error {
 	}
 	value := pyjson.MustDumps(obj, pyjson.Options{SortKeys: true})
 	return stateTx(func(tx dbq) error {
-		_, err := tx.Exec("INSERT OR REPLACE INTO v317_user_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "raw-wechat-backfill-v2", value, now())
+		_, err := tx.Exec("INSERT OR REPLACE INTO v317_user_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "raw-wechat-backfill-v2", value, pyrt.Now())
 		return err
 	})
 }
 
-func _v340_backfill_if_needed(q dbq, groups []GroupCfg) (bool, map[string][3]int, error) {
+func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][3]int, error) {
 	var marker sql.NullString
 	err := q.QueryRow("SELECT value FROM v340_group_memory_meta WHERE key=?", "local-group-backfill-v1").Scan(&marker)
 	if err == nil {
@@ -127,7 +129,7 @@ func _v340_backfill_if_needed(q dbq, groups []GroupCfg) (bool, map[string][3]int
 		if g == nil {
 			continue
 		}
-		name := pystr.Strip(cfgString(g, "name"))
+		name := pystr.Strip(pyrt.CfgString(g, "name"))
 		if name != "" && !strings.HasPrefix(name, "private:") && !containsString(names, name) {
 			names = append(names, name)
 		}
@@ -161,7 +163,7 @@ func _v340_backfill_if_needed(q dbq, groups []GroupCfg) (bool, map[string][3]int
 			sender := pystr.Strip(r.sender)
 			text := _v317_clean_text(r.content, _V340_MESSAGE_MAX_CHARS)
 			if text != "" && !_v317_is_sensitive_text(text) {
-				rolling = append(rolling, GroupMemoryMessage{Sender: orStr(sender, "unknown"), Text: text})
+				rolling = append(rolling, GroupMemoryMessage{Sender: pyrt.OrStr(sender, "unknown"), Text: text})
 				if len(rolling) > _V340_EPISODE_MESSAGES {
 					rolling = rolling[len(rolling)-_V340_EPISODE_MESSAGES:]
 				}
@@ -195,7 +197,7 @@ func _v340_backfill_if_needed(q dbq, groups []GroupCfg) (bool, map[string][3]int
 		if len(memories) > 0 {
 			if _, err := q.Exec("INSERT INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, ?, ?) "+
 				"ON CONFLICT(chat) DO UPDATE SET memories_json=excluded.memories_json,memory_count=excluded.memory_count,updated_at=excluded.updated_at",
-				chat, dumpsMemories(memories), candidates, now()); err != nil {
+				chat, dumpsMemories(memories), candidates, pyrt.Now()); err != nil {
 				return false, nil, err
 			}
 		}
@@ -203,12 +205,12 @@ func _v340_backfill_if_needed(q dbq, groups []GroupCfg) (bool, map[string][3]int
 		statsObj.Set(chat, pyjson.NewObject().Set("scanned", len(all)).Set("memories", len(memories)).Set("candidates", candidates))
 	}
 	value := pyjson.MustDumps(statsObj, pyjson.Options{SortKeys: true})
-	_, err = q.Exec("INSERT OR REPLACE INTO v340_group_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "local-group-backfill-v1", value, now())
+	_, err = q.Exec("INSERT OR REPLACE INTO v340_group_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "local-group-backfill-v1", value, pyrt.Now())
 	return true, stats, err
 }
 
 // migrateHistory is core.migrate_history.
-func migrateHistory(groups []GroupCfg) error {
+func migrateHistory(groups []pyrt.GroupCfg) error {
 	var backfilled, groupBackfilled bool
 	var messages, users int
 	var groupStats map[string][3]int
@@ -225,7 +227,7 @@ func migrateHistory(groups []GroupCfg) error {
 		return err
 	}
 	if backfilled {
-		log("[v3.17-user-memory] " +
+		pyrt.Log("[v3.17-user-memory] " +
 			fmt.Sprintf("backfill=yes messages=%d users=%d ", messages, users) +
 			"scope=per-chat-sender")
 	}
@@ -235,7 +237,7 @@ func migrateHistory(groups []GroupCfg) error {
 			scanned += s[0]
 			mems += s[1]
 		}
-		log("[v3.40-group-memory] backfill=yes " +
+		pyrt.Log("[v3.40-group-memory] backfill=yes " +
 			fmt.Sprintf("groups=%d scanned=%d memories=%d ", len(groupStats), scanned, mems) +
 			"source=group_messages")
 	}

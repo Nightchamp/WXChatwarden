@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
@@ -26,7 +28,7 @@ func (db *MessageDb) v369PlaintextJSONQuery(relKey, query string) ([]map[string]
 	if path == "" {
 		return nil, errors.New("WAL-aware store file unavailable")
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +125,7 @@ func (db *MessageDb) v330DirectRowsAfter(meta *DBMeta, table string, cursor int6
 			"WCDB_CT_message_content AS content_ct, "+
 			"hex(source) AS source_hex, WCDB_CT_source AS source_ct "+
 			"FROM [%s] WHERE local_id > %d ORDER BY local_id ASC LIMIT %d",
-		table, cursor, maxI(1, minI(200, limit))))
+		table, cursor, pyrt.MaxI(1, pyrt.MinI(200, limit))))
 	if err != nil {
 		return nil, err
 	}

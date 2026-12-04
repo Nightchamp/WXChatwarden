@@ -8,11 +8,13 @@ import (
 	"sort"
 	"unicode/utf8"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pyre"
 	"wxchatwarden/bot/internal/pystr"
 )
 
-var _V333_GROUP_NICKNAME_ENABLED = envOn("CW_V333_GROUP_NICKNAME", "1")
+var _V333_GROUP_NICKNAME_ENABLED = pyrt.EnvOn("CW_V333_GROUP_NICKNAME", "1")
 
 // splitLocalType is MessageDb._split_local_type.
 func splitLocalType(v int64) (int64, int64) { return splitType(v) }
@@ -163,7 +165,7 @@ func (db *MessageDb) loadGroupMemberNames() (map[string]map[string]string, error
 	if path == "" {
 		return map[string]map[string]string{}, nil
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +251,7 @@ func (db *MessageDb) CurrentJoinedChatrooms(names map[string]string) (map[string
 	if names == nil {
 		names = db.Names()
 	}
-	conn, err := openSQLite(path)
+	conn, err := pyrt.OpenSQLite(path)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +275,7 @@ func (db *MessageDb) CurrentJoinedChatrooms(names map[string]string) (map[string
 		if u == "" {
 			continue
 		}
-		result[u] = pystr.Strip(orStr(orStr(names[u], nick.String), remark.String))
+		result[u] = pystr.Strip(pyrt.OrStr(pyrt.OrStr(names[u], nick.String), remark.String))
 	}
 	return result, rows.Err()
 }
@@ -298,5 +300,5 @@ func (db *MessageDb) GroupMemberDisplay(chatUsername, senderUsername string, nam
 	if !ok {
 		v = senderUsername
 	}
-	return pystr.Strip(orStr(v, senderUsername))
+	return pystr.Strip(pyrt.OrStr(v, senderUsername))
 }

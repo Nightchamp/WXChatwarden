@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
@@ -22,7 +24,7 @@ func (r *Runtime) baselinePrivate(snap *Snapshot, reason string) error {
 		r.privateState[u] = privateMark{item.Signature, item.LastTimestamp}
 	}
 	r.privateEmptyEdges = map[string]privateEdge{}
-	log(fmt.Sprintf("[v3.10-private] baseline reason=%s sessions=%d replay=no", reason, len(r.privateState)))
+	pyrt.Log(fmt.Sprintf("[v3.10-private] baseline reason=%s sessions=%d replay=no", reason, len(r.privateState)))
 	return nil
 }
 
@@ -43,7 +45,7 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 	if !r.privateEnabled {
 		return 0, nil
 	}
-	t := monotonic()
+	t := pyrt.Monotonic()
 	if t-r.privateLastPoll < r.privatePollSeconds {
 		return 0, nil
 	}
@@ -54,9 +56,9 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 	}
 	catchErr(func() error { notePrivateSessions(sessions); return nil })
 	total := 0
-	wallNow := now()
+	wallNow := pyrt.Now()
 	refreshed := false
-	for _, username := range sortedKeys(sessions) {
+	for _, username := range pyrt.SortedKeys(sessions) {
 		item := sessions[username]
 		previous, hasPrev := r.privateState[username]
 		var previousTimestamp int64
@@ -99,7 +101,7 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 			return err
 		})
 		if err != nil {
-			log(fmt.Sprintf("[v3.10-private] peer=%s read_error=%s: %s", repr(username), errName(err), err.Error()))
+			pyrt.Log(fmt.Sprintf("[v3.10-private] peer=%s read_error=%s: %s", pyrt.Repr(username), pyrt.ErrName(err), err.Error()))
 			r.privateState[username] = privateMark{item.Signature, item.LastTimestamp}
 			delete(r.privateEmptyEdges, username)
 			continue
@@ -121,23 +123,23 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 				}
 				attempts = edge.attempts + 1
 			}
-			age := maxF(0, t-firstSeen)
+			age := pyrt.MaxF(0, t-firstSeen)
 			if age < r.privateEdgeGrace {
 				r.privateEmptyEdges[username] = privateEdge{item.Signature, firstSeen, attempts}
 				if attempts == 1 {
-					log(fmt.Sprintf("[v3.59-private-edge] peer=%s session_changed=yes message_edge=not-visible checkpoint=deferred", repr(username)))
+					pyrt.Log(fmt.Sprintf("[v3.59-private-edge] peer=%s session_changed=yes message_edge=not-visible checkpoint=deferred", pyrt.Repr(username)))
 				}
 				continue
 			}
 			r.privateState[username] = privateMark{item.Signature, item.LastTimestamp}
 			delete(r.privateEmptyEdges, username)
-			log(fmt.Sprintf("[v3.59-private-edge] peer=%s session_changed=yes message_edge=not-visible checkpoint=baselined age=%.2fs", repr(username), age))
+			pyrt.Log(fmt.Sprintf("[v3.59-private-edge] peer=%s session_changed=yes message_edge=not-visible checkpoint=baselined age=%.2fs", pyrt.Repr(username), age))
 			continue
 		}
 		delete(r.privateEmptyEdges, username)
 		r.privateState[username] = privateMark{item.Signature, item.LastTimestamp}
 		if !resolved.SendSafe {
-			log(fmt.Sprintf("[v3.10-private] peer=%s chat=%s reply_suppressed=yes reason=%s", repr(username), repr(resolved.ChatName), resolved.SendSafeReason))
+			pyrt.Log(fmt.Sprintf("[v3.10-private] peer=%s chat=%s reply_suppressed=yes reason=%s", pyrt.Repr(username), pyrt.Repr(resolved.ChatName), resolved.SendSafeReason))
 			continue
 		}
 		var incoming []*Event
@@ -162,7 +164,7 @@ func (r *Runtime) pollPrivate(snap *Snapshot) (int, error) {
 			w.Put(ev)
 			total++
 		}
-		log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s new_incoming=%d worker_q=%d", repr(resolved.ChatName), repr(username), len(incoming), w.q.Len()))
+		pyrt.Log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s new_incoming=%d worker_q=%d", pyrt.Repr(resolved.ChatName), pyrt.Repr(username), len(incoming), w.q.Len()))
 	}
 	return total, nil
 }

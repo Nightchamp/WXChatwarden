@@ -5,16 +5,18 @@ import (
 	"fmt"
 	"strings"
 
+	"wxchatwarden/bot/internal/pyrt"
+
 	"wxchatwarden/bot/internal/pystr"
 )
 
-func osGroupText(index string, cfg GroupCfg) string {
+func osGroupText(index string, cfg pyrt.GroupCfg) string {
 	personality := pystr.Strip(pyStrOr(cfg["personality"]))
-	def := pystr.Strip(orStr(pyStrOr(cfg["default_personality"]), personality))
+	def := pystr.Strip(pyrt.OrStr(pyStrOr(cfg["default_personality"]), personality))
 	custom := personality != def
 	cooldown := func(key string) string {
 		if v, ok := cfg[key]; ok {
-			f, _ := pyFloatOf(v)
+			f, _ := pyrt.PyFloatOf(v)
 			return fmtDuration(f)
 		}
 		return fmtDuration(osDefaultCooldown) + "（默认）"
@@ -32,7 +34,7 @@ func osGroupText(index string, cfg GroupCfg) string {
 		kind = "自定义"
 	}
 	return strings.Join([]string{
-		index + ". " + cfgString(cfg, "name"),
+		index + ". " + pyrt.CfgString(cfg, "name"),
 		"总开关：" + mute,
 		"主动发言：" + osYN(osFlag(cfg, "proactive_enabled")),
 		"主动冷却：" + cooldown("proactive_any_bot_cooldown_sec"),
@@ -40,11 +42,11 @@ func osGroupText(index string, cfg GroupCfg) string {
 		"入群欢迎：" + osYN(osFlag(cfg, "welcome_enabled")),
 		"后台配置保密：" + osYN(cfg["runtime_privacy_enabled"] != false),
 		fmt.Sprintf("人格：%s，%d字", kind, pystr.Len(personality)),
-		"人格开头：" + orStr(preview, "（空）"),
+		"人格开头：" + pyrt.OrStr(preview, "（空）"),
 	}, "\n")
 }
 
-func (o *OwnerSettings) boolSetting(cfg GroupCfg, args []string, key, item, label string) error {
+func (o *OwnerSettings) boolSetting(cfg pyrt.GroupCfg, args []string, key, item, label string) error {
 	value, ok := false, false
 	if len(args) == 1 {
 		value, ok = osSwitch(args[0])
@@ -56,8 +58,8 @@ func (o *OwnerSettings) boolSetting(cfg GroupCfg, args []string, key, item, labe
 	if err := o.write(osIdentityOf(cfg), map[string]any{key: value}, []string{key}, nil); err != nil {
 		return err
 	}
-	name := cfgString(cfg, "name")
-	log("[v3.170-owner-settings] group=" + repr(name) + " action=" + key + " value=" + osYN(value) + " changed=yes")
+	name := pyrt.CfgString(cfg, "name")
+	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(name) + " action=" + key + " value=" + osYN(value) + " changed=yes")
 	state := "关闭"
 	if value {
 		state = "开启"
@@ -66,7 +68,7 @@ func (o *OwnerSettings) boolSetting(cfg GroupCfg, args []string, key, item, labe
 	return nil
 }
 
-func (o *OwnerSettings) cooldownSetting(cfg GroupCfg, args []string, item string) error {
+func (o *OwnerSettings) cooldownSetting(cfg pyrt.GroupCfg, args []string, item string) error {
 	key := osCooldownKeys[item]
 	if len(args) != 1 {
 		o.reply("用法：/设置 <群号> " + item + " <时长>|默认")
@@ -90,8 +92,8 @@ func (o *OwnerSettings) cooldownSetting(cfg GroupCfg, args []string, item string
 		}
 		shown = fmtDuration(seconds)
 	}
-	name := cfgString(cfg, "name")
-	log("[v3.170-owner-settings] group=" + repr(name) + " action=" + key + " value=" + shown + " changed=yes")
+	name := pyrt.CfgString(cfg, "name")
+	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(name) + " action=" + key + " value=" + shown + " changed=yes")
 	suffix := ""
 	if !osFlag(cfg, "proactive_enabled") {
 		suffix = "（当前主动发言是关闭的）"
@@ -100,7 +102,7 @@ func (o *OwnerSettings) cooldownSetting(cfg GroupCfg, args []string, item string
 	return nil
 }
 
-func (o *OwnerSettings) muteSwitch(cfg GroupCfg, args []string) error {
+func (o *OwnerSettings) muteSwitch(cfg pyrt.GroupCfg, args []string) error {
 	value, ok := false, false
 	if len(args) == 1 {
 		value, ok = osSwitch(args[0])
@@ -110,12 +112,12 @@ func (o *OwnerSettings) muteSwitch(cfg GroupCfg, args []string) error {
 		return nil
 	}
 	id := osIdentityOf(cfg)
-	name := cfgString(cfg, "name")
+	name := pyrt.CfgString(cfg, "name")
 	if value {
 		if err := o.write(id, nil, nil, []string{"muted"}); err != nil {
 			return err
 		}
-		log("[v3.170-owner-settings] group=" + repr(name) + " action=muted value=关 changed=yes")
+		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(name) + " action=muted value=关 changed=yes")
 		o.reply(name + "：总开关已打开，从现在起正常处理（关闭期间的消息不会补）")
 		return nil
 	}
@@ -123,15 +125,15 @@ func (o *OwnerSettings) muteSwitch(cfg GroupCfg, args []string) error {
 	return nil
 }
 
-func (o *OwnerSettings) personality(cfg GroupCfg, args []string, raw string) error {
+func (o *OwnerSettings) personality(cfg pyrt.GroupCfg, args []string, raw string) error {
 	id := osIdentityOf(cfg)
-	name := cfgString(cfg, "name")
+	name := pyrt.CfgString(cfg, "name")
 	if len(args) == 0 {
-		o.reply(name + " 当前人格：\n" + orStr(pystr.Strip(pyStrOr(cfg["personality"])), "（空）"))
+		o.reply(name + " 当前人格：\n" + pyrt.OrStr(pystr.Strip(pyStrOr(cfg["personality"])), "（空）"))
 		return nil
 	}
 	if len(args) == 1 && args[0] == "默认" {
-		def := pystr.Strip(pyStrOr(orAny(cfg["default_personality"], orAny(cfg["personality"], ""))))
+		def := pystr.Strip(pyStrOr(pyrt.OrAny(cfg["default_personality"], pyrt.OrAny(cfg["personality"], ""))))
 		o.setPending(id, "personality_default", "把 "+name+" 恢复为默认人格", &def, nil, "", "")
 		return nil
 	}
@@ -147,8 +149,8 @@ func (o *OwnerSettings) personality(cfg GroupCfg, args []string, raw string) err
 		o.reply("正在随机生成人格，稍等")
 		personality, summary, err := worker.RandomPersonality()
 		if err != nil {
-			log("[v3.170-owner-settings] group=" + repr(name) + " action=personality_random " +
-				"generator_failed=yes error=" + errName(err) + " changed=no")
+			pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(name) + " action=personality_random " +
+				"generator_failed=yes error=" + pyrt.ErrName(err) + " changed=no")
 			o.reply("随机人格生成失败，原人格没有改动")
 			return nil
 		}
@@ -166,8 +168,8 @@ func (o *OwnerSettings) personality(cfg GroupCfg, args []string, raw string) err
 	o.reply("正在整理人格，稍等")
 	optimized, err := worker.OptimizePersonality(request)
 	if err != nil {
-		log("[v3.170-owner-settings] group=" + repr(name) + " action=personality_custom " +
-			"optimizer_failed=yes error=" + errName(err) + " changed=no")
+		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(name) + " action=personality_custom " +
+			"optimizer_failed=yes error=" + pyrt.ErrName(err) + " changed=no")
 		o.reply("人格整理失败，原人格没有改动")
 		return nil
 	}
