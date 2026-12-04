@@ -56,3 +56,13 @@ func TestPythonIgnoreCase(t *testing.T) {
 		t.Error("case-sensitive s matched ſ")
 	}
 }
+
+// TestVerboseTrailingComment: a trailing verbose comment must not swallow
+// the anchors Match and FullMatch add (CPython 3.10 matches both).
+func TestVerboseTrailingComment(t *testing.T) {
+	for _, re := range []*Regexp{MustCompile(`s # trailing comment`, X), MustCompile(`^s$ # trailing comment (?x)`)} {
+		if re.FullMatch("s") == nil || re.Match("s") == nil {
+			t.Errorf("%q: Match/FullMatch failed", re.Pattern)
+		}
+	}
+}

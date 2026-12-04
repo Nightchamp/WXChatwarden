@@ -195,9 +195,10 @@ func translate(p string, ignoreCase, verbose bool) (string, map[string]int, stri
 			}
 			b.WriteRune(r)
 		case r == '#' && vx:
-			// A verbose-mode comment runs to the end of the line.
+			// A verbose-mode comment runs to the end of the line. It is
+			// dropped, so text appended after the pattern (the Match and
+			// FullMatch anchors) is not swallowed by it.
 			for i < len(rs) && rs[i] != '\n' {
-				b.WriteRune(rs[i])
 				i++
 			}
 			i--
