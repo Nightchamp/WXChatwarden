@@ -62,10 +62,29 @@ func Compile(pattern string, flags ...int) (*Regexp, error) {
 	if f&X != 0 {
 		opts |= regexp2.IgnorePatternWhitespace
 	}
-	dotnet, names, globalI := translate(pattern, f&I != 0, f&X != 0)
-	if globalI && f&I == 0 {
-		// A (?i) anywhere applies to the whole pattern in Python.
-		dotnet, names, _ = translate(pattern, true, f&X != 0)
+	dotnet, names, global := translate(pattern, f&I != 0, f&X != 0)
+	if strings.ContainsRune(global, 'x') && f&X == 0 {
+		// Like sre_parse, a global (?x) restarts parsing in verbose mode,
+		// where a "#" comment may hide what looked like flags.
+		_, _, global = translate(pattern, f&I != 0, true)
+		global += "x"
+	}
+	if strings.ContainsAny(global, "imsx") {
+		// A global flag group anywhere applies to the whole pattern in
+		// Python, so it is set for the engine too.
+		for _, c := range global {
+			switch c {
+			case 'i':
+				f, opts = f|I, opts|regexp2.IgnoreCase
+			case 'm':
+				opts |= regexp2.Multiline
+			case 's':
+				opts |= regexp2.Singleline
+			case 'x':
+				f, opts = f|X, opts|regexp2.IgnorePatternWhitespace
+			}
+		}
+		dotnet, names, _ = translate(pattern, f&I != 0, f&X != 0)
 	}
 	re, err := regexp2.Compile(dotnet, opts)
 	if err != nil {
@@ -82,14 +101,16 @@ const backslash = '\\'
 // returned map gives each name's number.
 //
 // Under IGNORECASE (ci, tracked through scoped flag groups) literals and
-// classes also take CPython's extra case equivalences; globalI reports a
-// global (?i) flag group.
-func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool) {
+// classes also take CPython's extra case equivalences. VERBOSE is tracked
+// the same way for its comments. The flags of global flag groups such as
+// (?i) are returned.
+func translate(p string, ignoreCase, verbose bool) (string, map[string]int, string) {
 	var b strings.Builder
 	names := map[string]int{}
 	group := 0
-	ci, globalI := ignoreCase, false
-	var scopes []bool
+	ci, vx, global := ignoreCase, verbose, ""
+	type scope struct{ ci, vx bool }
+	var scopes []scope
 	rs := []rune(p)
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
@@ -119,7 +140,7 @@ func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool
 			i = j
 		case r == '(' && i+1 < len(rs) && rs[i+1] != '?':
 			group++
-			scopes = append(scopes, ci)
+			scopes = append(scopes, scope{ci, vx})
 			b.WriteRune(r)
 		case r == '(' && i+3 < len(rs) && rs[i+1] == '?' && rs[i+2] == 'P' && rs[i+3] == '<':
 			end := i + 4
@@ -128,7 +149,7 @@ func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool
 			}
 			group++
 			names[string(rs[i+4:end])] = group
-			scopes = append(scopes, ci)
+			scopes = append(scopes, scope{ci, vx})
 			b.WriteRune('(')
 			i = end
 		case r == '(' && i+3 < len(rs) && rs[i+1] == '?' && rs[i+2] == 'P' && rs[i+3] == '=':
@@ -138,33 +159,42 @@ func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool
 			}
 			b.WriteString(string(backslash) + strconv.Itoa(names[string(rs[i+4:end])]))
 			i = end
+		case r == '(' && i+2 < len(rs) && rs[i+1] == '?' && rs[i+2] == '#':
+			// (?#...) is a comment up to the first ")".
+			for i < len(rs) && rs[i] != ')' {
+				b.WriteRune(rs[i])
+				i++
+			}
+			if i < len(rs) {
+				b.WriteRune(')')
+			}
 		case r == '(' && i+1 < len(rs) && rs[i+1] == '?':
 			// (?:, (?=, (?<=, (?i), (?-i:...) ...: the letters are flags,
-			// never text. A scoped flag group sets IGNORECASE inside it; a
-			// global one applies to the whole pattern (see Compile).
+			// never text. A scoped flag group sets IGNORECASE or VERBOSE
+			// inside it; a global one applies to the whole pattern (see
+			// Compile).
 			j := i + 2
 			for j < len(rs) && (rs[j] == '-' || rs[j] >= 'a' && rs[j] <= 'z' || rs[j] >= 'A' && rs[j] <= 'Z') {
 				j++
 			}
 			flags := string(rs[i+2 : j])
 			on, off, _ := strings.Cut(flags, "-")
-			scopes = append(scopes, ci)
+			scopes = append(scopes, scope{ci, vx})
 			switch {
-			case j < len(rs) && rs[j] == ')' && strings.ContainsRune(flags, 'i') && off == "":
-				globalI = true
-			case j < len(rs) && rs[j] == ':' && strings.ContainsRune(on, 'i'):
-				ci = true
-			case j < len(rs) && rs[j] == ':' && strings.ContainsRune(off, 'i'):
-				ci = false
+			case j < len(rs) && rs[j] == ')' && off == "":
+				global += on
+			case j < len(rs) && rs[j] == ':':
+				ci = ci && !strings.ContainsRune(off, 'i') || strings.ContainsRune(on, 'i')
+				vx = vx && !strings.ContainsRune(off, 'x') || strings.ContainsRune(on, 'x')
 			}
 			b.WriteString("(?" + flags)
 			i = j - 1
 		case r == ')':
 			if n := len(scopes); n > 0 {
-				ci, scopes = scopes[n-1], scopes[:n-1]
+				ci, vx, scopes = scopes[n-1].ci, scopes[n-1].vx, scopes[:n-1]
 			}
 			b.WriteRune(r)
-		case r == '#' && verbose:
+		case r == '#' && vx:
 			// A verbose-mode comment runs to the end of the line.
 			for i < len(rs) && rs[i] != '\n' {
 				b.WriteRune(rs[i])
@@ -193,7 +223,7 @@ func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool
 			b.WriteRune(r)
 		}
 	}
-	return b.String(), names, globalI
+	return b.String(), names, global
 }
 
 // escapedLiteral decodes \xHH, \uHHHH and \UHHHHHHHH at the start of rs.
@@ -237,6 +267,10 @@ func foldedClass(class []rune) string {
 	}
 	if len(members) == 0 {
 		return out
+	}
+	if members[0] == '^' {
+		// A literal caret that now comes first must not negate the probe.
+		members = append([]rune{backslash}, members...)
 	}
 	positive := "[" + string(members) + "]"
 	probe, err := regexp2.Compile(translateEscapes([]rune(positive), true), regexp2.IgnoreCase)

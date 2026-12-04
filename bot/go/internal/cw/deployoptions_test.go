@@ -224,6 +224,8 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 		`{"default_model": "a", "x": ` + strings.Repeat("[", 64) + strings.Repeat("]", 64) + `}`,
 		`{"default_model": "a", "x": ` + strings.Repeat("[", 600) + strings.Repeat("]", 600) + `}`,
 		`{"default_model": "a", "x": ` + strings.Repeat(`{"y":`, 5000) + "1" + strings.Repeat("}", 5000) + `}`,
+		`{"default_model": "a", "x": ` + strings.Repeat("[", 64) + strings.Repeat("]", 64) + `, "x": 0}`,
+		`{"default_model": "a", "x": "` + strings.Repeat("[", 80) + `\"{"}`,
 	} {
 		p := filepath.Join(dir, fmt.Sprintf("menu%d.json", i))
 		os.WriteFile(p, []byte(body), 0o644)

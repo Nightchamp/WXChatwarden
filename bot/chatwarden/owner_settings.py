@@ -127,18 +127,19 @@ def _load_model_menu():
     if not path:
         return {}
     try:
+        text = Path(path).read_text(encoding="utf-8")
+        if _menu_raw_depth(text) > _MENU_MAX_DEPTH:
+            return {}
         # Strict JSON: NaN and Infinity are refused, like any other error.
         data = json.loads(
-            Path(path).read_text(encoding="utf-8"),
+            text,
             parse_constant=_refuse_constant,
             parse_int=_menu_parse_int,
             object_pairs_hook=_menu_object,
         )
     except (OSError, ValueError, RecursionError):
         return {}
-    if not isinstance(data, dict) or _menu_depth(data) > _MENU_MAX_DEPTH:
-        return {}
-    return data
+    return data if isinstance(data, dict) else {}
 
 
 # Deeper menus are refused (both bots use the same limit).
@@ -170,15 +171,29 @@ def _menu_object(pairs):
     return dict(pairs)
 
 
-def _menu_depth(data):
-    """How deeply objects and arrays nest; the top-level object is 1."""
-    deepest, pending = 0, [(data, 1)]
-    while pending:
-        value, depth = pending.pop()
-        if isinstance(value, (dict, list)):
+_BACKSLASH = chr(92)
+
+
+def _menu_raw_depth(text):
+    """How deeply objects and arrays nest in the raw text, counted before
+    duplicate keys collapse (the top-level object is 1)."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for c in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == _BACKSLASH:
+                escaped = True
+            elif c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "[{":
+            depth += 1
             deepest = max(deepest, depth)
-            children = value.values() if isinstance(value, dict) else value
-            pending.extend((child, depth + 1) for child in children)
+        elif c in "]}":
+            depth -= 1
     return deepest
 
 

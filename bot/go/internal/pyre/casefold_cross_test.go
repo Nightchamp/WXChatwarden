@@ -18,11 +18,14 @@ var casefoldPatterns = []struct {
 	{`^s$`, true}, {`^S$`, true}, {`^[a-z]$`, true}, {`^[^a-z]$`, true}, {`^[a-]$`, true},
 	{`^[-a]$`, true}, {`^[]s]$`, true}, {`^[\w]$`, true}, {`^[st]+$`, true}, {`^(?-i:S)$`, true},
 	{`^(?-i:[a-z])$`, true}, {`^(?i:s)$`, false}, {`^(?i:[^s])$`, false}, {`(?i)^s$`, false},
-	{`(?i)^[a-z]$`, false}, {`(?im)^s$`, false}, {`^s$`, true}, {`^\x73$`, true},
-	{`^ſ$`, true}, {`^в$`, true}, {`^[в]$`, true}, {`^[а-я]$`, true}, {`^ﬆ$`, true},
+	{`(?i)^[a-z]$`, false}, {`(?im)^s$`, false}, {`^\u0073$`, true}, {`^\x73$`, true},
+	{`^\u017f$`, true}, {`^в$`, true}, {`^[в]$`, true}, {`^[а-я]$`, true}, {`^ﬆ$`, true},
 	{`^µ$`, true}, {`^(?#s)s$`, true}, {`^(?P<s>s)(?P=s)$`, true}, {`^ſ$`, true}, {`^İ$`, true},
 	{`^i$`, true}, {`^K$`, true}, {`^σ+$`, true}, {`^[^σ]$`, true}, {`^Site$`, true},
 	{`^s$`, false}, {`^[a-z]$`, false}, {`^(?:a|s)$`, true}, {`^\bs\b$`, true}, {`^[\s]$`, true},
+	{`^[^^s]$`, true}, {`^[\^s]$`, true}, {`^(?# (?i)s$`, false}, {`^s(?i)$`, false},
+	{`^S(?i)$`, false}, {`(?i)^(?-i:s)S$`, false}, {`(?x)^ s $`, true}, {`^(?x: s )$`, true},
+	{`(?x)^(?-x:#s)$`, true}, {`(?x)^ s # (?i) $`, false}, {`(?x)^[#]s$`, true},
 }
 
 func casefoldInputs() []string {
@@ -41,7 +44,7 @@ func casefoldInputs() []string {
 		}
 	}
 	for _, s := range []string{"S", "s", "I", "i", "K", "k", "K", "İ", "ı", "a", "z", "-", "]", "Z",
-		"ss", "sS", "sſ", "ſite", "SİTE", "sıte", "st", " ", "x"} {
+		"ss", "sS", "sſ", "ſite", "SİTE", "sıte", "st", " ", "x", "#s", "#ſ", "Sſ", "sS", "SS"} {
 		add(s)
 	}
 	return out
@@ -52,7 +55,11 @@ import json, re, sys
 case = json.load(open(sys.argv[1], encoding='utf-8'))
 out = []
 for p in case['patterns']:
-    rx = re.compile(p['pattern'], re.I if p['i'] else 0)
+    try:
+        rx = re.compile(p['pattern'], re.I if p['i'] else 0)
+    except re.error:
+        out.append(None)  # a late global flag is an error after 3.10
+        continue
     out.append([bool(rx.search(s)) for s in case['inputs']])
 print(json.dumps(out))
 `
@@ -90,6 +97,9 @@ func TestCasefoldMatchesPython(t *testing.T) {
 		t.Fatalf("python output: %v %s", err, out)
 	}
 	for pi, p := range casefoldPatterns {
+		if want[pi] == nil {
+			continue
+		}
 		var flags []int
 		if p.I {
 			flags = append(flags, I)
