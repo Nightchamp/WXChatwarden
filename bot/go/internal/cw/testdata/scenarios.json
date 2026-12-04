@@ -1,0 +1,1326 @@
+[
+ {
+  "name": "owner_settings_basic",
+  "groups": {
+   "version": 1,
+   "groups": [
+    {
+     "name": "测试群A",
+     "enabled": true,
+     "session_key": "wechat:group:a",
+     "chat_username": "20000000001@chatroom",
+     "personality": "原人格A：一个温和的助手，回答简短。",
+     "member_labels": {}
+    },
+    {
+     "name": "测试群B",
+     "enabled": true,
+     "session_key": "wechat:group:b",
+     "chat_username": "20000000002@chatroom",
+     "personality": "原人格B",
+     "default_personality": "默认B",
+     "member_labels": {},
+     "proactive_enabled": false,
+     "proactive_send_cooldown_sec": 3600
+    }
+   ]
+  },
+  "workers": [
+   "测试群B"
+  ],
+  "admin": {
+   "models": [
+    {
+     "id": "gpt-5.5",
+     "label": "GPT"
+    },
+    {
+     "id": "gpt-5.5@high"
+    },
+    {
+     "id": "openrouter/claude-x@low",
+     "label": "Claude"
+    },
+    {
+     "id": "openrouter/claude-x"
+    },
+    {
+     "id": "local/qwen-9b"
+    }
+   ],
+   "policy": {
+    "聊天": "gpt-5.5",
+    "识图": "default",
+    "主动": "openrouter/claude-x@low"
+   },
+   "set_model": [
+    {
+     "probe": {
+      "ok": true,
+      "seconds": 12
+     }
+    },
+    {
+     "committed": true
+    },
+    {
+     "probe": {
+      "ok": true,
+      "seconds": 20
+     }
+    },
+    {
+     "probe": {
+      "ok": false,
+      "reason": "too_slow",
+      "seconds": 70,
+      "limit": 60
+     }
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "committed": true
+    },
+    {
+     "probe": {
+      "ok": false,
+      "reason": "unknown_model"
+     }
+    }
+   ]
+  },
+  "llm": {
+   "history_summary": [
+    {
+     "structured": {
+      "summary": "## 身份背景\n- 程序员\n## 兴趣偏好\n- 喜欢猫\n## 说话风格\n- 简短\n## 群内关系和梗\n- [G1] 常和小红互怼"
+     }
+    },
+    {
+     "structured": {
+      "summary": "## 群概况\n- 技术交流群\n## 常聊话题\n- Go 重写\n## 群梗和黑话\n## 约定和近期大事\n- 12-06 聚餐"
+     }
+    }
+   ],
+   "settings_intent": [
+    {
+     "structured": {
+      "commands": "/设置 1 主动发言 关\n/设置 2 欢迎 开",
+      "reply": "关掉A群主动发言，打开B群欢迎"
+     }
+    },
+    {
+     "structured": {
+      "commands": "/设置 1 成员 【小明同学】 画像",
+      "reply": "查看小明的画像"
+     }
+    },
+    {
+     "structured": {
+      "commands": "rm -rf /",
+      "reply": "好的"
+     }
+    },
+    {
+     "structured": {
+      "commands": "",
+      "reply": "你想改哪个群？"
+     }
+    },
+    {
+     "structured": {
+      "commands": "/设置 私聊 【小红】 关",
+      "reply": "关闭小红的私聊"
+     }
+    }
+   ]
+  },
+  "steps": [
+   {
+    "op": "names",
+    "names": {
+     "wxid_demo_alice": "小明同学",
+     "wxid_demo_bob": "小红",
+     "wxid_demo_carol": "小红帽",
+     "wxid_demo_dave": "大卫"
+    }
+   },
+   {
+    "op": "members",
+    "chat": "测试群A",
+    "names": {
+     "wxid_demo_alice": "明哥",
+     "wxid_demo_bob": "红红"
+    },
+    "ids": [
+     "wxid_demo_alice",
+     "wxid_demo_bob",
+     "wxid_demo_dave"
+    ]
+   },
+   {
+    "op": "save",
+    "chat": "测试群A",
+    "sender": "dbwxid:wxid_demo_alice",
+    "content": "我是程序员，喜欢猫"
+   },
+   {
+    "op": "save",
+    "chat": "测试群A",
+    "sender": "dbwxid:wxid_demo_alice",
+    "content": "今天又写了一天 Go"
+   },
+   {
+    "op": "save",
+    "chat": "测试群A",
+    "sender": "dbwxid:wxid_demo_bob",
+    "content": "小明你又在卷"
+   },
+   {
+    "op": "save",
+    "chat": "测试群A",
+    "sender": "bot",
+    "content": "大家晚上好"
+   },
+   {
+    "op": "owner",
+    "text": "/设置"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 帮助"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 状态"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 9"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动发言 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动发言 也许"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动冷却 40分钟"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动间隔 90"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动间隔 2H"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动间隔 默认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动冷却 25小时"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 欢迎 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 保密 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 总开关 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 状态"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 总开关 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 人格"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 人格 默认"
+   },
+   {
+    "op": "owner",
+    "text": "取消"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 人格 随机"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 人格 随机"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 人格 写一个活泼的人格\n多用表情"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 人格 默认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 保密"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 保密 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 搜 小"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 #2 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 #9 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 【小明同学】 关"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 【小红】 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 【小明桶学】 默认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 【不存在的人】 开"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 #1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 私聊 #1 忘记"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 状态"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 小"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 明"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 称呼 老明"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 认证 管理员"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 认证 取消"
+   },
+   {
+    "op": "owner",
+    "text": "取消"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 称呼 清除"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 加 喜欢猫和咖啡"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 加 喜欢猫和咖啡"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 加 我的手机号是13800138000"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 删 9"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 重建"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 删 1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 画像 清空"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 成员 #1 跳舞"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 2 成员 #1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆 加 每周五晚上一起开黑"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆 加 "
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆 重建"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆 删 1"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 群记忆 删 5"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 列表"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 列表 CLAUDE"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 列表 不存在"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 列表"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 聊天 2"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 聊天、识图 gpt-5.5"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 全部 默认"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 聊天 99"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 跳舞 1"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 语音 bad model!"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 模型 主动 nope-model"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 主动发言 开"
+   },
+   {
+    "op": "advance",
+    "seconds": 130
+   },
+   {
+    "op": "owner",
+    "text": "/设置 1 总开关 关"
+   },
+   {
+    "op": "advance",
+    "seconds": 121
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 把1群主动发言关了，2群欢迎打开"
+   },
+   {
+    "op": "owner",
+    "text": "确认"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 看看小明同学的画像"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 删库"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 改一下"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 小红私聊关了"
+   },
+   {
+    "op": "owner",
+    "text": "/设置 再来一次"
+   },
+   {
+    "op": "owner",
+    "text": "你好"
+   },
+   {
+    "op": "owner",
+    "text": "取消"
+   }
+  ]
+ },
+ {
+  "name": "group_worker_basic",
+  "worker_mode": true,
+  "groups": {
+   "version": 1,
+   "groups": [
+    {
+     "name": "测试群A",
+     "enabled": true,
+     "session_key": "wechat:group:a",
+     "chat_username": "20000000001@chatroom",
+     "personality": "一个温和的助手，回答简短。",
+     "member_labels": {}
+    }
+   ]
+  },
+  "workers": [],
+  "admin": {},
+  "llm": {
+   "formal": [
+    {
+     "text": "我觉得火锅不错。\n\n再来点冰饮。"
+    },
+    {
+     "text": "晚上可以吃烤鱼。"
+    },
+    {
+     "text": "[开始调查]"
+    },
+    {
+     "text": "这个嘛，我也想知道你们在聊什么。"
+    }
+   ],
+   "classifier": [
+    {
+     "structured": {
+      "addressed": true
+     }
+    }
+   ],
+   "personality_random": [
+    {
+     "structured": {
+      "personality": "一个爱讲冷笑话的群友，说话简短。",
+      "summary": "爱讲冷笑话、说话简短的群友"
+     }
+    }
+   ],
+   "welcome": [
+    {
+     "structured": {
+      "text": "欢迎Carol加入，一起愉快聊天～"
+     }
+    }
+   ],
+   "research": [
+    {
+     "text": "今天的科技新闻主要有：\n1. 某公司发布新芯片。\n\n来源：\nhttps://example.com/news"
+    }
+   ],
+   "proactive": [
+    {
+     "structured": {
+      "decision": "SPEAK",
+      "draft": "香山秋天红叶最好看。",
+      "reason": "自然接话"
+     }
+    }
+   ]
+  },
+  "steps": [
+   {
+    "op": "names",
+    "names": {
+     "wxid_demo_alice": "Alice",
+     "wxid_demo_bob": "Bob",
+     "wxid_demo_owner": "主人",
+     "wxid_demo_bot": "机器人"
+    }
+   },
+   {
+    "op": "members",
+    "chat": "测试群A",
+    "names": {
+     "wxid_demo_alice": "Alice",
+     "wxid_demo_bob": "Bob",
+     "wxid_demo_owner": "主人"
+    },
+    "ids": [
+     "wxid_demo_alice",
+     "wxid_demo_bob",
+     "wxid_demo_owner"
+    ]
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 1,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "大家好"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 2,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "今天吃什么好呢"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 3,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "我想吃点辣的"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 4,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 你觉得呢",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 5
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 5,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "那晚上吃什么"
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 3
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 6,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "哈哈"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 7,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "这个怎么说\n↳ 回复 机器人：我觉得火锅不错。",
+     "local_type": 49,
+     "raw_content": "<msg><appmsg><title>这个怎么说</title><type>57</type><refermsg><type>1</type><svrid>7000000000004</svrid><fromusr>20000000001@chatroom</fromusr><chatusr>wxid_demo_bot</chatusr><displayname>机器人</displayname><content>我觉得火锅不错。</content></refermsg></appmsg></msg>"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 8,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "@机器人 /人格 随机",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 9,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "@机器人 /人格 默认",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 10,
+     "sender_username": "",
+     "_db_sender_wxid": "",
+     "sender_display": "",
+     "text": "\"Alice\"邀请\"Carol\"加入了群聊",
+     "local_type": 10000
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 11,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 帮我查一下今天的科技新闻",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 2400
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 12,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "周末去爬山吗"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 13,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "好啊去哪座山"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 14,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "听说香山不错"
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 10
+   },
+   {
+    "op": "fire"
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 15,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "name": "worker_edges",
+  "worker_mode": true,
+  "groups": {
+   "version": 1,
+   "groups": [
+    {
+     "name": "测试群A",
+     "enabled": true,
+     "session_key": "wechat:group:a",
+     "chat_username": "20000000001@chatroom",
+     "personality": "一个温和的助手，回答简短。",
+     "member_labels": {}
+    },
+    {
+     "name": "测试群M",
+     "enabled": true,
+     "session_key": "wechat:group:m",
+     "chat_username": "20000000009@chatroom",
+     "personality": "静音群",
+     "member_labels": {},
+     "muted": true
+    }
+   ]
+  },
+  "workers": [],
+  "admin": {},
+  "llm": {
+   "formal": [
+    {
+     "text": "推荐《人类简史》，好读。"
+    },
+    {
+     "text": "我觉得挺好。"
+    },
+    {
+     "text": "[开始生图]\n一只橘猫趴在窗台上晒太阳"
+    }
+   ],
+   "classifier": [
+    {
+     "structured": {
+      "addressed": false
+     }
+    }
+   ],
+   "personality": [
+    {
+     "structured": {
+      "personality": "一个说话简洁的历史爱好者，喜欢顺带讲个小典故。"
+     }
+    }
+   ],
+   "proactive": [
+    {
+     "structured": {
+      "decision": "MAYBE",
+      "draft": "",
+      "reason": "x"
+     }
+    },
+    {
+     "structured": {
+      "decision": "SILENT",
+      "draft": "",
+      "reason": "话题已结束"
+     }
+    }
+   ],
+   "private": [
+    {
+     "text": "在的，有什么事吗？"
+    },
+    {
+     "text": "我看不到实时天气，你可以查一下天气预报。"
+    },
+    {
+     "text": "你好呀，主人。"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "op": "names",
+    "names": {
+     "wxid_demo_alice": "Alice",
+     "wxid_demo_bob": "Bob",
+     "wxid_demo_carol": "Carol",
+     "wxid_demo_owner": "主人",
+     "wxid_demo_bot": "机器人"
+    }
+   },
+   {
+    "op": "members",
+    "chat": "测试群A",
+    "names": {
+     "wxid_demo_alice": "Alice",
+     "wxid_demo_bob": "Bob",
+     "wxid_demo_owner": "主人"
+    },
+    "ids": [
+     "wxid_demo_alice",
+     "wxid_demo_bob",
+     "wxid_demo_owner"
+    ]
+   },
+   {
+    "op": "group",
+    "chat": "测试群M",
+    "event": {
+     "local_id": 1,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 在吗",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 2,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 帮我看看下一张图",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 10
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 3,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "刚才谁在说话"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 4,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 这个表情什么意思",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 10
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 5,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "不知道"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 6,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "@机器人 推荐一本书",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 7,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "Alice你看过吗"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 8,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "哈哈哈"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 81,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "机器人 你觉得呢"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 9,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "@机器人 /人格 一个说话简洁的历史爱好者",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 10,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "@机器人 /人格 默认",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 11,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "@机器人 /人格",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 2500
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 12,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "晚上一起打游戏吗"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 13,
+     "sender_username": "wxid_demo_bob",
+     "_db_sender_wxid": "wxid_demo_bob",
+     "sender_display": "Bob",
+     "text": "打什么"
+    }
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 14,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "随便"
+    }
+   },
+   {
+    "op": "advance",
+    "seconds": 9
+   },
+   {
+    "op": "fire"
+   },
+   {
+    "op": "group",
+    "chat": "测试群A",
+    "event": {
+     "local_id": 15,
+     "sender_username": "wxid_demo_alice",
+     "_db_sender_wxid": "wxid_demo_alice",
+     "sender_display": "Alice",
+     "text": "@机器人 画一只猫",
+     "mentioned_wxids": [
+      "wxid_demo_bot"
+     ]
+    }
+   },
+   {
+    "op": "private",
+    "display": "Carol",
+    "event": {
+     "local_id": 100,
+     "sender_username": "wxid_demo_carol",
+     "_db_sender_wxid": "wxid_demo_carol",
+     "sender_display": "Carol",
+     "text": "你好，在吗",
+     "chat_username": "wxid_demo_carol"
+    }
+   },
+   {
+    "op": "private",
+    "display": "Carol",
+    "event": {
+     "local_id": 101,
+     "sender_username": "wxid_demo_carol",
+     "_db_sender_wxid": "wxid_demo_carol",
+     "sender_display": "Carol",
+     "text": "今天天气怎么样",
+     "chat_username": "wxid_demo_carol"
+    }
+   },
+   {
+    "op": "private",
+    "display": "主人",
+    "event": {
+     "local_id": 102,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "/设置",
+     "chat_username": "wxid_demo_owner"
+    }
+   },
+   {
+    "op": "private",
+    "display": "主人",
+    "event": {
+     "local_id": 103,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "/设置 私聊 默认 关",
+     "chat_username": "wxid_demo_owner"
+    }
+   },
+   {
+    "op": "private",
+    "display": "Carol",
+    "event": {
+     "local_id": 104,
+     "sender_username": "wxid_demo_carol",
+     "_db_sender_wxid": "wxid_demo_carol",
+     "sender_display": "Carol",
+     "text": "还在吗",
+     "chat_username": "wxid_demo_carol"
+    }
+   },
+   {
+    "op": "private",
+    "display": "主人",
+    "event": {
+     "local_id": 105,
+     "sender_username": "wxid_demo_owner",
+     "_db_sender_wxid": "wxid_demo_owner",
+     "sender_display": "主人",
+     "text": "你好",
+     "chat_username": "wxid_demo_owner"
+    }
+   }
+  ]
+ }
+]

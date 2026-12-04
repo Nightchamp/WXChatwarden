@@ -1,0 +1,185 @@
+# Go port of the bot: design and status
+
+This directory holds the Go implementation of the bot process. It reads the
+same environment variables, the same `groups.json`, the same state database
+(`/var/lib/chatwarden/bot.sqlite3`, same schema) and the same message store
+as the Python bot, so a deployment can switch between the two and back with
+no migration.
+
+```sh
+cd bot/go
+go build -trimpath -o chatwarden-bot ./cmd/chatwarden-bot   # needs Go 1.26
+```
+
+In Docker, build the bot image from `bot/go/Dockerfile`, or add
+`docker-compose.go-bot.yml` on top of `docker-compose.yml`. Without that
+file you get the Python bot again.
+
+## Layout
+
+| Path | Role |
+| --- | --- |
+| `cmd/chatwarden-bot` | Binary entry point (Python: `bot/bot.py`). |
+| `internal/pystr` | Python `str` semantics: code-point lengths and slices, Python whitespace, `isdigit`, `int()`, `repr`. |
+| `internal/pyre` | Python `re` on top of regexp2 (lookarounds, Python group numbering). Patterns are copied verbatim from the Python source. |
+| `internal/pyjson` | `json.dumps` byte-for-byte, with insertion-ordered objects. |
+| `internal/etree` | ElementTree subset for message XML. |
+| `internal/cw` | The bot itself, mirroring `bot/chatwarden/` (see the table below). |
+| `tools/golden` | Generators that record the Python results the Go tests compare against. |
+
+## What stays in Python
+
+The Go bot starts `bot/pybridge.py` only for the parts that need Python. It
+is one long-lived helper process that talks JSON lines over stdin and stdout.
+The parts are:
+
+- message sinks (`CW_SINK`) other than `console` and `jsonl`: the AT-SPI
+  desktop sink (`bot/atspi_send*.py`) and custom `package.module:Class`
+  sinks;
+- desktop UI sends for groups and private chats (`ui.*`). The helper keeps
+  the window-title state, and each reply returns it to Go;
+- SILK voice decoding (`silk-python`);
+- a custom message source (`CW_DB_BACKEND=package.module:Class` or a
+  deployment's `db_backend_local.py`);
+- a deployment's `image_codec_local.py` and `emoticon_local.py` hooks.
+
+The plain SQLite store (`CW_PLAIN_DB_DIR`), WAL watching, message reading,
+prompts, model and gateway calls, the workers, owner settings, memory and the
+state database all run in Go.
+
+If the helper dies, the next call restarts it after a one-second back-off
+and replays the `backend.load` and `sink.load` calls it had made. A bridge
+error carries the Python exception class name, so log lines read the same
+as before (`error=FileNotFoundError` and so on).
+
+If a custom backend fails while listing message shards or resolving their
+paths, the snapshot fails as it does in Python. The main loop logs `DB
+snapshot error` and retries, so the failure never reads as an empty store.
+Other backend calls keep Python's per-call fallbacks. For example, a lookup
+that fails is treated as absent.
+
+Replies from the helper start with a record-separator byte (`\x1e`). Any
+other line on its stdout is text printed by Python code and goes to the log,
+even when it looks like JSON.
+
+## Rules for the port
+
+- Behaviour, prompts, log tags and limits are copied from the Python source.
+  User-facing text and gateway request bodies are byte-identical.
+- Lengths and slices are in code points (`pystr.Len`, `pystr.Slice`).
+- Regexes go through `pyre` unchanged.
+- State written by one implementation is readable by the other.
+- Where Python's GIL made a dict update atomic, the Go worker holds its
+  `mu`. Python's explicit locks map to named mutexes (`sendMu` is
+  `_v392_send_lock`, and so on).
+- Python dict order is kept where it shows up in logs or prompts. Pending
+  items and follow-up leases keep insertion order.
+- Nil and empty differ the way `None` and `[]` differ. For example, a parsed
+  message always carries a mention list, possibly empty.
+
+## Tests
+
+| Layer | What it compares | Where |
+| --- | --- | --- |
+| Pure functions | 71,859 recorded Python calls (parsers, prompt builders, formatters, regex helpers) | `golden_test.go`, `tools/golden/gen_pure.py` |
+| Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `scenario_test.go`, `tools/golden/gen_scenarios.py`, `testdata/scenarios.json` |
+| Bridge | `PlainBackend` through the helper against the Go backend, restart and replay, 64 concurrent calls, error types | `bridge_test.go` |
+| Linux | inotify WAL watcher | `walwatcher_linux_test.go` |
+| End to end | Replay store → Go bot → gateway → stand-in model → JSONL sink | `tests/e2e_demo.sh` with `CW_TEST_BOT_BIN` |
+| Runtime parity | One scripted transcript through both bots: what they send, the `groups.json` they leave, and the log of each step, with timings normalised. The steps cover a nickname mention, a follow-up, chatter, private chat, an owner command, a new group, a group command, a quote, a link card and a newcomer | `tests/e2e_parity.sh` |
+
+All of these run in CI, together with `go vet` and `go test -race`. CI also
+regenerates the goldens from the Python source. When the Python bot changes,
+the Go tests then fail until the port catches up.
+
+To refresh the goldens after an intended Python change:
+
+```sh
+python3 bot/go/tools/golden/gen_pure.py
+python3 bot/go/tools/golden/gen_scenarios.py
+```
+
+## Intentional differences
+
+These differences are deliberate, and the tests cover them or work around
+them:
+
+- **Settings cache.** The `groups.json` settings cache is dropped after the
+  bot's own writes. Python keys the cache on file mtime, which can serve a
+  stale copy right after a write. The scenario harness patches Python the
+  same way.
+- **Ties.** Ties between equal candidates (member-name matches and similar)
+  are broken by wxid. Python breaks them by dict order.
+- **Private sessions.** At startup, private sessions are scanned in username
+  order. Python uses database row order.
+- **Staging a file.** With a non-desktop sink, staging a file for sending
+  returns the source path. Python copies it into a desktop staging folder
+  that such sinks never read.
+- **Owner job claims.** If saving an owner-job claim fails, Go logs it and
+  skips that job. In Python the delivery monitor thread would die.
+- **Bridge recovery.** The Python helper restarts by itself, as described
+  above. There is no Python equivalent because Python has no helper.
+- **Panics.** Panics are recovered and logged like uncaught exceptions in
+  the worker, reply-dispatch and job goroutines, so one bad event cannot
+  stop a group.
+- **Shared group config.** When a command changes the personality, the
+  worker installs a new copy of the group config instead of writing into
+  the map it shares with the runtime. Python writes into the dict, which the
+  GIL makes safe. The runtime then picks up the new values from
+  `groups.json` on its next hot reload.
+- **History-only filter errors.** If the state database cannot say which
+  rows were already stored as history only, that group is skipped for one
+  poll and its cursor stays where it was. Python raises, and the bot
+  restarts.
+- **Desktop probe.** If the helper cannot answer the "desktop client
+  ready" probe, Go checks the configured marker file itself. Without this, a
+  helper restart would read as a logout, pause ingest and rebaseline away
+  new messages.
+- **Window-title write-back.** A desktop send returns the window-title
+  state the helper used. Go keeps that state only if no rename was recorded
+  while the send ran. Python does both in one process under one lock.
+- **Follow-up gate context.** If reading the recent rows for the follow-up
+  gate fails, the gate decides on the message alone. Python's exception
+  would end that gate run.
+
+## Module map
+
+| Python module | Go file |
+| --- | --- |
+| config.py | config.go |
+| prompts.py | prompts.go |
+| msgfmt.py | msgfmt.go |
+| db_backend.py | dbbackend.go (plain store); custom backends via bridge.go |
+| db_reader.py | dbreader.go |
+| state.py, reply_dispatch.py | dispatch.go |
+| core.py | core_llm.go, core_names.go, statedb.go, util.go |
+| llm_client.py | llmclient.go |
+| groups_config.py | groupsconfig.go |
+| history_summary.py | historysummary.go |
+| chat_memory.py | chatmemory.go |
+| human_style.py | humanstyle.go |
+| reach.py | core_llm.go |
+| imagegen.py | imagegen.go |
+| prefilter.py, slow_ack.py | prefilter.go |
+| wal_watcher.py | walwatcher.go, walwatcher_linux.go |
+| runtime.py | runtime.go |
+| worker.py, worker_reply.py | worker.go |
+| worker_text.py | workertext.go |
+| worker_quote.py | workerquote.go |
+| worker_media.py | workermedia.go |
+| worker_jobs.py | workerjobs.go |
+| worker_commands.py | workercommands.go |
+| worker_followup.py | workerfollowup.go |
+| worker_proactive.py | workerproactive.go |
+| private_worker.py | privateworker.go |
+| private_thread.py | privatethread.go |
+| image_pipeline.py, image_codec.py | imagepipeline.go (hooks via the bridge) |
+| emoticon_pipeline.py | emoticonpipeline.go (hooks via the bridge) |
+| voice_pipeline.py | voicepipeline.go (SILK via the bridge) |
+| owner_settings.py | ownersettings.go |
+| owner_jobs.py | ownerjobs.go |
+| memory_docs.py | memorydocs.go |
+| decision_client.py | decision.go |
+| sinks.py | uisend.go (console, jsonl); other sinks via the bridge |
+| a11y_dump.py | Python only (desktop diagnostics) |
+| rust_accel.py | not needed |

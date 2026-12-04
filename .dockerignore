@@ -1,0 +1,6 @@
+.git
+**/__pycache__
+rust-accel/target
+data
+store
+.env
