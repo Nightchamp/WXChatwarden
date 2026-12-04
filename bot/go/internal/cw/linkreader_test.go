@@ -59,7 +59,7 @@ func TestWithURLs(t *testing.T) {
 	if _, ok := p.Values["urls"]; ok {
 		t.Error("no urls: field present")
 	}
-	p = withURLs(pyjson.NewObject().Set("task_kind", "formal"), []string{"https://a.example/x", "https://b.example", "https://c.com"})
+	p = withURLs(pyjson.NewObject().Set("task_kind", "formal"), []string{"https://a.example/x", "https://b.example", "https://c.example"})
 	if got := p.Values["urls"]; !reflect.DeepEqual(got, []string{"https://a.example/x", "https://b.example"}) {
 		t.Errorf("urls = %v", got)
 	}

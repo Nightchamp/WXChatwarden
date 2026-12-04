@@ -197,7 +197,7 @@ func (o *OwnerSettings) modelListText(query string) (string, error) {
 		}
 	}
 	type rank struct {
-		r             int
+		r             int64
 		channel, base string
 		effortRank    int
 		effort        string

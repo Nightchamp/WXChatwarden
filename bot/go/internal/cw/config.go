@@ -2,6 +2,8 @@
 package cw
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -52,11 +54,26 @@ func pyJoin(dir, name string) string {
 	return dir + "/" + name
 }
 
+// envDir is paths._env_dir: a leading "//" becomes "/", and a ".." stops
+// the bot (past a symlink, joining names under it and the file system's
+// own lookup would reach different directories).
 func envDir(name, def string) string {
-	if v := pystr.Strip(pyrt.EnvStr(name, "")); v != "" {
-		return pyPath(v)
+	value := pystr.Strip(pyrt.EnvStr(name, ""))
+	if value == "" {
+		value = def
 	}
-	return def
+	path := value
+	if strings.HasPrefix(path, "//") {
+		path = "/" + strings.TrimLeft(path, "/")
+	}
+	path = pyPath(path)
+	for _, part := range strings.Split(path, "/") {
+		if part == ".." {
+			fmt.Fprintln(os.Stderr, name+` must not contain "..": `+value)
+			os.Exit(1)
+		}
+	}
+	return path
 }
 
 // DATA_DIR holds state, caches and runtime files; SECRETS_DIR holds the

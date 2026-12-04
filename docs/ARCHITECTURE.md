@@ -143,7 +143,10 @@ directory, which is hot-reloaded and can be edited with `bot/groupsctl.py`.
 A deployment that does not use the default layout can move the data
 directory (`CW_DATA_DIR`), the key files (`CW_SECRETS_DIR` or one file at a
 time), and name its own private decision hosts, owner name, server name and
-model menu labels; `.env.example` lists these options, which are read once at
-start. The Python and the Go bot implement them the same way;
+model menu labels; `.env.example` lists these options. They are read once at
+start, except the owner name, which is read on each use. A data or key
+directory with a `..` segment stops the bot at start, because joined names
+and the file system would disagree past a symlink. The Python and the Go bot
+implement these options the same way;
 `TestDeployOptionsMatchPython` sets every option, with edge cases for paths,
 hosts, terms and menu files, and compares the values both bots derive.

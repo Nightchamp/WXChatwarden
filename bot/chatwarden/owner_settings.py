@@ -128,14 +128,38 @@ def _load_model_menu():
         return {}
     try:
         # Strict JSON: NaN and Infinity are refused, like any other error.
-        data = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=_refuse_constant)
+        data = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            parse_constant=_refuse_constant,
+            parse_int=_menu_parse_int,
+        )
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict) or _menu_has_odd_text(data):
+        return {}
+    return data
 
 
 def _refuse_constant(name):
     raise ValueError(f"not JSON: {name}")
+
+
+def _menu_parse_int(text):
+    # More than 20 characters cannot fit 64 bits; such a value makes its
+    # field fall back to the default rather than the whole menu failing.
+    return int(text) if len(text) <= 20 else 2**63
+
+
+def _menu_has_odd_text(value):
+    """A lone surrogate or U+FFFD anywhere: the menu is refused (the Go bot
+    reads a lone surrogate as U+FFFD)."""
+    if isinstance(value, str):
+        return any(0xD800 <= ord(c) <= 0xDFFF or ord(c) == 0xFFFD for c in value)
+    if isinstance(value, list):
+        return any(_menu_has_odd_text(v) for v in value)
+    if isinstance(value, dict):
+        return any(_menu_has_odd_text(k) or _menu_has_odd_text(v) for k, v in value.items())
+    return False
 
 
 def _menu_str(key, default):

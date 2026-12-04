@@ -27,7 +27,9 @@ def _private_ipv4(host):
     """A loopback or RFC 1918 IPv4 literal: the decision service stays on
     this machine or its private network."""
     parts = host.split('.')
-    if len(parts) != 4 or not all(p.isascii() and p.isdigit() and len(p) <= 3 and int(p) <= 255 for p in parts):
+    # Plain decimal parts only: "010" would be octal to the C resolver.
+    if len(parts) != 4 or not all(p.isascii() and p.isdigit() and len(p) <= 3 and int(p) <= 255
+                                  and (p == '0' or p[0] != '0') for p in parts):
         return False
     a, b = int(parts[0]), int(parts[1])
     return a in (10, 127) or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)

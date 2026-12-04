@@ -329,7 +329,8 @@ func privateIPv4(host string) bool {
 	}
 	nums := make([]int, 4)
 	for i, p := range parts {
-		if p == "" || len(p) > 3 || strings.Trim(p, "0123456789") != "" {
+		// Plain decimal parts only: "010" would be octal to the C resolver.
+		if p == "" || len(p) > 3 || strings.Trim(p, "0123456789") != "" || len(p) > 1 && p[0] == '0' {
 			return false
 		}
 		n, _ := strconv.Atoi(p)

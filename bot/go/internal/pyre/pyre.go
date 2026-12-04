@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/dlclark/regexp2"
 )
@@ -61,7 +62,7 @@ func Compile(pattern string, flags ...int) (*Regexp, error) {
 	if f&X != 0 {
 		opts |= regexp2.IgnorePatternWhitespace
 	}
-	dotnet, names := translate(pattern)
+	dotnet, names := translate(pattern, f&I != 0)
 	re, err := regexp2.Compile(dotnet, opts)
 	if err != nil {
 		return nil, err
@@ -75,7 +76,7 @@ const backslash = '\\'
 // translate rewrites Python-only syntax to .NET syntax. Named groups become
 // plain groups so group numbers stay in Python's left-to-right order; the
 // returned map gives each name's number.
-func translate(p string) (string, map[string]int) {
+func translate(p string, ignoreCase bool) (string, map[string]int) {
 	var b strings.Builder
 	names := map[string]int{}
 	group := 0
@@ -121,6 +122,15 @@ func translate(p string) (string, map[string]int) {
 			}
 			b.WriteString(string(backslash) + strconv.Itoa(names[string(rs[i+4:end])]))
 			i = end
+		case r == '(' && i+1 < len(rs) && rs[i+1] == '?':
+			// (?:, (?=, (?<=, (?i) ...: the letters are syntax, never text.
+			b.WriteString("(?")
+			i += 2
+			for i < len(rs) && (rs[i] == '-' || rs[i] >= 'a' && rs[i] <= 'z' || rs[i] >= 'A' && rs[i] <= 'Z') {
+				b.WriteRune(rs[i])
+				i++
+			}
+			i--
 		case r == backslash && i+1 < len(rs):
 			n := 2
 			if rs[i+1] == 'U' && i+9 < len(rs) {
@@ -129,10 +139,44 @@ func translate(p string) (string, map[string]int) {
 			b.WriteString(translateEscapes(rs[i:i+n], false))
 			i += n - 1
 		default:
+			if cls, ok := pyFoldClass(r); ok && ignoreCase {
+				b.WriteString(cls)
+				continue
+			}
 			b.WriteRune(r)
 		}
 	}
 	return b.String(), names
+}
+
+// pyFoldEquivalences are the extra case equivalences CPython's re applies
+// under IGNORECASE (sre_compile._equivalences) beyond comparing lowercase
+// forms, which is all .NET does: s matches ſ, i matches ı, and so on.
+var pyFoldEquivalences = [][]rune{
+	{0x69, 0x131}, {0x73, 0x17f}, {0xb5, 0x3bc}, {0x345, 0x3b9, 0x1fbe},
+	{0x390, 0x1fd3}, {0x3b0, 0x1fe3}, {0x3b2, 0x3d0}, {0x3b5, 0x3f5},
+	{0x3b8, 0x3d1}, {0x3ba, 0x3f0}, {0x3c0, 0x3d6}, {0x3c1, 0x3f1},
+	{0x3c2, 0x3c3}, {0x3c6, 0x3d5}, {0x1e61, 0x1e9b}, {0xfb05, 0xfb06},
+}
+
+var pyFolds = func() map[rune][]rune {
+	out := map[rune][]rune{}
+	for _, set := range pyFoldEquivalences {
+		for _, r := range set {
+			out[r] = set
+		}
+	}
+	return out
+}()
+
+// pyFoldClass is the character class CPython matches a literal r with
+// under IGNORECASE when that differs from .NET's lowercase comparison.
+func pyFoldClass(r rune) (string, bool) {
+	set, ok := pyFolds[unicode.ToLower(r)]
+	if !ok {
+		return "", false
+	}
+	return "[" + string(set) + "]", true
 }
 
 // Python's str-pattern shorthands differ from .NET's: Python \w is

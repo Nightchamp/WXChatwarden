@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -72,7 +73,7 @@ var deployOptionsCase = map[string]any{
 		map[string]any{"id": "hub/x", "source": ""},
 	},
 	"ops_texts": []string{"看看 DemoHost 的日志", "重启 edgebox", "今天天气", "查 nginx", "edge box 坏了",
-		"c++ 编译挂了", "aXb", "a.b 呢", "[x 怎么了", "x y"},
+		"c++ 编译挂了", "aXb", "a.b 呢", "[x 怎么了", "x y", "ſite 挂了", "SİTE 呢", "sıte"},
 	"texts": []string{
 		"看 https://code.example.com/demo/repo。还有 http://x.example/p?q=1) 和 https://z.example/",
 		"no links here", "https://localhost/a and https://a.example/c", "https://a.example/x, https://a.example/x",
@@ -93,6 +94,7 @@ var deployOptionsMenu = map[string]any{
 		map[string]any{"prefix": "demo", "rank": 0, "label": "官方 · Demo"},
 		map[string]any{"prefix": "zzz", "rank": "x", "label": "坏的 rank"},
 		map[string]any{"prefix": "plain/", "rank": 2.5, "label": "小数 rank"},
+		map[string]any{"prefix": "other", "rank": int64(2147483648), "label": "大 rank"},
 		map[string]any{"prefix": "", "rank": 1, "label": "官方 · 其他"},
 	},
 	"unsourced_label":    "Hub",
@@ -103,7 +105,7 @@ var deployOptionsMenu = map[string]any{
 
 func deployOptionsEnv(menuFile string) []string {
 	return []string{
-		"CW_DATA_DIR=/srv//demo/./data/../data/",
+		"CW_DATA_DIR=/srv//demo/./data/",
 		"CW_SECRETS_DIR=//srv/demo-secrets/",
 		"CW_LLM_KEY_FILE=keys/./llm.key",
 		"CW_DECISION_ALLOWED_HOSTS=10.0.0.1, 8.8.8.8,172.16.5.4, 172.32.0.1,192.168.1.1, localhost, 127.0.0.2, 1.2.3,010.0.0.1, ١٠.0.0.1,",
@@ -111,7 +113,7 @@ func deployOptionsEnv(menuFile string) []string {
 		"CW_SERVER_NAME=DemoHost",
 		"CW_OWNER_DISPLAY=Alice",
 		"CW_MODEL_BRAND=DemoModel",
-		"CW_OWNER_OPS_EXTRA_TERMS=DemoHost|EdgeBox, edge box ,C++,a.b|[x||",
+		"CW_OWNER_OPS_EXTRA_TERMS=DemoHost|EdgeBox, edge box ,C++,a.b|[x||Site",
 		"CW_SETTINGS_EXAMPLE_GROUPS=演示群, 测试群",
 		"CW_LLM_REFERENCE_URLS=1",
 		"CW_MODEL_MENU_FILE=" + menuFile,
@@ -214,7 +216,8 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 	for i, body := range []string{
 		`{"default_model": "a"}`, `{"default_model": "a"}]`, `{"default_model": "a"} {}`, `{"rank": NaN}`,
 		`{"x": Infinity}`, "\xef\xbb\xbf{\"a\": 1}", "{\"a\": \"\xff\"}", `[1, 2]`, `{"r": 123456789012345678901234567890}`,
-		"{\"a\": 1}  \n", ``,
+		"{\"a\": 1}  \n", ``, `{"default_model": "\ud800"}`, `{"default_model": "�"}`,
+		`{"default_model": "😀"}`, `{"default_model": "a", "x": ` + strings.Repeat("9", 4301) + `}`,
 	} {
 		p := filepath.Join(dir, fmt.Sprintf("menu%d.json", i))
 		os.WriteFile(p, []byte(body), 0o644)
@@ -294,4 +297,28 @@ func testPython(t *testing.T) string {
 	}
 	t.Skip("no python available")
 	return ""
+}
+
+// TestDeployOptionsRefuseDotDot: a ".." in a data directory stops both bots
+// at start with the same message.
+func TestDeployOptionsRefuseDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the options name POSIX paths")
+	}
+	py := testPython(t)
+	botDir, _ := filepath.Abs(filepath.Join("..", "..", ".."))
+	env := append(os.Environ(), "CW_DATA_DIR=/srv/link/../state", "PYTHONPATH="+botDir)
+	want := `CW_DATA_DIR must not contain "..": /srv/link/../state`
+	pyCmd := exec.Command(py, "-c", "import chatwarden.config")
+	pyCmd.Env = env
+	pyOut, err := pyCmd.CombinedOutput()
+	if err == nil || strings.TrimSpace(string(pyOut)) != want {
+		t.Errorf("python: %v %q", err, pyOut)
+	}
+	goCmd := exec.Command(os.Args[0], "-test.run=^$")
+	goCmd.Env = env
+	goOut, err := goCmd.CombinedOutput()
+	if err == nil || strings.TrimSpace(string(goOut)) != want {
+		t.Errorf("go: %v %q", err, goOut)
+	}
 }

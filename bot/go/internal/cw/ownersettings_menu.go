@@ -34,10 +34,33 @@ func loadModelMenu() map[string]any {
 		return map[string]any{}
 	}
 	m, ok := data.(map[string]any)
-	if !ok {
+	if !ok || menuHasReplacement(m) {
 		return map[string]any{}
 	}
 	return m
+}
+
+// menuHasReplacement reports a U+FFFD anywhere in the menu. encoding/json
+// turns a lone surrogate escape into one, which Python would keep as a
+// surrogate; both bots refuse such a menu.
+func menuHasReplacement(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.ContainsRune(x, utf8.RuneError)
+	case []any:
+		for _, e := range x {
+			if menuHasReplacement(e) {
+				return true
+			}
+		}
+	case map[string]any:
+		for k, e := range x {
+			if strings.ContainsRune(k, utf8.RuneError) || menuHasReplacement(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 var modelMenu map[string]any
@@ -67,10 +90,11 @@ func menuList(key string) []any {
 }
 
 // menuInt accepts only a JSON integer, like Python's type(value) is int.
-func menuInt(v any, def int) int {
+// It stays 64-bit on every platform, as Python's int does.
+func menuInt(v any, def int64) int64 {
 	if n, ok := v.(json.Number); ok {
 		if i, err := strconv.ParseInt(string(n), 10, 64); err == nil {
-			return int(i)
+			return i
 		}
 	}
 	return def
@@ -94,7 +118,7 @@ func menuStrings(v any, n int) ([]string, bool) {
 
 type menuPrefixEntry struct {
 	prefix, text string
-	rank         int
+	rank         int64
 }
 
 func menuEntries(key, textKey string) []menuPrefixEntry {
@@ -214,7 +238,7 @@ func routedRawPrefix(modelID string) string {
 }
 
 // modelChannel is owner_settings.model_channel: (rank, channel label).
-func modelChannel(modelID string) (int, string) {
+func modelChannel(modelID string) (int64, string) {
 	if menuRoutedPrefix == "" || !strings.HasPrefix(modelID, menuRoutedPrefix) {
 		for _, e := range menuDirectLabels {
 			if strings.HasPrefix(modelID, e.prefix) {
@@ -259,7 +283,7 @@ func modelChannel(modelID string) (int, string) {
 	if n, found := menuSourceNames[source]; found {
 		label = n
 	}
-	return rank, label + " · " + name
+	return int64(rank), label + " · " + name
 }
 
 // modelNote is owner_settings._model_note: a hint for ids that alias

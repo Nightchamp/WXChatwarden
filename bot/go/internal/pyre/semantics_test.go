@@ -30,3 +30,29 @@ func TestPythonSemantics(t *testing.T) {
 		t.Errorf("start in code points = %d, want 1", start)
 	}
 }
+
+// TestPythonIgnoreCase pins CPython's extra IGNORECASE equivalences
+// (sre_compile._equivalences); the expected values come from CPython.
+func TestPythonIgnoreCase(t *testing.T) {
+	cases := []struct {
+		pattern, text string
+		want          bool
+	}{
+		{"site", "ſite", true}, {"Site", "ſITE", true}, {"site", "SİTE", true},
+		{"site", "sıte", true}, {"MID", "mıd", true}, {"CCC", "ccc", true},
+		{"K", "K", true}, {"k", "K", true}, {"σ", "ς", true},
+		{"Σ", "ς", true}, {"µ", "μ", true}, {"µ", "Μ", true},
+		{"st", "ﬆ", false}, {"ﬆ", "ﬅ", true}, {"ı", "I", true},
+		{"İ", "i", true}, {"i", "İ", true}, {"ϐ", "Β", true},
+		{"(?:s)", "ſ", true}, {"s+", "ſSs", true}, {"ᾳ", "ι", false},
+		{"(?i:s)x", "ſx", true}, {"a(?<=a)s", "aſ", true}, {"(?P<s>s)(?P=s)", "sS", true},
+	}
+	for _, c := range cases {
+		if got := MustCompile(`^(?:`+c.pattern+`)$`, I).Has(c.text); got != c.want {
+			t.Errorf("%q ~ %q: got %v, want %v", c.pattern, c.text, got, c.want)
+		}
+	}
+	if MustCompile(`s`).Has("ſ") {
+		t.Error("case-sensitive s matched ſ")
+	}
+}

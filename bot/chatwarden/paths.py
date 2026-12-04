@@ -5,7 +5,14 @@ from pathlib import Path
 
 
 def _env_dir(name, default):
-    return Path(os.environ.get(name, '').strip() or default)
+    value = os.environ.get(name, '').strip() or default
+    # A leading "//" names the same root as "/" on Linux. A ".." is refused:
+    # past a symlink, joining names under it and the file system's own
+    # lookup would reach different directories.
+    path = Path('/' + value.lstrip('/') if value.startswith('//') else value)
+    if '..' in path.parts:
+        raise SystemExit(f'{name} must not contain "..": {value}')
+    return path
 
 
 # State, caches and runtime files (groups.json, bot.sqlite3, media caches).
