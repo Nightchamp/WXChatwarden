@@ -218,6 +218,12 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 		`{"x": Infinity}`, "\xef\xbb\xbf{\"a\": 1}", "{\"a\": \"\xff\"}", `[1, 2]`, `{"r": 123456789012345678901234567890}`,
 		"{\"a\": 1}  \n", ``, `{"default_model": "\ud800"}`, `{"default_model": "�"}`,
 		`{"default_model": "😀"}`, `{"default_model": "a", "x": ` + strings.Repeat("9", 4301) + `}`,
+		`{"default_model": "\ud800", "default_model": "a"}`, `{"a": {"b": "\ud800"}, "a": 1}`,
+		`{"a": [["x", "\udc00"]], "a": 1}`,
+		`{"default_model": "a", "x": ` + strings.Repeat("[", 63) + strings.Repeat("]", 63) + `}`,
+		`{"default_model": "a", "x": ` + strings.Repeat("[", 64) + strings.Repeat("]", 64) + `}`,
+		`{"default_model": "a", "x": ` + strings.Repeat("[", 600) + strings.Repeat("]", 600) + `}`,
+		`{"default_model": "a", "x": ` + strings.Repeat(`{"y":`, 5000) + "1" + strings.Repeat("}", 5000) + `}`,
 	} {
 		p := filepath.Join(dir, fmt.Sprintf("menu%d.json", i))
 		os.WriteFile(p, []byte(body), 0o644)

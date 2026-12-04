@@ -62,7 +62,11 @@ func Compile(pattern string, flags ...int) (*Regexp, error) {
 	if f&X != 0 {
 		opts |= regexp2.IgnorePatternWhitespace
 	}
-	dotnet, names := translate(pattern, f&I != 0)
+	dotnet, names, globalI := translate(pattern, f&I != 0, f&X != 0)
+	if globalI && f&I == 0 {
+		// A (?i) anywhere applies to the whole pattern in Python.
+		dotnet, names, _ = translate(pattern, true, f&X != 0)
+	}
 	re, err := regexp2.Compile(dotnet, opts)
 	if err != nil {
 		return nil, err
@@ -76,10 +80,16 @@ const backslash = '\\'
 // translate rewrites Python-only syntax to .NET syntax. Named groups become
 // plain groups so group numbers stay in Python's left-to-right order; the
 // returned map gives each name's number.
-func translate(p string, ignoreCase bool) (string, map[string]int) {
+//
+// Under IGNORECASE (ci, tracked through scoped flag groups) literals and
+// classes also take CPython's extra case equivalences; globalI reports a
+// global (?i) flag group.
+func translate(p string, ignoreCase, verbose bool) (string, map[string]int, bool) {
 	var b strings.Builder
 	names := map[string]int{}
 	group := 0
+	ci, globalI := ignoreCase, false
+	var scopes []bool
 	rs := []rune(p)
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
@@ -101,10 +111,15 @@ func translate(p string, ignoreCase bool) (string, map[string]int) {
 			if j >= len(rs) {
 				j = len(rs) - 1
 			}
-			b.WriteString(translateEscapes(rs[i:j+1], true))
+			if ci {
+				b.WriteString(foldedClass(rs[i : j+1]))
+			} else {
+				b.WriteString(translateEscapes(rs[i:j+1], true))
+			}
 			i = j
 		case r == '(' && i+1 < len(rs) && rs[i+1] != '?':
 			group++
+			scopes = append(scopes, ci)
 			b.WriteRune(r)
 		case r == '(' && i+3 < len(rs) && rs[i+1] == '?' && rs[i+2] == 'P' && rs[i+3] == '<':
 			end := i + 4
@@ -113,6 +128,7 @@ func translate(p string, ignoreCase bool) (string, map[string]int) {
 			}
 			group++
 			names[string(rs[i+4:end])] = group
+			scopes = append(scopes, ci)
 			b.WriteRune('(')
 			i = end
 		case r == '(' && i+3 < len(rs) && rs[i+1] == '?' && rs[i+2] == 'P' && rs[i+3] == '=':
@@ -123,10 +139,34 @@ func translate(p string, ignoreCase bool) (string, map[string]int) {
 			b.WriteString(string(backslash) + strconv.Itoa(names[string(rs[i+4:end])]))
 			i = end
 		case r == '(' && i+1 < len(rs) && rs[i+1] == '?':
-			// (?:, (?=, (?<=, (?i) ...: the letters are syntax, never text.
-			b.WriteString("(?")
-			i += 2
-			for i < len(rs) && (rs[i] == '-' || rs[i] >= 'a' && rs[i] <= 'z' || rs[i] >= 'A' && rs[i] <= 'Z') {
+			// (?:, (?=, (?<=, (?i), (?-i:...) ...: the letters are flags,
+			// never text. A scoped flag group sets IGNORECASE inside it; a
+			// global one applies to the whole pattern (see Compile).
+			j := i + 2
+			for j < len(rs) && (rs[j] == '-' || rs[j] >= 'a' && rs[j] <= 'z' || rs[j] >= 'A' && rs[j] <= 'Z') {
+				j++
+			}
+			flags := string(rs[i+2 : j])
+			on, off, _ := strings.Cut(flags, "-")
+			scopes = append(scopes, ci)
+			switch {
+			case j < len(rs) && rs[j] == ')' && strings.ContainsRune(flags, 'i') && off == "":
+				globalI = true
+			case j < len(rs) && rs[j] == ':' && strings.ContainsRune(on, 'i'):
+				ci = true
+			case j < len(rs) && rs[j] == ':' && strings.ContainsRune(off, 'i'):
+				ci = false
+			}
+			b.WriteString("(?" + flags)
+			i = j - 1
+		case r == ')':
+			if n := len(scopes); n > 0 {
+				ci, scopes = scopes[n-1], scopes[:n-1]
+			}
+			b.WriteRune(r)
+		case r == '#' && verbose:
+			// A verbose-mode comment runs to the end of the line.
+			for i < len(rs) && rs[i] != '\n' {
 				b.WriteRune(rs[i])
 				i++
 			}
@@ -136,17 +176,89 @@ func translate(p string, ignoreCase bool) (string, map[string]int) {
 			if rs[i+1] == 'U' && i+9 < len(rs) {
 				n = 10
 			}
+			if lit, size, ok := escapedLiteral(rs[i:]); ok && ci {
+				if cls, ok := pyFoldClass(lit); ok {
+					b.WriteString(cls)
+					i += size - 1
+					continue
+				}
+			}
 			b.WriteString(translateEscapes(rs[i:i+n], false))
 			i += n - 1
 		default:
-			if cls, ok := pyFoldClass(r); ok && ignoreCase {
+			if cls, ok := pyFoldClass(r); ok && ci {
 				b.WriteString(cls)
 				continue
 			}
 			b.WriteRune(r)
 		}
 	}
-	return b.String(), names
+	return b.String(), names, globalI
+}
+
+// escapedLiteral decodes \xHH, \uHHHH and \UHHHHHHHH at the start of rs.
+func escapedLiteral(rs []rune) (rune, int, bool) {
+	if len(rs) < 2 {
+		return 0, 0, false
+	}
+	size := map[rune]int{'x': 4, 'u': 6, 'U': 10}[rs[1]]
+	if size == 0 || len(rs) < size {
+		return 0, 0, false
+	}
+	n, err := strconv.ParseUint(string(rs[2:size]), 16, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	return rune(n), size, true
+}
+
+// foldedClass is a translated character class plus the CPython case
+// equivalents of its members: Python's IGNORECASE sets add every
+// equivalence set that meets the class ([a-z] then also holds ſ).
+func foldedClass(class []rune) string {
+	out := translateEscapes(class, true)
+	body := class[1 : len(class)-1]
+	negated := len(body) > 0 && body[0] == '^'
+	if negated {
+		body = body[1:]
+	}
+	// Only literal members and ranges take equivalents, not \w, \s or \d.
+	var members []rune
+	for i := 0; i < len(body); i++ {
+		if body[i] == backslash && i+1 < len(body) && strings.ContainsRune("wWsSdD", body[i+1]) {
+			i++
+			continue
+		}
+		members = append(members, body[i])
+		if body[i] == backslash && i+1 < len(body) {
+			i++
+			members = append(members, body[i])
+		}
+	}
+	if len(members) == 0 {
+		return out
+	}
+	positive := "[" + string(members) + "]"
+	probe, err := regexp2.Compile(translateEscapes([]rune(positive), true), regexp2.IgnoreCase)
+	if err != nil {
+		return out
+	}
+	var extra []rune
+	for _, set := range pyFoldEquivalences {
+		for _, m := range set {
+			if ok, _ := probe.MatchString(string(m)); ok {
+				extra = append(extra, set...)
+				break
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return out
+	}
+	if negated {
+		return "(?:(?![" + string(extra) + "])" + out + ")"
+	}
+	return "(?:" + out + "|[" + string(extra) + "])"
 }
 
 // pyFoldEquivalences are the extra case equivalences CPython's re applies
@@ -156,7 +268,9 @@ var pyFoldEquivalences = [][]rune{
 	{0x69, 0x131}, {0x73, 0x17f}, {0xb5, 0x3bc}, {0x345, 0x3b9, 0x1fbe},
 	{0x390, 0x1fd3}, {0x3b0, 0x1fe3}, {0x3b2, 0x3d0}, {0x3b5, 0x3f5},
 	{0x3b8, 0x3d1}, {0x3ba, 0x3f0}, {0x3c0, 0x3d6}, {0x3c1, 0x3f1},
-	{0x3c2, 0x3c3}, {0x3c6, 0x3d5}, {0x1e61, 0x1e9b}, {0xfb05, 0xfb06},
+	{0x3c2, 0x3c3}, {0x3c6, 0x3d5}, {0x432, 0x1c80}, {0x434, 0x1c81},
+	{0x43e, 0x1c82}, {0x441, 0x1c83}, {0x442, 0x1c84, 0x1c85}, {0x44a, 0x1c86},
+	{0x463, 0x1c87}, {0x1c88, 0xa64b}, {0x1e61, 0x1e9b}, {0xfb05, 0xfb06},
 }
 
 var pyFolds = func() map[rune][]rune {

@@ -132,12 +132,17 @@ def _load_model_menu():
             Path(path).read_text(encoding="utf-8"),
             parse_constant=_refuse_constant,
             parse_int=_menu_parse_int,
+            object_pairs_hook=_menu_object,
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
-    if not isinstance(data, dict) or _menu_has_odd_text(data):
+    if not isinstance(data, dict) or _menu_depth(data) > _MENU_MAX_DEPTH:
         return {}
     return data
+
+
+# Deeper menus are refused (both bots use the same limit).
+_MENU_MAX_DEPTH = 64
 
 
 def _refuse_constant(name):
@@ -150,16 +155,31 @@ def _menu_parse_int(text):
     return int(text) if len(text) <= 20 else 2**63
 
 
-def _menu_has_odd_text(value):
-    """A lone surrogate or U+FFFD anywhere: the menu is refused (the Go bot
-    reads a lone surrogate as U+FFFD)."""
-    if isinstance(value, str):
-        return any(0xD800 <= ord(c) <= 0xDFFF or ord(c) == 0xFFFD for c in value)
-    if isinstance(value, list):
-        return any(_menu_has_odd_text(v) for v in value)
-    if isinstance(value, dict):
-        return any(_menu_has_odd_text(k) or _menu_has_odd_text(v) for k, v in value.items())
-    return False
+def _menu_object(pairs):
+    """Build one JSON object, refusing a lone surrogate or U+FFFD in any of
+    its keys or values before duplicate keys collapse (the Go bot reads a
+    lone surrogate as U+FFFD). Nested objects were checked when built."""
+    pending = [v for pair in pairs for v in pair]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if any(0xD800 <= ord(c) <= 0xDFFF or ord(c) == 0xFFFD for c in value):
+                raise ValueError("menu text")
+        elif isinstance(value, list):
+            pending.extend(value)
+    return dict(pairs)
+
+
+def _menu_depth(data):
+    """How deeply objects and arrays nest; the top-level object is 1."""
+    deepest, pending = 0, [(data, 1)]
+    while pending:
+        value, depth = pending.pop()
+        if isinstance(value, (dict, list)):
+            deepest = max(deepest, depth)
+            children = value.values() if isinstance(value, dict) else value
+            pending.extend((child, depth + 1) for child in children)
+    return deepest
 
 
 def _menu_str(key, default):

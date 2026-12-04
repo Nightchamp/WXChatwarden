@@ -26,6 +26,9 @@ func loadModelMenu() map[string]any {
 	if err != nil || !utf8.Valid(raw) {
 		return map[string]any{}
 	}
+	if !menuTokensOK(raw) {
+		return map[string]any{}
+	}
 	// Exactly one JSON value, as Python's json.loads requires.
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -34,33 +37,46 @@ func loadModelMenu() map[string]any {
 		return map[string]any{}
 	}
 	m, ok := data.(map[string]any)
-	if !ok || menuHasReplacement(m) {
+	if !ok {
 		return map[string]any{}
 	}
 	return m
 }
 
-// menuHasReplacement reports a U+FFFD anywhere in the menu. encoding/json
-// turns a lone surrogate escape into one, which Python would keep as a
-// surrogate; both bots refuse such a menu.
-func menuHasReplacement(v any) bool {
-	switch x := v.(type) {
-	case string:
-		return strings.ContainsRune(x, utf8.RuneError)
-	case []any:
-		for _, e := range x {
-			if menuHasReplacement(e) {
-				return true
-			}
+// menuMaxDepth is owner_settings._MENU_MAX_DEPTH.
+const menuMaxDepth = 64
+
+// menuTokensOK walks every token before duplicate keys collapse: no
+// nesting beyond menuMaxDepth and no U+FFFD in any key or string.
+// encoding/json reads a lone surrogate escape as U+FFFD, which Python
+// keeps as a surrogate; both bots refuse such a menu.
+func menuTokensOK(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return true
 		}
-	case map[string]any:
-		for k, e := range x {
-			if strings.ContainsRune(k, utf8.RuneError) || menuHasReplacement(e) {
-				return true
+		if err != nil {
+			return false
+		}
+		switch v := tok.(type) {
+		case json.Delim:
+			if v == '{' || v == '[' {
+				if depth++; depth > menuMaxDepth {
+					return false
+				}
+			} else {
+				depth--
+			}
+		case string:
+			if strings.ContainsRune(v, utf8.RuneError) {
+				return false
 			}
 		}
 	}
-	return false
 }
 
 var modelMenu map[string]any
