@@ -64,7 +64,7 @@ type bridgeReply struct {
 	} `json:"error"`
 }
 
-// BridgeError is an exception raised on the Python side.
+// Error is an exception raised on the Python side.
 type Error struct {
 	Type    string
 	Message string
@@ -77,7 +77,7 @@ type Error struct {
 func (e *Error) Error() string  { return e.Type + ": " + e.Message }
 func (e *Error) PyName() string { return e.Type }
 
-// botDir is the directory holding bot.py and the chatwarden package.
+// BotDir is the directory holding bot.py and the chatwarden package.
 func BotDir() string {
 	if d := pyrt.Strip(pyrt.EnvStr("CW_BOT_DIR", "")); d != "" {
 		return d
@@ -98,7 +98,7 @@ func BotDir() string {
 	return "/opt/chatwarden/bot"
 }
 
-// bridgeHasLocalModule reports whether a deployment provides the optional
+// HasLocalModule reports whether a deployment provides the optional
 // chatwarden/<name>.py hook.
 func HasLocalModule(name string) bool {
 	pkg := filepath.Join(BotDir(), "chatwarden")
@@ -279,7 +279,7 @@ func (b *pyBridge) call(op string, args map[string]any, timeout time.Duration, o
 	}
 }
 
-// bridgeCall starts the bridge if needed and runs one operation.
+// Call starts the bridge if needed and runs one operation.
 func Call(op string, args map[string]any, timeout time.Duration, out any) error {
 	b, err := bridge()
 	if err != nil {
@@ -294,7 +294,7 @@ func Call(op string, args map[string]any, timeout time.Duration, out any) error 
 	return err
 }
 
-// bridgeValue restores SQLite cell types: integers stay exact int64 (server
+// Value restores SQLite cell types: integers stay exact int64 (server
 // ids exceed float64 precision) and {"$b64": ...} is a BLOB.
 func Value(v any) any {
 	switch x := v.(type) {

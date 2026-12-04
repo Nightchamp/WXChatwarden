@@ -11,7 +11,7 @@ import (
 	"modernc.org/sqlite"
 )
 
-// sqliteDSN builds a modernc DSN for a filesystem path, like
+// SqliteDSN builds a modernc DSN for a filesystem path, like
 // sqlite3.connect(path, timeout=busy).
 func SqliteDSN(path string, busyMS int, readOnly bool) string {
 	p := filepath.ToSlash(path)
@@ -30,7 +30,7 @@ func escapePath(p string) string {
 	return r.Replace(p)
 }
 
-// openSQLite opens one connection the way sqlite3.connect(path) does
+// OpenSQLite opens one connection the way sqlite3.connect(path) does
 // (read-write, 5 s busy timeout). Callers close it when done.
 func OpenSQLite(path string) (*sql.DB, error) {
 	return OpenSQLiteBusy(path, 5000)
@@ -52,7 +52,7 @@ func OpenSQLiteBusy(path string, busyMS int) (*sql.DB, error) {
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// isSQLiteError reports an error raised by the SQLite driver (Python's
+// IsSQLiteError reports an error raised by the SQLite driver (Python's
 // sqlite3.OperationalError family, as the log lines name it).
 func IsSQLiteError(err error) bool {
 	var se *sqlite.Error
