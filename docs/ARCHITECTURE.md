@@ -15,6 +15,11 @@ Two processes: the **bot** (`bot/bot.py`, package `bot/chatwarden/`) and the
 **gateway** (`gateway/server.py`). They talk over local HTTP with a shared
 bearer key in `/etc/chatwarden/secrets/gateway.key`.
 
+The bot also has a [Go implementation](../bot/go/PORTING.md) with the same
+inputs, state and outputs. It keeps a small Python helper for desktop sends,
+SILK voice and deployment hooks, and is selected with
+`docker-compose.go-bot.yml`. CI checks it against the Python bot.
+
 ## Bot modules
 
 | Module | Role |

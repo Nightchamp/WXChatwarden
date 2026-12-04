@@ -127,15 +127,19 @@ sleep 10 && cat data/outbox.jsonl      # 机器人的回复（演示用的假模
 5. 按需调整 `.env.example` 里"Reply behaviour"一节的开关（预过滤、异步语音、慢识图提示、历史保留、私聊回忆）。
 6. `docker compose up --build -d`。
 
+机器人另有 Go 实现，输入、状态和输出都与 Python 版相同，可以随时来回切换：`docker compose -f docker-compose.yml -f docker-compose.go-bot.yml up --build -d`。详见 [bot/go/PORTING.md](bot/go/PORTING.md)。
+
 ## 测试
 
 ```sh
 python3 -m unittest tests.test_gateway   # 网关单元测试
 sh tests/run_smokes.sh                   # 全部 smoke 测试
 sh tests/e2e_demo.sh                     # 端到端演示（在容器或 CI 中运行）
+(cd bot/go && go test ./...)             # Go 版机器人：与 Python 版逐项对照
+CW_TEST_BOT_BIN=… sh tests/e2e_parity.sh # 同一段对话分别交给两版机器人，比对结果
 ```
 
-全部离线运行，不需要聊天客户端、模型或网络。CI 在每次推送和 PR 上运行这三项。
+全部离线运行，不需要聊天客户端、模型或网络。CI 在每次推送和 PR 上运行这些测试。
 
 ## 已知限制
 

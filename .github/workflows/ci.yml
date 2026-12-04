@@ -32,6 +32,22 @@ jobs:
           CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" python3 -m unittest tests.test_go_gateway_contract -v
       - name: End-to-end demo with Go gateway
         run: CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" sh tests/e2e_demo.sh
+      - name: Go bot unit, golden and race tests
+        run: |
+          cd bot/go
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/chatwarden-bot" ./cmd/chatwarden-bot
+      - name: Go bot goldens are current
+        run: |
+          python3 bot/go/tools/golden/gen_pure.py
+          python3 bot/go/tools/golden/gen_scenarios.py
+          (cd bot/go && go test -count=1 -run 'TestGolden|TestScenarios' ./internal/cw)
+      - name: End-to-end demo with Go bot
+        run: CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_demo.sh
+      - name: Runtime parity, Python bot vs Go bot
+        run: CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_parity.sh
       - name: Optional Rust paths
         run: |
           rustup toolchain install 1.94.0 --profile minimal

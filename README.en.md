@@ -130,15 +130,19 @@ sleep 10 && cat data/outbox.jsonl      # the bot's reply (from the demo fake mod
 5. Adjust the "Reply behaviour" switches in `.env.example` as needed (prefilter, async voice, slow-vision notice, history retention, private recall).
 6. `docker compose up --build -d`.
 
+The bot also has a Go implementation with the same inputs, state and outputs, so you can switch either way at any time: `docker compose -f docker-compose.yml -f docker-compose.go-bot.yml up --build -d`. See [bot/go/PORTING.md](bot/go/PORTING.md).
+
 ## Tests
 
 ```sh
 python3 -m unittest tests.test_gateway   # gateway unit tests
 sh tests/run_smokes.sh                   # all smoke tests
 sh tests/e2e_demo.sh                     # end-to-end demo (run in the container or CI)
+(cd bot/go && go test ./...)             # Go bot, checked against the Python bot
+CW_TEST_BOT_BIN=… sh tests/e2e_parity.sh # one transcript through both bots, results compared
 ```
 
-Everything runs offline: no chat client, model or network. CI runs all three on every push and PR.
+Everything runs offline: no chat client, model or network. CI runs all of these on every push and PR.
 
 ## Known limitations
 
