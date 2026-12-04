@@ -156,7 +156,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 		}
 		var rows []deltaRow
 		directUsed := false
-		if db.DirectQueryEnabled {
+		if db.directQuery {
 			r, err := db.v330DirectRowsAfter(meta, table, cursor, limit)
 			if err == nil {
 				rows = r
@@ -172,7 +172,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 			if path == "" {
 				continue
 			}
-			meta.SetPath(path)
+			meta.setPath(path)
 			r, err := db.readDeltaRows(path, table, cursor, limit, true)
 			if err != nil {
 				return nil, err
@@ -202,7 +202,7 @@ func (db *MessageDb) EventsAfter(resolved *ResolvedGroup, cursor int64, snap *Sn
 		}
 	}
 	if len(updates) > 0 {
-		noteNames(updates)
+		db.noteNames(updates)
 	}
 	return events, nil
 }

@@ -79,7 +79,7 @@ func (r *Runtime) pollPrivate(snap *store.Snapshot) (int, error) {
 			previousTimestamp = previous.lastTimestamp
 			sameSecond = item.LastTimestamp == previousTimestamp
 		}
-		if r.db.DirectQueryEnabled && !refreshed {
+		if r.db.DirectQueryEnabled() && !refreshed {
 			s, err := r.db.Snapshot(false, nil, false, true)
 			if err != nil {
 				return total, err

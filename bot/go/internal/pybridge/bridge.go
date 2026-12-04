@@ -320,7 +320,7 @@ func jsonNumberDecoder(s string) *json.Decoder {
 	return dec
 }
 
-// resetBridge stops the helper and forgets the recorded load calls, so the
+// Reset stops the helper and forgets the recorded load calls, so the
 // next call starts a fresh one. Tests use it to isolate themselves.
 func Reset() {
 	bridgeMu.Lock()
@@ -331,7 +331,7 @@ func Reset() {
 	bridgeInst, bridgeInit, bridgeLastFail = nil, nil, 0
 }
 
-// bridgeStarted reports whether the helper has been started.
+// Started reports whether the helper has been started.
 func Started() bool {
 	bridgeMu.Lock()
 	defer bridgeMu.Unlock()

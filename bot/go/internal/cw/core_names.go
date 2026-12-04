@@ -21,16 +21,15 @@ var (
 	_V3193_PRIVATE_LOCK  sync.Mutex
 )
 
-// updateNameMap is core.update_name_map.
-// The message store reports the names it learns into the maps below.
-func init() {
-	store.SetNameSink(store.NameSink{
-		Names:            updateNameMap,
-		GroupMemberNames: updateGroupMemberNameMap,
-		GroupMemberIDs:   updateGroupMemberIDs,
-	})
+// storeNameSink sends the names the message store learns into the maps
+// below.
+var storeNameSink = store.NameSink{
+	Names:            updateNameMap,
+	GroupMemberNames: updateGroupMemberNameMap,
+	GroupMemberIDs:   updateGroupMemberIDs,
 }
 
+// updateNameMap is core.update_name_map.
 func updateNameMap(names map[string]string) {
 	clean := map[string]string{}
 	for k, v := range names {

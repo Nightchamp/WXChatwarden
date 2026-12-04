@@ -177,7 +177,7 @@ func (db *MessageDb) v330DirectSenderUsername(meta *DBMeta, realSenderID int64) 
 // V354DirectGroupImageByServerID is
 // MessageDb.v354_direct_group_image_by_server_id.
 func (db *MessageDb) V354DirectGroupImageByServerID(chatName, chatUsername, tableName string, serverID int64) *Event {
-	if !db.DirectQueryEnabled || serverID <= 0 {
+	if !db.directQuery || serverID <= 0 {
 		return nil
 	}
 	table, err := v330SafeMessageTable(tableName)

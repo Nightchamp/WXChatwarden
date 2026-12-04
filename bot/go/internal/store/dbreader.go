@@ -24,7 +24,7 @@ type DBMeta struct {
 	mu           sync.Mutex
 }
 
-// Path and SetPath guard filePath: EventsAfter updates it on the runtime
+// Path and setPath guard filePath: EventsAfter updates it on the runtime
 // goroutine while workers read it for lookups.
 func (d *DBMeta) Path() string {
 	d.mu.Lock()
@@ -32,7 +32,7 @@ func (d *DBMeta) Path() string {
 	return d.filePath
 }
 
-func (d *DBMeta) SetPath(p string) {
+func (d *DBMeta) setPath(p string) {
 	d.mu.Lock()
 	d.filePath = p
 	d.mu.Unlock()
@@ -118,6 +118,7 @@ type GroupRoute struct {
 
 // MessageDb is db_reader.MessageDb.
 type MessageDb struct {
+	sink                     NameSink
 	cacheLock                sync.Mutex
 	namesMu                  sync.RWMutex
 	names                    map[string]string
@@ -131,14 +132,14 @@ type MessageDb struct {
 	snapshotDBCache          map[string]*DBMeta
 	snapshotDBCacheLock      sync.Mutex
 	backend                  Backend
-	DBDir                    string
+	dbDir                    string
 	accountRoot              string
 	accountWxid              string
-	identityMu               sync.RWMutex // guards DBDir, accountRoot, accountWxid
+	identityMu               sync.RWMutex // guards dbDir, accountRoot, accountWxid
 	resourceKeyCache         string
 	voiceKeysCache           []string
 	voiceKeysLoaded          bool
-	DirectQueryEnabled       bool
+	directQuery              bool
 	sessionKeyCache          string
 	sessionKeyLoaded         bool
 	privateSessionsMemo      *privateSessionsMemo
@@ -151,9 +152,11 @@ type privateSessionsMemo struct {
 	out      map[string]PrivateSession
 }
 
-// NewMessageDb is MessageDb.__init__.
-func NewMessageDb() (*MessageDb, error) {
+// NewMessageDb is MessageDb.__init__. sink receives the names the reader
+// learns (Python calls core.update_name_map and friends directly).
+func NewMessageDb(sink NameSink) (*MessageDb, error) {
 	db := &MessageDb{
+		sink:                     sink,
 		names:                    map[string]string{},
 		namesTTL:                 30.0,
 		groupMemberNamesByChat:   map[string]map[string]string{},
@@ -166,9 +169,9 @@ func NewMessageDb() (*MessageDb, error) {
 	}
 	db.backend = backend
 	db.syncBackend()
-	db.DirectQueryEnabled = backend.DirectQueryEnabled()
+	db.directQuery = backend.DirectQueryEnabled()
 	pyrt.Log("[v3.30-direct-query] " +
-		"enabled=" + pyrt.YesNo(db.DirectQueryEnabled) + " " +
+		"enabled=" + pyrt.YesNo(db.directQuery) + " " +
 		"backend=" + backend.Name() + " " +
 		"mode=readonly query=delta-local-id " +
 		"fallback=store-file")
@@ -192,7 +195,7 @@ func (db *MessageDb) syncBackend() {
 	b := db.backend
 	dbDir, accountRoot, accountWxid := b.DBDir(), b.AccountRoot(), b.AccountID()
 	db.identityMu.Lock()
-	db.DBDir, db.accountRoot, db.accountWxid = dbDir, accountRoot, accountWxid
+	db.dbDir, db.accountRoot, db.accountWxid = dbDir, accountRoot, accountWxid
 	db.identityMu.Unlock()
 	db.snapshotDBCacheLock.Lock()
 	db.snapshotDBCache = map[string]*DBMeta{}
@@ -271,7 +274,7 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 		db.namesGen++
 		db.namesAt = t
 		db.namesMu.Unlock()
-		noteNames(names)
+		db.noteNames(names)
 	}
 
 	if gotGroups {
@@ -287,8 +290,8 @@ func (db *MessageDb) RefreshNames(force bool) map[string]string {
 		db.v333GroupNamesLoaded = true
 		db.cacheLock.Unlock()
 		for chatUsername, chatName := range resolved {
-			noteGroupMemberNames(chatName, groupMemberNames[chatUsername])
-			noteGroupMemberIDs(chatName, memberIDs[chatUsername])
+			db.noteGroupMemberNames(chatName, groupMemberNames[chatUsername])
+			db.noteGroupMemberIDs(chatName, memberIDs[chatUsername])
 		}
 		if changed || !loaded {
 			aliases := 0
@@ -374,7 +377,7 @@ func (db *MessageDb) Snapshot(forceNames bool, changedRelKeys []string, hasChang
 		cached := db.snapshotDBCache[norm]
 		db.snapshotDBCacheLock.Unlock()
 
-		if !forceMessageRefresh && db.DirectQueryEnabled && cached != nil {
+		if !forceMessageRefresh && db.directQuery && cached != nil {
 			dbs = append(dbs, cached)
 			reused++
 			continue
@@ -515,8 +518,8 @@ func (db *MessageDb) ResolveGroup(cfg pyrt.GroupCfg, snap *Snapshot) (*ResolvedG
 	memberNames := db.groupMemberNamesByChat[username]
 	memberIDs := db.v3171MemberIDsByChat[username]
 	db.cacheLock.Unlock()
-	noteGroupMemberNames(name, memberNames)
-	noteGroupMemberIDs(name, memberIDs)
+	db.noteGroupMemberNames(name, memberNames)
+	db.noteGroupMemberIDs(name, memberIDs)
 	return &ResolvedGroup{ChatName: name, ChatUsername: username, TableName: table, GroupCfg: cfg}, nil
 }
 
@@ -550,3 +553,13 @@ func (db *MessageDb) AccountRootDir() string {
 	defer db.identityMu.RUnlock()
 	return db.accountRoot
 }
+
+// DBDir is the store directory the backend reported, under identityMu.
+func (db *MessageDb) DBDir() string {
+	db.identityMu.RLock()
+	defer db.identityMu.RUnlock()
+	return db.dbDir
+}
+
+// DirectQueryEnabled reports whether the backend answers direct queries.
+func (db *MessageDb) DirectQueryEnabled() bool { return db.directQuery }

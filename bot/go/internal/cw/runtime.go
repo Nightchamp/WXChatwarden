@@ -88,7 +88,7 @@ func isRuntimeErr(err error) bool { return err != nil && pyrt.ErrName(err) == "R
 
 // NewRuntime is Runtime.__init__.
 func NewRuntime() (*Runtime, error) {
-	db, err := store.NewMessageDb()
+	db, err := store.NewMessageDb(storeNameSink)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,7 @@ func NewRuntime() (*Runtime, error) {
 	setGroupExactRouteProvider(r.groupExactRoute)
 
 	r.walMode = WAL_INGEST_MODE
-	r.wal = store.NewWalChangeWatcher(db.DBDir, db.AllKeys(), pyrt.EnvFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
+	r.wal = store.NewWalChangeWatcher(db.DBDir(), db.AllKeys(), pyrt.EnvFloat("CW_V330_WAL_SETTLE_SECONDS", "0.08"))
 	switch r.walMode {
 	case "primary", "on", "1", "true":
 		r.walEnabled = r.wal.Available()

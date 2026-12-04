@@ -26,7 +26,7 @@ file you get the Python bot again.
 | `internal/etree` | ElementTree subset for message XML. |
 | `internal/pyrt` | Small runtime helpers shared by the packages below: logging in the Python bot's format, `repr`, environment and config lookups, SQLite opening, Python truthiness, panic recovery. |
 | `internal/pybridge` | Client of the Python helper process (`bot/pybridge.py`): start, calls, restart and replay. |
-| `internal/store` | The message store: plain and bridged backends, the reader that turns rows into events, message formatting, the WAL watcher. It reports learned names through `SetNameSink` and does not import the bot. |
+| `internal/store` | The message store: plain and bridged backends, the reader that turns rows into events, message formatting, the WAL watcher. It reports learned names through the `NameSink` passed to `NewMessageDb` and does not import the bot. |
 | `internal/cw` | The bot itself: runtime, workers, prompts, model calls, owner settings, memory, state database. It mirrors `bot/chatwarden/` (see the table below). |
 | `tools/golden` | Generators that record the Python results the Go tests compare against. |
 
@@ -84,10 +84,10 @@ even when it looks like JSON.
 
 | Layer | What it compares | Where |
 | --- | --- | --- |
-| Pure functions | 71,859 recorded Python calls (parsers, prompt builders, formatters, regex helpers) | `golden_test.go`, `tools/golden/gen_pure.py` |
-| Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `scenario_test.go`, `tools/golden/gen_scenarios.py`, `testdata/scenarios.json` |
-| Bridge | Restart and replay, 64 concurrent calls, error types, printed JSON; `PlainBackend` through the helper against the Go backend | `pybridge/bridge_test.go`, `store/bridgebackend_test.go` |
-| Linux | inotify WAL watcher | `store/walwatcher_linux_test.go` |
+| Pure functions | 71,859 recorded Python calls (parsers, prompt builders, formatters, regex helpers) | `internal/cw/golden_test.go`, `tools/golden/gen_pure.py` |
+| Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `internal/cw/scenario_test.go`, `tools/golden/gen_scenarios.py`, `internal/cw/testdata/scenarios.json` |
+| Bridge | Restart and replay, 64 concurrent calls, error types, printed JSON; `PlainBackend` through the helper against the Go backend | `internal/pybridge/bridge_test.go`, `internal/store/bridgebackend_test.go` |
+| Linux | inotify WAL watcher | `internal/store/walwatcher_linux_test.go` |
 | End to end | Replay store → Go bot → gateway → stand-in model → JSONL sink | `tests/e2e_demo.sh` with `CW_TEST_BOT_BIN` |
 | Runtime parity | One scripted transcript through both bots: what they send, the `groups.json` they leave, and the log of each step, with timings normalised. The steps cover a nickname mention, a follow-up, chatter, private chat, an owner command, a new group, a group command, a quote, a link card and a newcomer | `tests/e2e_parity.sh` |
 

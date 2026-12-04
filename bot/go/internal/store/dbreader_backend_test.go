@@ -47,7 +47,7 @@ func TestSnapshotBackendFailure(t *testing.T) {
 	t.Setenv("CW_PLAIN_DB_DIR", store)
 	t.Setenv("CW_ACCOUNT_ID", "wxid_demo_bot")
 	t.Setenv("CW_DB_BACKEND", "")
-	db, err := NewMessageDb()
+	db, err := NewMessageDb(NameSink{})
 	if err != nil {
 		t.Fatal(err)
 	}

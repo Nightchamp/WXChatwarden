@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -122,13 +123,49 @@ func TestPrintedJSONIsNotAReply(t *testing.T) {
 	}
 }
 
+// plainStore makes a small plain message store and points CW_PLAIN_DB_DIR
+// at it.
+func plainStore(t *testing.T) {
+	t.Helper()
+	store := filepath.Join(t.TempDir(), "wxid_demo_alice_a1b2", "db_storage")
+	for _, rel := range []string{"message/message_0.db", "contact/contact.db"} {
+		p := filepath.Join(store, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CW_PLAIN_DB_DIR", store)
+	t.Setenv("CW_ACCOUNT_ID", "")
+}
+
+func relKeys(t *testing.T) []string {
+	t.Helper()
+	var keys []string
+	if err := Call("backend.call", map[string]any{"method": "rel_keys"}, 0, &keys); err != nil {
+		t.Fatalf("rel_keys: %v", err)
+	}
+	return keys
+}
+
 // TestRestartBacksOffAndReplaysLoads kills the helper: calls fail fast for
-// a second, then the next call starts a new helper that has the sink loaded
-// again.
+// a second, then the next call starts a new helper that has the backend and
+// the sink loaded again.
 func TestRestartBacksOffAndReplaysLoads(t *testing.T) {
 	setup(t)
-	if err := Call("sink.load", map[string]any{"spec": noisySink(t)}, 0, nil); err != nil {
+	plainStore(t)
+	sink := noisySink(t) // sets PYTHONPATH, so before the helper starts
+	if err := Call("backend.load", map[string]any{"spec": "chatwarden.db_backend:PlainBackend"}, 0, nil); err != nil {
 		t.Fatal(err)
+	}
+	if err := Call("sink.load", map[string]any{"spec": sink}, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := relKeys(t)
+	if len(before) != 2 {
+		t.Fatalf("rel_keys before restart = %v", before)
 	}
 	bridgeMu.Lock()
 	old := bridgeInst
@@ -146,6 +183,9 @@ func TestRestartBacksOffAndReplaysLoads(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	if err := sendText(); err != nil {
 		t.Errorf("send_text after restart (sink.load replayed): %v", err)
+	}
+	if after := relKeys(t); !reflect.DeepEqual(after, before) {
+		t.Errorf("rel_keys after restart (backend.load replayed) = %v, want %v", after, before)
 	}
 	bridgeMu.Lock()
 	restarted := bridgeInst != old
