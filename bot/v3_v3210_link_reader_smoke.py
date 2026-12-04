@@ -22,7 +22,7 @@ GROUPS = {
     ],
 }
 SNAPSHOT = {
-    'context': '[uid:00000001 | not-owner | 小明] 看这个仓库 https://github.com/old/history-link',
+    'context': '[uid:00000001 | not-owner | 小明] 看这个仓库 https://code.example.com/old/history-link',
     'style_bot_texts': [],
     'current_sender': 'uid:00000001 | not-owner | 小明',
     'memory_context': '',
@@ -57,19 +57,19 @@ def sent_payload(call):
 
 def extraction():
     urls = llm_client.reference_urls
-    quote = '介绍一下这个\n  ↳ 回复 Owner: https://github.com/demo-user/demo-assistant-G'
-    assert urls(quote) == ['https://github.com/demo-user/demo-assistant-G']
-    text = '看看https://example.com/a?b=1&c=2。还有（https://x.org/y）和 https://example.com/a?b=1&c=2'
-    assert urls(text) == ['https://example.com/a?b=1&c=2', 'https://x.org/y'], urls(text)
-    assert urls('三个 https://a.com/1 https://b.com/2 https://c.com/3') == [
-        'https://a.com/1', 'https://b.com/2']
-    assert urls('[链接]\n标题：x\nURL：https://mp.weixin.qq.com/s/abc_DEF-1\n摘要：..') == [
-        'https://mp.weixin.qq.com/s/abc_DEF-1']
-    assert urls('见 https://a.b/c. 和 "https://d.e/f"') == ['https://a.b/c', 'https://d.e/f']
-    assert urls('HTTPS://UPPER.COM http://localhost:8080 没有链接 github.com/x/y') == []
+    quote = '介绍一下这个\n  ↳ 回复 Owner: https://code.example.com/demo-user/demo-assistant-G'
+    assert urls(quote) == ['https://code.example.com/demo-user/demo-assistant-G']
+    text = '看看https://example.com/a?b=1&c=2。还有（https://x.example/y）和 https://example.com/a?b=1&c=2'
+    assert urls(text) == ['https://example.com/a?b=1&c=2', 'https://x.example/y'], urls(text)
+    assert urls('三个 https://a.example/1 https://b.example/2 https://c.example/3') == [
+        'https://a.example/1', 'https://b.example/2']
+    assert urls('[链接]\n标题：x\nURL：https://mp.example.org/s/abc_DEF-1\n摘要：..') == [
+        'https://mp.example.org/s/abc_DEF-1']
+    assert urls('见 https://a.example/c. 和 "https://d.example/f"') == ['https://a.example/c', 'https://d.example/f']
+    assert urls('HTTPS://UPPER.EXAMPLE http://localhost:8080 没有链接 code.example.com/x/y') == []
     assert urls('') == [] and urls(None) == []
-    assert urls('https://a.com/' + 'x' * 2100) == []
-    for sample in (quote, text, '中文路径 https://zh.wikipedia.org/wiki/微信 结束'):
+    assert urls('https://a.example/' + 'x' * 2100) == []
+    for sample in (quote, text, '中文路径 https://wiki.example.org/wiki/微信 结束'):
         found = urls(sample)
         assert found and len(found) <= 2 and len(set(found)) == len(found)
         assert all(GATEWAY_URL_RE.fullmatch(u) and len(u) <= 2000 for u in found), found
@@ -86,18 +86,18 @@ def extraction():
 
 def payloads():
     group = {'name': 'A群', 'chat_username': '111@chatroom'}
-    body = sent_payload(lambda: llm_client.execute_formal(group, 'p', urls=['https://a.com/x']))
-    assert body['urls'] == ['https://a.com/x'] and body['task_kind'] == 'formal'
+    body = sent_payload(lambda: llm_client.execute_formal(group, 'p', urls=['https://a.example/x']))
+    assert body['urls'] == ['https://a.example/x'] and body['task_kind'] == 'formal'
     body = sent_payload(lambda: llm_client.execute_formal(group, 'p'))
     assert 'urls' not in body
     body = sent_payload(lambda: llm_client.execute_formal(group, 'p', urls=[]))
     assert 'urls' not in body
     private = {'name': 'private:wxid_demo_alice', 'chat_username': 'wxid_demo_alice'}
-    body = sent_payload(lambda: llm_client.execute_private(private, 'p', urls=['https://b.com']))
-    assert body['urls'] == ['https://b.com'] and body['task_kind'] == 'private'
-    body = sent_payload(lambda: llm_client.execute_research('p', urls=['https://c.com/1']))
-    assert body['urls'] == ['https://c.com/1'] and body['task_kind'] == 'research'
-    body = sent_payload(lambda: llm_client.execute_auxiliary('classifier', 'https://a.com'))
+    body = sent_payload(lambda: llm_client.execute_private(private, 'p', urls=['https://b.example']))
+    assert body['urls'] == ['https://b.example'] and body['task_kind'] == 'private'
+    body = sent_payload(lambda: llm_client.execute_research('p', urls=['https://c.example/1']))
+    assert body['urls'] == ['https://c.example/1'] and body['task_kind'] == 'research'
+    body = sent_payload(lambda: llm_client.execute_auxiliary('classifier', 'https://a.example'))
     assert 'urls' not in body
 
 
@@ -113,10 +113,10 @@ def formal_route():
     saved = llm_client.execute_formal
     llm_client.execute_formal = fake_formal
     try:
-        question = '介绍一下这个\n  ↳ 回复 Owner: https://github.com/a/b'
+        question = '介绍一下这个\n  ↳ 回复 Owner: https://code.example.com/a/b'
         reply = core.call_formal_reply(group, question, 'wxid_demo_alice', {},
                                        raw_question=question, context_snapshot=SNAPSHOT)
-        assert reply and calls[-1] == ['https://github.com/a/b'], calls
+        assert reply and calls[-1] == ['https://code.example.com/a/b'], calls
         core.call_formal_reply(group, '今天吃什么', 'wxid_demo_alice', {},
                                raw_question='今天吃什么', context_snapshot=SNAPSHOT)
         assert calls[-1] == [], calls

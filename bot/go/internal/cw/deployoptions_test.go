@@ -2,6 +2,7 @@ package cw
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,10 +17,14 @@ import (
 // package, and this test binary in helper mode.
 
 const deployOptionsPython = `
-import json, sys
+import json, os, sys
 from chatwarden import config, decision_client, llm_client, owner_settings, paths
 
 case = json.load(open(sys.argv[1], encoding='utf-8'))
+menus = []
+for path in case['menu_files']:
+    os.environ['CW_MODEL_MENU_FILE'] = path
+    menus.append(sorted(owner_settings._load_model_menu()))
 before = [[m, *owner_settings.model_channel(m), owner_settings._model_note(m)] for m in case['ids']]
 remembered = owner_settings.remember_model_sources(case['catalog'])
 after = [[m, *owner_settings.model_channel(m), owner_settings._model_note(m)] for m in case['ids']]
@@ -36,7 +41,7 @@ print(json.dumps({
     'allowed_hosts': sorted(decision_client.ALLOWED_HOSTS),
     'gateway_dir': llm_client.GATEWAY_DIR,
     'server_name': llm_client.SERVER_NAME,
-    'owner_display': config.OWNER_DISPLAY,
+    'owner_display': config.owner_display(),
     'model_brand': config.MODEL_BRAND,
     'ops_matches': [bool(config._OWNER_OPS_TARGET_RE.search(t)) for t in case['ops_texts']],
     'help': owner_settings.HELP,
@@ -47,6 +52,7 @@ print(json.dumps({
     'channels_after': after,
     'urls': [llm_client.reference_urls(t) for t in case['texts']],
     'links': [llm_client.links_log_field(r) for r in case['results']],
+    'menus': menus,
 }, ensure_ascii=False, sort_keys=True))
 `
 
@@ -65,10 +71,11 @@ var deployOptionsCase = map[string]any{
 		map[string]any{"id": "demo-pro", "source": "a"},
 		map[string]any{"id": "hub/x", "source": ""},
 	},
-	"ops_texts": []string{"看看 DemoHost 的日志", "重启 edgebox", "今天天气", "查 nginx"},
+	"ops_texts": []string{"看看 DemoHost 的日志", "重启 edgebox", "今天天气", "查 nginx", "edge box 坏了",
+		"c++ 编译挂了", "aXb", "a.b 呢", "[x 怎么了", "x y"},
 	"texts": []string{
-		"看 https://github.com/demo/repo。还有 http://x.example/p?q=1) 和 https://z.example/",
-		"no links here", "https://localhost/a and https://a.b/c", "https://a.example/x, https://a.example/x",
+		"看 https://code.example.com/demo/repo。还有 http://x.example/p?q=1) 和 https://z.example/",
+		"no links here", "https://localhost/a and https://a.example/c", "https://a.example/x, https://a.example/x",
 		"(https://demo.example/path).", "http://例子.测试/路径？",
 	},
 	"results": []any{map[string]any{"links": "1/2"}, map[string]any{"links": ""}, map[string]any{}},
@@ -96,15 +103,15 @@ var deployOptionsMenu = map[string]any{
 
 func deployOptionsEnv(menuFile string) []string {
 	return []string{
-		"CW_DATA_DIR=/srv/demo-data/",
-		"CW_SECRETS_DIR=/srv/demo-secrets",
-		"CW_LLM_KEY_FILE=/srv/keys/llm.key",
-		"CW_DECISION_ALLOWED_HOSTS=10.0.0.1, 127.0.0.1,",
+		"CW_DATA_DIR=/srv//demo/./data/../data/",
+		"CW_SECRETS_DIR=//srv/demo-secrets/",
+		"CW_LLM_KEY_FILE=keys/./llm.key",
+		"CW_DECISION_ALLOWED_HOSTS=10.0.0.1, 8.8.8.8,172.16.5.4, 172.32.0.1,192.168.1.1, localhost, 127.0.0.2, 1.2.3,010.0.0.1, ١٠.0.0.1,",
 		"CW_GATEWAY_DIR=/srv/gw",
 		"CW_SERVER_NAME=DemoHost",
 		"CW_OWNER_DISPLAY=Alice",
 		"CW_MODEL_BRAND=DemoModel",
-		"CW_OWNER_OPS_EXTRA_TERMS=DemoHost|EdgeBox",
+		"CW_OWNER_OPS_EXTRA_TERMS=DemoHost|EdgeBox, edge box ,C++,a.b|[x||",
 		"CW_SETTINGS_EXAMPLE_GROUPS=演示群, 测试群",
 		"CW_LLM_REFERENCE_URLS=1",
 		"CW_MODEL_MENU_FILE=" + menuFile,
@@ -150,6 +157,16 @@ func deployOptionsGo(caseFile string) map[string]any {
 		}
 		urls = append(urls, found)
 	}
+	menus := []any{}
+	for _, p := range c["menu_files"].([]any) {
+		os.Setenv("CW_MODEL_MENU_FILE", p.(string))
+		keys := []any{}
+		for k := range loadModelMenu() {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].(string) < keys[j].(string) })
+		menus = append(menus, keys)
+	}
 	links := []any{}
 	for _, r := range c["results"].([]any) {
 		links = append(links, linksLogField(LLMResult(r.(map[string]any))))
@@ -159,10 +176,10 @@ func deployOptionsGo(caseFile string) map[string]any {
 		"imagegen_disable": IMAGE_GEN_DISABLE_FILE, "imagegen_key": IMAGE_GEN_KEY_FILE,
 		"llm_key": LLM_KEY_FILE, "owner_key": OWNER_KEY_FILE, "decision_key": DECISION_KEY_FILE,
 		"allowed_hosts": hosts, "gateway_dir": GATEWAY_DIR, "server_name": SERVER_NAME,
-		"owner_display": OWNER_DISPLAY, "model_brand": MODEL_BRAND, "ops_matches": ops,
+		"owner_display": ownerDisplay(), "model_brand": MODEL_BRAND, "ops_matches": ops,
 		"help": OWNER_SETTINGS_HELP, "menu_default": MODEL_MENU_DEFAULT, "menu_hint": MODEL_MENU_SEARCH_HINT,
 		"channels_before": before, "remembered": remembered, "channels_after": after,
-		"urls": urls, "links": links,
+		"urls": urls, "links": links, "menus": menus,
 	}
 }
 
@@ -193,6 +210,17 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 		return p
 	}
 	menuFile := write("menu.json", deployOptionsMenu)
+	var menuFiles []string
+	for i, body := range []string{
+		`{"default_model": "a"}`, `{"default_model": "a"}]`, `{"default_model": "a"} {}`, `{"rank": NaN}`,
+		`{"x": Infinity}`, "\xef\xbb\xbf{\"a\": 1}", "{\"a\": \"\xff\"}", `[1, 2]`, `{"r": 123456789012345678901234567890}`,
+		"{\"a\": 1}  \n", ``,
+	} {
+		p := filepath.Join(dir, fmt.Sprintf("menu%d.json", i))
+		os.WriteFile(p, []byte(body), 0o644)
+		menuFiles = append(menuFiles, p)
+	}
+	deployOptionsCase["menu_files"] = menuFiles
 	caseFile := write("case.json", deployOptionsCase)
 	script := filepath.Join(dir, "probe.py")
 	os.WriteFile(script, []byte(deployOptionsPython), 0o644)

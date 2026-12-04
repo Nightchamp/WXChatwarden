@@ -15,7 +15,12 @@ def project_root():
 
 
 def default_paths():
-    data = Path(os.environ.get('CW_DATA_DIR', '').strip() or '/var/lib/chatwarden')
+    explicit = os.environ.get('CW_DATA_DIR', '').strip()
+    if explicit:
+        # An explicit data directory is always used, never silently replaced.
+        data = Path(explicit)
+        return data / 'groups.json', data / 'chat.lock'
+    data = Path('/var/lib/chatwarden')
     if data.is_dir():
         return data / 'groups.json', data / 'chat.lock'
     root = project_root()

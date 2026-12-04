@@ -5,10 +5,12 @@ package cw
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"wxchatwarden/bot/internal/pyrt"
 )
@@ -21,13 +23,14 @@ func loadModelMenu() map[string]any {
 		return map[string]any{}
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || !utf8.Valid(raw) {
 		return map[string]any{}
 	}
+	// Exactly one JSON value, as Python's json.loads requires.
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var data any
-	if err := dec.Decode(&data); err != nil || dec.More() {
+	var data, extra any
+	if err := dec.Decode(&data); err != nil || dec.Decode(&extra) != io.EOF {
 		return map[string]any{}
 	}
 	m, ok := data.(map[string]any)

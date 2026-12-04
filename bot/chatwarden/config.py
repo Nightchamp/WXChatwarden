@@ -17,7 +17,7 @@ __all__ = [
     'GROUPS_FILE',
     'PAUSE_FILE',
     'DB_FILE',
-    'OWNER_DISPLAY',
+    'owner_display',
     'MODEL_BRAND',
     'FOLLOWUP_GATE_CONTEXT_MESSAGES',
     'FOLLOWUP_GATE_CONTEXT_CHARS',
@@ -149,11 +149,14 @@ PAUSE_FILE = DATA_DIR / 'bot.pause'
 
 DB_FILE = DATA_DIR / 'bot.sqlite3'
 
-# The owner's display name, used where prompts and checks name the owner.
-OWNER_DISPLAY = os.environ.get('CW_OWNER_DISPLAY', 'Owner')
+def owner_display():
+    """The owner's display name, used where prompts and checks name the owner
+    (read on every call, like the legacy sender check always did)."""
+    return os.environ.get('CW_OWNER_DISPLAY', 'Owner')
+
 
 # Optional model family name for prompts that mention the model (e.g. the
-# private-chat voice rule); empty keeps the generic wording.
+# private-chat voice rule); empty keeps the generic wording. Read at start.
 MODEL_BRAND = os.environ.get('CW_MODEL_BRAND', '').strip()
 
 # db-native-v3.24-followup-light-gate
@@ -734,9 +737,13 @@ OWNER_CONTEXT_WINDOW = 600
 _OWNER_OPS_TARGET_RE = re.compile(
     r'(?:服务器|服务|日志|配置|容器|进程|端口|代码|脚本|文件|部署|安装|'
     r'额度|账号|证书|VPS|docker|nginx|systemd'
-    # A deployment can add its own host or service names (a regex fragment).
-    + ('|' + os.environ['CW_OWNER_OPS_EXTRA_TERMS'].strip()
-       if os.environ.get('CW_OWNER_OPS_EXTRA_TERMS', '').strip() else '')
+    # A deployment can add its own host or service names: literal words
+    # separated by "," or "|" (CW_OWNER_OPS_EXTRA_TERMS).
+    + ''.join(
+        '|' + re.escape(term.strip())
+        for term in re.split(r'[,|]', os.environ.get('CW_OWNER_OPS_EXTRA_TERMS', ''))
+        if term.strip()
+    )
     + ')',
     re.I,
 )

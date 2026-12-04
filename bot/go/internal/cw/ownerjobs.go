@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,8 +23,8 @@ import (
 )
 
 var (
-	OWNER_OUTBOX             = path.Join(DATA_DIR, "owner-agent-outbox")
-	OWNER_HANDOFF            = path.Join(DATA_DIR, "owner-files")
+	OWNER_OUTBOX             = pyJoin(DATA_DIR, "owner-agent-outbox")
+	OWNER_HANDOFF            = pyJoin(DATA_DIR, "owner-files")
 	ojSafeFile               = pyre.MustCompile(`[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z`)
 	ojMaxFileBytes     int64 = 20 * 1024 * 1024
 	ojIdentifier             = pyre.MustCompile(`owner-[a-f0-9]{32}\Z`)

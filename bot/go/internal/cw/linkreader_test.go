@@ -17,15 +17,15 @@ func TestReferenceURLs(t *testing.T) {
 		text string
 		want []string
 	}{
-		{"介绍一下这个\n  ↳ 回复 Owner: https://github.com/demo-user/demo-assistant-G", []string{"https://github.com/demo-user/demo-assistant-G"}},
-		{"看看https://example.com/a?b=1&c=2。还有（https://x.org/y）和 https://example.com/a?b=1&c=2", []string{"https://example.com/a?b=1&c=2", "https://x.org/y"}},
-		{"三个 https://a.com/1 https://b.com/2 https://c.com/3", []string{"https://a.com/1", "https://b.com/2"}},
-		{"[链接]\n标题：x\nURL：https://mp.weixin.qq.com/s/abc_DEF-1\n摘要：..", []string{"https://mp.weixin.qq.com/s/abc_DEF-1"}},
-		{"见 https://a.b/c. 和 \"https://d.e/f\"", []string{"https://a.b/c", "https://d.e/f"}},
-		{"HTTPS://UPPER.COM http://localhost:8080 没有链接 github.com/x/y", nil},
+		{"介绍一下这个\n  ↳ 回复 Owner: https://code.example.com/demo-user/demo-assistant-G", []string{"https://code.example.com/demo-user/demo-assistant-G"}},
+		{"看看https://example.com/a?b=1&c=2。还有（https://x.example/y）和 https://example.com/a?b=1&c=2", []string{"https://example.com/a?b=1&c=2", "https://x.example/y"}},
+		{"三个 https://a.example/1 https://b.example/2 https://c.example/3", []string{"https://a.example/1", "https://b.example/2"}},
+		{"[链接]\n标题：x\nURL：https://mp.example.org/s/abc_DEF-1\n摘要：..", []string{"https://mp.example.org/s/abc_DEF-1"}},
+		{"见 https://a.example/c. 和 \"https://d.example/f\"", []string{"https://a.example/c", "https://d.example/f"}},
+		{"HTTPS://UPPER.EXAMPLE http://localhost:8080 没有链接 code.example.com/x/y", nil},
 		{"", nil},
-		{"https://a.com/" + strings.Repeat("x", 2100), nil},
-		{"中文路径 https://zh.wikipedia.org/wiki/微信 结束", []string{"https://zh.wikipedia.org/wiki/微信"}},
+		{"https://a.example/" + strings.Repeat("x", 2100), nil},
+		{"中文路径 https://wiki.example.org/wiki/微信 结束", []string{"https://wiki.example.org/wiki/微信"}},
 	}
 	for _, c := range cases {
 		if got := referenceURLs(c.text); !reflect.DeepEqual(got, c.want) {
@@ -48,15 +48,22 @@ func TestReferenceURLs(t *testing.T) {
 }
 
 func TestWithURLs(t *testing.T) {
+	saved := REFERENCE_URLS
+	defer func() { REFERENCE_URLS = saved }()
+	REFERENCE_URLS = false
+	if p := withURLs(pyjson.NewObject(), []string{"https://a.example/x"}); len(p.Values) != 0 {
+		t.Errorf("off: payload %v", p.Values)
+	}
+	REFERENCE_URLS = true
 	p := withURLs(pyjson.NewObject().Set("task_kind", "formal"), nil)
 	if _, ok := p.Values["urls"]; ok {
 		t.Error("no urls: field present")
 	}
-	p = withURLs(pyjson.NewObject().Set("task_kind", "formal"), []string{"https://a.com/x", "https://b.com", "https://c.com"})
-	if got := p.Values["urls"]; !reflect.DeepEqual(got, []string{"https://a.com/x", "https://b.com"}) {
+	p = withURLs(pyjson.NewObject().Set("task_kind", "formal"), []string{"https://a.example/x", "https://b.example", "https://c.com"})
+	if got := p.Values["urls"]; !reflect.DeepEqual(got, []string{"https://a.example/x", "https://b.example"}) {
 		t.Errorf("urls = %v", got)
 	}
-	if got := pyjson.MustDumps(p, pyjson.Options{}); got != `{"task_kind": "formal", "urls": ["https://a.com/x", "https://b.com"]}` {
+	if got := pyjson.MustDumps(p, pyjson.Options{}); got != `{"task_kind": "formal", "urls": ["https://a.example/x", "https://b.example"]}` {
 		t.Errorf("payload = %s", got)
 	}
 }

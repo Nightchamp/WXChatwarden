@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -55,7 +54,7 @@ type VoicePipeline struct {
 
 func NewVoicePipeline(db *store.MessageDb, cacheDir string) *VoicePipeline {
 	if cacheDir == "" {
-		cacheDir = path.Join(DATA_DIR, "db-voice-cache-v1")
+		cacheDir = pyJoin(DATA_DIR, "db-voice-cache-v1")
 	}
 	os.MkdirAll(cacheDir, 0o755)
 	os.Chmod(cacheDir, 0o700)

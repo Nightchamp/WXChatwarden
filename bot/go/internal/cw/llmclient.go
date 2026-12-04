@@ -176,7 +176,7 @@ func linksLogField(result LLMResult) string {
 }
 
 func withURLs(payload *pyjson.Object, urls []string) *pyjson.Object {
-	if len(urls) > 0 {
+	if len(urls) > 0 && REFERENCE_URLS {
 		payload.Set("urls", urls[:pyrt.MinI(LINK_LIMIT, len(urls))])
 	}
 	return payload

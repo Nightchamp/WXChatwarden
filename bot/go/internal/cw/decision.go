@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,12 +33,13 @@ var (
 	DECISION_ENDPOINT        = pyrt.EnvStr("CW_DECISION_ENDPOINT", "http://127.0.0.1:8645/v1/decide")
 	DECISION_HEALTH_ENDPOINT = pyrt.EnvStr("CW_DECISION_HEALTH_ENDPOINT", "http://127.0.0.1:8645/healthz")
 	DECISION_KEY_FILE        = secretFile("CW_DECISION_KEY_FILE", "decision_gateway.key")
-	// DECISION_ALLOWED_HOSTS are the hosts the decision endpoints may name;
-	// the service must stay local.
+	// DECISION_ALLOWED_HOSTS are the hosts the decision endpoints may name:
+	// 127.0.0.1, plus the private IPv4 literals listed in
+	// CW_DECISION_ALLOWED_HOSTS (anything else is ignored).
 	DECISION_ALLOWED_HOSTS = func() map[string]bool {
-		out := map[string]bool{}
-		for _, h := range strings.Split(pyrt.EnvStr("CW_DECISION_ALLOWED_HOSTS", "127.0.0.1"), ",") {
-			if h = pystr.Strip(h); h != "" {
+		out := map[string]bool{"127.0.0.1": true}
+		for _, h := range strings.Split(pyrt.EnvStr("CW_DECISION_ALLOWED_HOSTS", ""), ",") {
+			if h = pystr.Strip(h); privateIPv4(h) {
 				out[h] = true
 			}
 		}
@@ -316,6 +318,28 @@ func validateDecisionResponse(data map[string]any, req *pyjson.Object) (map[stri
 		}
 	}
 	return data, nil
+}
+
+// privateIPv4 is decision_client._private_ipv4: a loopback or RFC 1918
+// IPv4 literal.
+func privateIPv4(host string) bool {
+	parts := strings.Split(host, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	nums := make([]int, 4)
+	for i, p := range parts {
+		if p == "" || len(p) > 3 || strings.Trim(p, "0123456789") != "" {
+			return false
+		}
+		n, _ := strconv.Atoi(p)
+		if n > 255 {
+			return false
+		}
+		nums[i] = n
+	}
+	a, b := nums[0], nums[1]
+	return a == 10 || a == 127 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)
 }
 
 func localEndpointOK(endpoint, path string) bool {

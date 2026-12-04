@@ -2,7 +2,7 @@
 package cw
 
 import (
-	"path"
+	"strings"
 	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
@@ -18,9 +18,43 @@ var BUS_FILE = `/run/wechat-dbus-address`
 
 var UI_MAIN_MARKER_FILE = pyrt.EnvStr(`CW_UI_MAIN_MARKER`, `/home/wechat/.cache/wechat-atspi/ui-main.ready`)
 
+// pyPath is str(pathlib.PurePosixPath(s)): repeated slashes and "."
+// segments go, ".." stays (the file system resolves it), and a leading
+// "//" is kept as POSIX allows.
+func pyPath(s string) string {
+	root := ""
+	switch {
+	case strings.HasPrefix(s, "//") && !strings.HasPrefix(s, "///"):
+		root = "//"
+	case strings.HasPrefix(s, "/"):
+		root = "/"
+	}
+	var parts []string
+	for _, p := range strings.Split(s, "/") {
+		if p != "" && p != "." {
+			parts = append(parts, p)
+		}
+	}
+	if root == "" && len(parts) == 0 {
+		return "."
+	}
+	return root + strings.Join(parts, "/")
+}
+
+// pyJoin is str(Path(dir) / name) for a plain file name.
+func pyJoin(dir, name string) string {
+	switch {
+	case dir == ".":
+		return name
+	case strings.HasSuffix(dir, "/"):
+		return dir + name
+	}
+	return dir + "/" + name
+}
+
 func envDir(name, def string) string {
 	if v := pystr.Strip(pyrt.EnvStr(name, "")); v != "" {
-		return path.Clean(v)
+		return pyPath(v)
 	}
 	return def
 }
@@ -35,22 +69,23 @@ var SECRETS_DIR = envDir("CW_SECRETS_DIR", "/etc/chatwarden/secrets")
 // SECRETS_DIR.
 func secretFile(envName, name string) string {
 	if v := pystr.Strip(pyrt.EnvStr(envName, "")); v != "" {
-		return path.Clean(v)
+		return pyPath(v)
 	}
-	return path.Join(SECRETS_DIR, name)
+	return pyJoin(SECRETS_DIR, name)
 }
 
-var GROUPS_FILE = path.Join(DATA_DIR, "groups.json")
+var GROUPS_FILE = pyJoin(DATA_DIR, "groups.json")
 
-var PAUSE_FILE = path.Join(DATA_DIR, "bot.pause")
+var PAUSE_FILE = pyJoin(DATA_DIR, "bot.pause")
 
-var DB_FILE = path.Join(DATA_DIR, "bot.sqlite3")
+var DB_FILE = pyJoin(DATA_DIR, "bot.sqlite3")
 
-// OWNER_DISPLAY is the owner's display name used in prompts and checks.
-var OWNER_DISPLAY = pyrt.EnvStr("CW_OWNER_DISPLAY", "Owner")
+// ownerDisplay is config.owner_display: the owner's display name, read on
+// every call like the legacy sender check always did.
+func ownerDisplay() string { return pyrt.EnvStr("CW_OWNER_DISPLAY", "Owner") }
 
 // MODEL_BRAND is an optional model family name for prompts that mention
-// the model; empty keeps the generic wording.
+// the model; empty keeps the generic wording. Read at start.
 var MODEL_BRAND = pystr.Strip(pyrt.EnvStr("CW_MODEL_BRAND", ""))
 
 var FOLLOWUP_GATE_CONTEXT_MESSAGES = pyrt.MaxI(1, pyrt.MinI(6, pyrt.EnvInt(`CW_V315_GATE_CONTEXT_MESSAGES`, `4`)))
@@ -126,9 +161,9 @@ var IMAGE_GEN_ACK = `我画一下～`
 
 var IMAGE_EDIT_ACK = `我改一下～`
 
-var IMAGE_GEN_DISABLE_FILE = path.Join(DATA_DIR, "imagegen.disabled")
+var IMAGE_GEN_DISABLE_FILE = pyJoin(DATA_DIR, "imagegen.disabled")
 
-var IMAGE_GEN_KEY_FILE = pyrt.EnvStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, path.Join(SECRETS_DIR, "imagegen_gateway.key"))
+var IMAGE_GEN_KEY_FILE = pyrt.EnvStr(`CW_IMAGEGEN_AUTH_KEY_FILE`, pyJoin(SECRETS_DIR, "imagegen_gateway.key"))
 
 var IMAGE_GEN_ENDPOINT = pystr.Strip(pyrt.EnvStr(`CW_IMAGEGEN_ENDPOINT`, `http://127.0.0.1:8652/v1/generate`))
 
@@ -371,14 +406,30 @@ var OWNER_CONTEXT_LIMIT = 6
 
 var OWNER_CONTEXT_WINDOW = 600
 
-// A deployment can add its own host or service names (CW_OWNER_OPS_EXTRA_TERMS,
-// a regex fragment).
+// pyEscape is Python's re.escape: a backslash before each character that
+// re treats as special, so the term matches itself.
+func pyEscape(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune("()[]{}?*+-|^$\\.&~# \t\n\r\v\f", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// A deployment can add its own host or service names: literal words
+// separated by "," or "|" (CW_OWNER_OPS_EXTRA_TERMS).
 var _OWNER_OPS_TARGET_RE = pyre.MustCompile(`(?:服务器|服务|日志|配置|容器|进程|端口|代码|脚本|文件|部署|安装|`+
 	`额度|账号|证书|VPS|docker|nginx|systemd`+func() string {
-	if extra := pystr.Strip(pyrt.EnvStr("CW_OWNER_OPS_EXTRA_TERMS", "")); extra != "" {
-		return "|" + extra
+	var extra strings.Builder
+	for _, term := range strings.FieldsFunc(pyrt.EnvStr("CW_OWNER_OPS_EXTRA_TERMS", ""), func(r rune) bool { return r == ',' || r == '|' }) {
+		if term = pystr.Strip(term); term != "" {
+			extra.WriteString("|" + pyEscape(term))
+		}
 	}
-	return ""
+	return extra.String()
 }()+`)`, pyre.I)
 
 var _OWNER_EXPLICIT_TASK_RE = pyre.MustCompile(`^\s*(?:@\S+\s*)*(?:(?:执行|运行|开始)?管理员任务|(?:执行|运行)任务|タスクを?実行(?:して)?|/task)\s*[:：]\s*\S`, pyre.I)

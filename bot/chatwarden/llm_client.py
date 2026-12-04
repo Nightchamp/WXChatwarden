@@ -138,7 +138,7 @@ def _execute_text(task_kind, scope, prompt, *, explicit, urls=()):
         'session_key': 'chatwarden:' + _EPOCH + ':' + scope,
         'prompt': prompt, 'explicit': bool(explicit),
     }
-    if urls:
+    if urls and REFERENCE_URLS:
         payload['urls'] = list(urls)[:LINK_LIMIT]
     return _execute(payload, TIMEOUT, structured=False)
 
@@ -269,7 +269,7 @@ def execute_research(prompt, urls=()):
     """Independent high-effort long task; never reuse a formal conversation."""
     payload = {'task_kind': 'research', 'request_id': 'bot-' + secrets.token_hex(16),
                'prompt': prompt, 'explicit': True}
-    if urls:
+    if urls and REFERENCE_URLS:
         payload['urls'] = list(urls)[:LINK_LIMIT]
     return _execute(payload, 320, structured=False)
 

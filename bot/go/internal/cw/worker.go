@@ -330,7 +330,7 @@ func (w *GroupWorker) legacySender(senderWxid, display string) string {
 	if senderWxid != "" && senderWxid == w.ownerWxid {
 		return "me"
 	}
-	if senderWxid == "" && display == OWNER_DISPLAY {
+	if senderWxid == "" && display == ownerDisplay() {
 		return "me"
 	}
 	if senderWxid != "" || display != "" {

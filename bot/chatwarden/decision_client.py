@@ -23,9 +23,21 @@ HEALTH_ENDPOINT = os.environ.get(
     'http://127.0.0.1:8645/healthz',
 )
 KEY_FILE = secret_file('CW_DECISION_KEY_FILE', 'decision_gateway.key')
-# Hosts the decision endpoints may name; the service must stay local.
+def _private_ipv4(host):
+    """A loopback or RFC 1918 IPv4 literal: the decision service stays on
+    this machine or its private network."""
+    parts = host.split('.')
+    if len(parts) != 4 or not all(p.isascii() and p.isdigit() and len(p) <= 3 and int(p) <= 255 for p in parts):
+        return False
+    a, b = int(parts[0]), int(parts[1])
+    return a in (10, 127) or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168)
+
+
+# Hosts the decision endpoints may name: 127.0.0.1, plus the private IPv4
+# literals listed in CW_DECISION_ALLOWED_HOSTS (anything else is ignored).
 ALLOWED_HOSTS = frozenset(
-    h.strip() for h in os.environ.get('CW_DECISION_ALLOWED_HOSTS', '127.0.0.1').split(',') if h.strip()
+    {'127.0.0.1'}
+    | {h.strip() for h in os.environ.get('CW_DECISION_ALLOWED_HOSTS', '').split(',') if _private_ipv4(h.strip())}
 )
 CONFIG_FILE = Path(__file__).resolve().parents[1] / 'decision-shadow.json'
 CURRENT_DECISIONS = ('followup_v2', 'history_intent_v1', 'media_route_v3')

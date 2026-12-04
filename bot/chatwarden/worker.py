@@ -641,7 +641,7 @@ class GroupWorker(
 
         if (
             not sender_wxid
-            and display == core.OWNER_DISPLAY
+            and display == core.owner_display()
         ):
             return "me"
 

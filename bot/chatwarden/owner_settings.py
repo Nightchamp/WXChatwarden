@@ -127,10 +127,15 @@ def _load_model_menu():
     if not path:
         return {}
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        # Strict JSON: NaN and Infinity are refused, like any other error.
+        data = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=_refuse_constant)
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _refuse_constant(name):
+    raise ValueError(f"not JSON: {name}")
 
 
 def _menu_str(key, default):
@@ -151,7 +156,8 @@ def _menu_list(key):
 
 
 def _menu_int(value, default):
-    return value if type(value) is int else default
+    """A JSON integer within signed 64 bits; anything else is the default."""
+    return value if type(value) is int and -2**63 <= value < 2**63 else default
 
 
 _MENU = _load_model_menu()
