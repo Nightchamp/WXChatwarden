@@ -9,72 +9,108 @@ import (
 	"wxchatwarden/bot/internal/pystr"
 )
 
-func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
-	generation := work.Generation
-	ev := work.Event.Copy()
-	imagePath := work.ImagePath
-	providerPrompt := work.ProviderPrompt
-	sender := work.Sender
-	display := work.Display
-	legacy := work.LegacySender
-	cfg := work.GroupCfg
-	snap := work.ContextSnapshot
-	queuedAt := work.QueuedAt
-	visualSource := orStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[imagePath != ""])
-	mediaRoute := orStr(work.MediaRoute, "host_fallback")
-	ev.Set("_research_context", snap)
-	ev.Set("_research_group_cfg", cfg)
-	name := repr(w.chatName)
+// replyJob is the state of one queued reply as it moves through the stages
+// of runReplyJob.
+type replyJob struct {
+	work           *FormalReplyWork
+	ev             *Event
+	name           string // repr of the chat name
+	generation     int64
+	imagePath      string
+	providerPrompt string
+	senderID       string // the sender, or its legacy label
+	visualSource   string
+	mediaRoute     string
 
-	if !w.replyJobCurrent(generation) {
-		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
-		return nil
+	started         float64
+	reply           string
+	providerSeconds float64
+}
+
+// runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
+// returns done=true where Python's method returned.
+func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
+	j := &replyJob{work: work, ev: work.Event.Copy(), name: repr(w.chatName), generation: work.Generation,
+		imagePath: work.ImagePath, providerPrompt: work.ProviderPrompt,
+		senderID:   orStr(work.Sender, work.LegacySender),
+		mediaRoute: orStr(work.MediaRoute, "host_fallback")}
+	j.visualSource = orStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
+	j.ev.Set("_research_context", work.ContextSnapshot)
+	j.ev.Set("_research_group_cfg", work.GroupCfg)
+	stages := []func(*replyJob) (bool, error){
+		w.replyJobPrepare,
+		w.replyJobCallProvider,
+		w.replyJobCheckReply,
+		w.replyJobReach,
 	}
-	if imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
+	for _, stage := range stages {
+		if done, err := stage(j); done || err != nil {
+			return err
+		}
+	}
+	return w.replyJobSend(j)
+}
+
+// replyJobPrepare drops a stale job and swaps a thumbnail for the original
+// image, telling the group when the original is not ready yet.
+func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
+	ev, name, work := j.ev, j.name, j.work
+	if !w.replyJobCurrent(j.generation) {
+		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
+		return true, nil
+	}
+	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "attempt", "")
 	}
-	if imagePath != "" {
-		upgraded, err := w.v396UpgradeVisionPath(work, imagePath)
-		if err != nil {
-			var tiny *ImageResourceIncompleteError
-			var text string
-			if errors.As(err, &tiny) {
-				log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=tiny-thumbnail-original-pending error=%s",
-					name, ev.LocalID, errName(err)))
-				text = "这张图现在只拿到了低清缩略图，原图还没加载完整。我先不瞎猜，等几秒再让我看一次。"
-			} else {
-				log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=quality-upgrade-error error=%s: %s",
-					name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
-				text = "这张图的原图资源暂时没准备好，我现在不硬猜。等几秒再让我看一次。"
-			}
-			sent, err := w.replySendFixedGuarded(generation, ev, text)
-			if err != nil {
-				return err
-			}
-			if sent {
-				w.followupAfterSuccess(ev)
-			}
-			return nil
-		}
-		imagePath = upgraded
+	if j.imagePath == "" {
+		return false, nil
 	}
+	upgraded, err := w.v396UpgradeVisionPath(work, j.imagePath)
+	if err == nil {
+		j.imagePath = upgraded
+		return false, nil
+	}
+	var tiny *ImageResourceIncompleteError
+	var text string
+	if errors.As(err, &tiny) {
+		log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=tiny-thumbnail-original-pending error=%s",
+			name, ev.LocalID, errName(err)))
+		text = "这张图现在只拿到了低清缩略图，原图还没加载完整。我先不瞎猜，等几秒再让我看一次。"
+	} else {
+		log(fmt.Sprintf("[v3.96-vision-quality] group=%s local_id=%d provider_suppressed=yes reason=quality-upgrade-error error=%s: %s",
+			name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
+		text = "这张图的原图资源暂时没准备好，我现在不硬猜。等几秒再让我看一次。"
+	}
+	sent, err := w.replySendFixedGuarded(j.generation, ev, text)
+	if err != nil {
+		return true, err
+	}
+	if sent {
+		w.followupAfterSuccess(ev)
+	}
+	return true, nil
+}
 
-	started := monotonic()
+// replyJobCallProvider submits an owner task or asks the model for the
+// reply. Provider failures are logged here (with a notice for vision) and
+// end the job without an error, as in Python.
+func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
+	ev, name := j.ev, j.name
+	work := j.work
+	j.started = monotonic()
 	dbAge := 0.0
 	if ev.Timestamp != 0 {
 		dbAge = maxF(0, now()-float64(ev.Timestamp))
 	}
-	dispatchWait := maxF(0, started-queuedAt)
+	dispatchWait := maxF(0, j.started-work.QueuedAt)
 	log(fmt.Sprintf("group=%s trigger local_id=%d from=%s db_age=%.2fs image=%s; calling native backend=gateway dispatch_wait=%.2fs",
-		name, ev.LocalID, repr(display), dbAge, yesNo(imagePath != ""), dispatchWait))
+		name, ev.LocalID, repr(work.Display), dbAge, yesNo(j.imagePath != ""), dispatchWait))
 
-	var reply string
-	var providerSeconds float64
 	err := func() error {
 		providerStarted := monotonic()
 		instruction := w.v343CurrentInstructionText(ev)
 		ownerRoute, ownerContext := false, []OwnerContextItem(nil)
-		if imagePath == "" && pystr.Strip(instruction) != "" {
+		if j.imagePath == "" && pystr.Strip(instruction) != "" {
 			ownerRoute, ownerContext = ownerTaskRoute(ev, instruction, w.chatName, false)
 		}
 		if ownerRoute {
@@ -88,146 +124,159 @@ func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
 				ack, ok = "管理员任务本次未成功提交，没有开始新的执行；请稍后重试。", true
 			}
 			if ok && ack != "" {
-				if _, err := w.replySendFixedGuarded(generation, ev, ack); err != nil {
+				if _, err := w.replySendFixedGuarded(j.generation, ev, ack); err != nil {
 					return err
 				}
 			}
 			return errOwnerRouted
 		}
 		var ack *SlowAck
-		if imagePath != "" {
+		if j.imagePath != "" {
 			ack = NewSlowAck(slowAckVisionDelay(), func() error {
-				_, err := w.replySendFixedGuarded(generation, ev, slowAckVisionText())
+				_, err := w.replySendFixedGuarded(j.generation, ev, slowAckVisionText())
 				return err
 			}, fmt.Sprintf("group=%s local_id=%d lane=vision", name, ev.LocalID)).Start()
 		}
 		question := w.v380ProviderQuestion(ev)
-		r, err := callFormalReply(cfg, providerPrompt, orStr(sender, legacy), imagePath, &question, snap,
-			ev.GetString("_v36_trigger_kind") != "followup", "", mediaRoute == "host_fallback")
+		r, err := callFormalReply(work.GroupCfg, j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
+			ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
 		if ack != nil {
 			ack.Finish()
 		}
 		if err != nil {
 			return err
 		}
-		reply = r
-		providerSeconds = monotonic() - providerStarted
+		j.reply = r
+		j.providerSeconds = monotonic() - providerStarted
 		return nil
 	}()
 	if err == errOwnerRouted {
-		return nil
+		return true, nil
 	}
 	if err != nil {
 		var ve *VisionGenerationError
 		if errors.As(err, &ve) {
 			log(fmt.Sprintf("[v3.14-vision-retry] group=%s local_id=%d exhausted_notice=yes error=%s", name, ev.LocalID, errName(err)))
-			if _, serr := w.replySendFixedGuarded(generation, ev, "这次识图链路失败了，你可以稍后再试一次。"); serr != nil {
+			if _, serr := w.replySendFixedGuarded(j.generation, ev, "这次识图链路失败了，你可以稍后再试一次。"); serr != nil {
 				log(fmt.Sprintf("[v3.14-vision-retry] group=%s exhausted_notice=failed error=%s: %s", name, errName(serr), serr.Error()))
 			}
-			return nil
+			return true, nil
 		}
 		log(fmt.Sprintf("group=%s reply worker error: %s: %s", name, errName(err), err.Error()))
-		return nil
+		return true, nil
 	}
+	return false, nil
+}
 
-	if !w.replyJobCurrent(generation) {
+// replyJobCheckReply drops a stale or declined reply and handles an image
+// generation marker in the model's answer.
+func (w *GroupWorker) replyJobCheckReply(j *replyJob) (bool, error) {
+	ev, name := j.ev, j.name
+	if !w.replyJobCurrent(j.generation) {
 		log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-after-provider", name, ev.LocalID))
-		return nil
+		return true, nil
 	}
-	if ev.GetString("_v36_trigger_kind") == "followup" && w.v315IsNoReply(reply) {
+	if ev.GetString("_v36_trigger_kind") == "followup" && w.v315IsNoReply(j.reply) {
 		log(fmt.Sprintf("[v3.15-semantic-followup] group=%s sender=%s local_id=%d addressed_to_bot=no send=no lease_anchor=unchanged",
-			name, repr(sender), ev.LocalID))
-		return nil
+			name, repr(j.work.Sender), ev.LocalID))
+		return true, nil
 	}
 	explicitPrefix := ev.Has("_v3153_explicit_imagegen_prompt")
-	if isImageGenMarker(reply) && mediaRoute == "host_fallback" {
+	if isImageGenMarker(j.reply) && j.mediaRoute == "host_fallback" {
 		if imageGenEnabled() {
-			gen := generation
-			if w.v322StartImagegen(ev, imagegenStart{replyGeneration: &gen, routedReply: reply}) {
-				w.v3163MediaRouteShadowObserve(ev, "imagegen", imagePath != "", visualSource, explicitPrefix)
-				return nil
+			gen := j.generation
+			if w.v322StartImagegen(ev, imagegenStart{replyGeneration: &gen, routedReply: j.reply}) {
+				w.v3163MediaRouteShadowObserve(ev, "imagegen", j.imagePath != "", j.visualSource, explicitPrefix)
+				return true, nil
 			}
-			reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
+			j.reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
 		} else {
-			reply = "生图功能现在暂时关闭，其他功能正常。"
+			j.reply = "生图功能现在暂时关闭，其他功能正常。"
 			log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
 		}
 	}
-	if isInternalImageGenMarkerLike(reply) {
+	if isInternalImageGenMarkerLike(j.reply) {
 		log(fmt.Sprintf("[v3.74-imagegen-marker-guard] group=%s local_id=%d invalid_marker_suppressed=yes route=imagegen-no", name, ev.LocalID))
-		_, err := w.replySendFixedGuarded(generation, ev, "刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
-		return err
+		_, err := w.replySendFixedGuarded(j.generation, ev, "刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
+		return true, err
 	}
 	route := "text"
-	if imagePath != "" {
+	if j.imagePath != "" {
 		route = "vision"
 	}
-	w.v3163MediaRouteShadowObserve(ev, route, imagePath != "", visualSource, explicitPrefix)
+	w.v3163MediaRouteShadowObserve(ev, route, j.imagePath != "", j.visualSource, explicitPrefix)
+	return false, nil
+}
 
-	if reachCtx, ok := visionAgentReachContext(reply); ok {
+// replyJobReach acknowledges a research request and hands it to the Agent
+// Reach queue.
+func (w *GroupWorker) replyJobReach(j *replyJob) (bool, error) {
+	ev, name := j.ev, j.name
+	if reachCtx, ok := visionAgentReachContext(j.reply); ok {
 		localID := ev.LocalID
-		ackSeconds, sent, err := w.replySendGuarded(generation, BOT_PREFIX+AGENT_REACH_ACK, &localID)
+		ackSeconds, sent, err := w.replySendGuarded(j.generation, BOT_PREFIX+AGENT_REACH_ACK, &localID)
 		if err != nil || !sent {
-			return err
+			return true, err
 		}
-		reachPrompt, err := buildVisionAgentReachPrompt(providerPrompt, reachCtx)
+		reachPrompt, err := buildVisionAgentReachPrompt(j.providerPrompt, reachCtx)
 		if err != nil {
-			return err
+			return true, err
 		}
 		log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=yes visual_context_chars=%d ack_sent=yes send=%.2fs",
 			name, ev.LocalID, pystr.Len(reachCtx), ackSeconds))
-		if !w.startAgentReachAsync(ev, reachPrompt, orStr(sender, legacy)) {
-			_, err := w.replySendFixedGuarded(generation, ev, "当前调查任务排队已满，稍后再试一下。")
-			return err
+		if !w.startAgentReachAsync(ev, reachPrompt, j.senderID) {
+			_, err := w.replySendFixedGuarded(j.generation, ev, "当前调查任务排队已满，稍后再试一下。")
+			return true, err
 		}
-		return nil
+		return true, nil
 	}
-	if isVisionAgentReachMarker(reply) {
+	if isVisionAgentReachMarker(j.reply) {
 		log(fmt.Sprintf("[v3.37-vision-reach] group=%s local_id=%d gate=invalid handoff_suppressed=yes", name, ev.LocalID))
-		_, err := w.replySendFixedGuarded(generation, ev, "我看出来这张图需要先识别再查，但这次没拿到足够可检索的线索。可以补充店名、地点，或者换张更清楚的图再试。")
-		return err
+		_, err := w.replySendFixedGuarded(j.generation, ev, "我看出来这张图需要先识别再查，但这次没拿到足够可检索的线索。可以补充店名、地点，或者换张更清楚的图再试。")
+		return true, err
 	}
-	if isAgentReachMarker(reply) {
+	if isAgentReachMarker(j.reply) {
 		localID := ev.LocalID
-		ackSeconds, sent, err := w.replySendGuarded(generation, BOT_PREFIX+AGENT_REACH_ACK, &localID)
+		ackSeconds, sent, err := w.replySendGuarded(j.generation, BOT_PREFIX+AGENT_REACH_ACK, &localID)
 		if err != nil || !sent {
-			return err
+			return true, err
 		}
 		log(fmt.Sprintf("[v3.11-reach] group=%s local_id=%d gate=yes ack_sent=yes send=%.2fs", name, ev.LocalID, ackSeconds))
-		if !w.startAgentReachAsync(ev, providerPrompt, orStr(sender, legacy)) {
-			_, err := w.replySendFixedGuarded(generation, ev, "当前调查任务排队已满，稍后再试一下。")
-			return err
+		if !w.startAgentReachAsync(ev, j.providerPrompt, j.senderID) {
+			_, err := w.replySendFixedGuarded(j.generation, ev, "当前调查任务排队已满，稍后再试一下。")
+			return true, err
 		}
-		return nil
+		return true, nil
 	}
-	chunks := splitFormalReply(reply)
+	return false, nil
+}
+
+// replyJobSend sends the reply in chunks, opens or refreshes the follow-up
+// lease, and saves the reply to context.
+func (w *GroupWorker) replyJobSend(j *replyJob) error {
+	ev, name, work := j.ev, j.name, j.work
+	chunks := splitFormalReply(j.reply)
 	if len(chunks) == 0 {
 		log(fmt.Sprintf("[v3.46-formal-reply] group=%s local_id=%d send_suppressed=yes reason=empty-after-split", name, ev.LocalID))
 		return nil
 	}
-	finals := make([]string, len(chunks))
-	for i, c := range chunks {
-		finals[i] = BOT_PREFIX + c
-	}
 	localID := ev.LocalID
-	sendSeconds, sent, err := w.replySendManyGuarded(generation, finals, &localID)
+	sendSeconds, sent, err := w.replySendManyGuarded(j.generation, prefixedChunks(chunks), &localID)
 	if err != nil || !sent {
 		return err
 	}
-	final := BOT_PREFIX + reply
+	final := BOT_PREFIX + j.reply
 	w.followupAfterSuccess(ev)
-	if imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
+	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "success", final)
 	}
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		return err
 	}
 	log(fmt.Sprintf("group=%s AI reply sent; chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs dispatch_total=%.2fs",
-		name, len(chunks), pystr.Len(reply), providerSeconds, sendSeconds, monotonic()-started, monotonic()-queuedAt))
+		name, len(chunks), pystr.Len(j.reply), j.providerSeconds, sendSeconds, monotonic()-j.started, monotonic()-work.QueuedAt))
 	return nil
 }
-
-// ------------------------------------------------------------ worker_reply
 
 func (w *GroupWorker) sendFixed(text string) error {
 	final := BOT_PREFIX + text

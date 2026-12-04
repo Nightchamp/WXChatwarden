@@ -14,36 +14,81 @@ var errOwnerRouted = errors.New("owner task routed")
 
 var bareMentionResidueRe = pyre.MustCompile(`[@＠\s    ⁠]+`)
 
-// answer is GroupWorker._answer; ref may be nil.
-func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
-	name := repr(w.chatName)
-	sender := ev.SenderUsername
-	display := orStr(ev.SenderDisplay, orStr(sender, "未识别群成员"))
-	legacy := w.legacySender(sender, display)
-	imagePath, imageError := "", ""
-	if ref != nil {
-		imagePath, imageError = ref.Path, ref.Error
-	}
-	editReference := ref != nil && ref.Path != ""
-	refSource := ""
-	if editReference {
-		refSource = "adjacent"
-	}
-	if imageError != "" && imagePath == "" {
-		if ref != nil && ref.LocalID != 0 {
-			w.v396NoteVisionSource(ev, ref.LocalID, "decode-failed", "")
-		}
-		log(fmt.Sprintf("group=%s local_id=%d paired image unavailable; generation suppressed", name, ev.LocalID))
-		return w.sendFixed("这张图的本地原图暂时解析失败，我现在看不到图片内容。")
-	}
+// answerTurn is the state of one answer as it moves through the stages of
+// answer.
+type answerTurn struct {
+	ev      *Event
+	name    string // repr of the chat name
+	sender  string
+	display string
+	legacy  string
 
+	ref           *ImageRef
+	imagePath     string
+	imageError    string
+	editReference bool
+	refSource     string
+
+	providerPrompt    string
+	instruction       string
+	question          string
+	visualSource      string
+	mediaRoute        string
+	explicitPrompt    string
+	hasExplicitPrompt bool
+}
+
+// answer is GroupWorker._answer; ref may be nil. Python runs it as one
+// long method; here each stage returns done=true where Python returned.
+func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
+	t := &answerTurn{ev: ev, name: repr(w.chatName), sender: ev.SenderUsername, ref: ref}
+	t.display = orStr(ev.SenderDisplay, orStr(t.sender, "未识别群成员"))
+	t.legacy = w.legacySender(t.sender, t.display)
+	if ref != nil {
+		t.imagePath, t.imageError = ref.Path, ref.Error
+	}
+	t.editReference = ref != nil && ref.Path != ""
+	if t.editReference {
+		t.refSource = "adjacent"
+	}
+	stages := []func(*answerTurn) (bool, error){
+		w.answerImageFailed,
+		w.answerPrompt,
+		w.answerQuestion,
+		w.answerImageEdit,
+		w.answerRouteMedia,
+	}
+	for _, stage := range stages {
+		if done, err := stage(t); done || err != nil {
+			return err
+		}
+	}
+	return w.answerSubmit(t)
+}
+
+// answerImageFailed tells the group when the paired image could not be read.
+func (w *GroupWorker) answerImageFailed(t *answerTurn) (bool, error) {
+	if t.imageError == "" || t.imagePath != "" {
+		return false, nil
+	}
+	if t.ref != nil && t.ref.LocalID != 0 {
+		w.v396NoteVisionSource(t.ev, t.ref.LocalID, "decode-failed", "")
+	}
+	log(fmt.Sprintf("group=%s local_id=%d paired image unavailable; generation suppressed", t.name, t.ev.LocalID))
+	return true, w.sendFixed("这张图的本地原图暂时解析失败，我现在看不到图片内容。")
+}
+
+// answerPrompt builds the provider prompt and, without a current image,
+// resolves a quoted image or sticker (or a pending quoted edit) instead.
+func (w *GroupWorker) answerPrompt(t *answerTurn) (bool, error) {
+	ev, name := t.ev, t.name
 	providerPrompt, err := w.v37PromptForEvent(ev)
 	if err != nil {
-		return err
+		return true, err
 	}
-	providerPrompt = w.v315FollowupPrompt(ev, providerPrompt)
+	t.providerPrompt = w.v315FollowupPrompt(ev, providerPrompt)
 
-	if imagePath != "" {
+	if t.imagePath != "" {
 		if ev.Has("_v38_quote_target_event") {
 			ev.Del("_v38_quote_target_event")
 			log(fmt.Sprintf("[v3.8-quote-image] group=%s local_id=%d quoted_target_vision=skipped reason=current-image-precedence", name, ev.LocalID))
@@ -52,45 +97,51 @@ func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
 			ev.Del("_v312_quote_emoticon_target_event")
 			log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d quoted_emoticon_vision=skipped reason=current-image-precedence", name, ev.LocalID))
 		}
-	} else {
-		pendingEdit, _ := ev.Get("_v323_pending_edit_event").(*Event)
-		ev.Del("_v323_pending_edit_event")
-		if pendingEdit != nil {
-			if pr := w.v38QuoteImageRef(pendingEdit); pr != nil {
-				ref, imagePath = pr, pr.Path
-				editReference = imagePath != ""
-				refSource = "pending-quoted"
-			}
-		}
-		if qr := w.v38QuoteImageRef(ev); qr != nil {
-			ref, imagePath = qr, qr.Path
-			editReference = imagePath != ""
-			refSource = "quoted"
-		}
-		if imagePath == "" {
-			if er := w.v312QuoteEmoticonRef(ev); er != nil {
-				ref, imagePath = er, er.Path
-				editReference = imagePath != ""
-				refSource = "quoted-emoticon"
-			}
+		return false, nil
+	}
+	pendingEdit, _ := ev.Get("_v323_pending_edit_event").(*Event)
+	ev.Del("_v323_pending_edit_event")
+	if pendingEdit != nil {
+		if pr := w.v38QuoteImageRef(pendingEdit); pr != nil {
+			t.ref, t.imagePath = pr, pr.Path
+			t.editReference = t.imagePath != ""
+			t.refSource = "pending-quoted"
 		}
 	}
+	if qr := w.v38QuoteImageRef(ev); qr != nil {
+		t.ref, t.imagePath = qr, qr.Path
+		t.editReference = t.imagePath != ""
+		t.refSource = "quoted"
+	}
+	if t.imagePath == "" {
+		if er := w.v312QuoteEmoticonRef(ev); er != nil {
+			t.ref, t.imagePath = er, er.Path
+			t.editReference = t.imagePath != ""
+			t.refSource = "quoted-emoticon"
+		}
+	}
+	return false, nil
+}
 
-	instruction := w.v343CurrentInstructionText(ev)
-	question := w.v380ProviderQuestion(ev)
-	visualSource := "none"
-	if imagePath != "" {
+// answerQuestion settles the question for the model: a bare mention of a
+// quoted image asks about the image itself, and an image burst adds a note.
+func (w *GroupWorker) answerQuestion(t *answerTurn) (bool, error) {
+	ev, name := t.ev, t.name
+	t.instruction = w.v343CurrentInstructionText(ev)
+	t.question = w.v380ProviderQuestion(ev)
+	t.visualSource = "none"
+	if t.imagePath != "" {
 		switch {
 		case ev.LocalType == 3 || ev.MsgType == "图片":
-			visualSource = "current"
-		case refSource == "quoted" || refSource == "quoted-emoticon" || refSource == "adjacent" || refSource == "pending-quoted":
-			visualSource = refSource
+			t.visualSource = "current"
+		case t.refSource == "quoted" || t.refSource == "quoted-emoticon" || t.refSource == "adjacent" || t.refSource == "pending-quoted":
+			t.visualSource = t.refSource
 		default:
-			visualSource = "resolved"
+			t.visualSource = "resolved"
 		}
 	}
-	if imagePath != "" && (refSource == "quoted" || refSource == "quoted-emoticon") && ev.GetString("_v36_trigger_kind") == "explicit" {
-		residue := instruction
+	if t.imagePath != "" && (t.refSource == "quoted" || t.refSource == "quoted-emoticon") && ev.GetString("_v36_trigger_kind") == "explicit" {
+		residue := t.instruction
 		for _, token := range []string{pystr.Strip(ev.BotDisplayName), pystr.Strip(w.botWxid)} {
 			if token != "" {
 				residue = strings.ReplaceAll(residue, token, " ")
@@ -98,19 +149,19 @@ func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
 		}
 		residue = bareMentionResidueRe.Sub("", residue)
 		if residue == "" {
-			question = "这条消息只有明确@你并引用了一个视觉媒体，没有附加文字。" +
+			t.question = "这条消息只有明确@你并引用了一个视觉媒体，没有附加文字。" +
 				"被引用的图片/表情本身就是当前用户要你看的对象：必须实际查看它，" +
 				"再自然地描述、评价、接梗或回应这个视觉内容。不要把引用位置附近" +
 				"的其他群聊话题当成当前被问对象。"
-			providerPrompt = question
-			log(fmt.Sprintf("[v3.142-quoted-media-bare-mention] group=%s local_id=%d source=%s quoted_media_is_current_object=yes", name, ev.LocalID, refSource))
+			t.providerPrompt = t.question
+			log(fmt.Sprintf("[v3.142-quoted-media-bare-mention] group=%s local_id=%d source=%s quoted_media_is_current_object=yes", name, ev.LocalID, t.refSource))
 		} else {
-			question = w.v313ContextualizeBareMention(ev, question)
+			t.question = w.v313ContextualizeBareMention(ev, t.question)
 		}
 	} else {
-		question = w.v313ContextualizeBareMention(ev, question)
+		t.question = w.v313ContextualizeBareMention(ev, t.question)
 	}
-	if question != ev.Text {
+	if t.question != ev.Text {
 		referType := int64(0)
 		if qm := v37ParseQuotePayload(ev.RawContent); qm != nil {
 			referType = qm.ReferType
@@ -118,99 +169,119 @@ func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
 		log(fmt.Sprintf("[v3.80-quoted-media-prompt] group=%s local_id=%d refer_type=%d quoted_preview_removed=yes", name, ev.LocalID, referType))
 	}
 	burstNote := ""
-	if imagePath != "" && refSource == "adjacent" {
+	if t.imagePath != "" && t.refSource == "adjacent" {
 		burstNote = w.v3211BurstPromptNote(ev)
 	}
 	if burstNote != "" {
-		providerPrompt = providerPrompt + "\n\n" + burstNote
+		t.providerPrompt = t.providerPrompt + "\n\n" + burstNote
 		if bi, _ := ev.Get("_v3211_burst_image").(map[string]any); truthy(bi["bare"]) {
-			question = burstNote
+			t.question = burstNote
 		} else {
-			question = question + "\n\n" + burstNote
+			t.question = t.question + "\n\n" + burstNote
 		}
 	}
+	return false, nil
+}
+
+// answerImageEdit starts an edit of the referenced image when the trigger
+// may edit and the message asks for one.
+func (w *GroupWorker) answerImageEdit(t *answerTurn) (bool, error) {
+	ev := t.ev
 	trigger := ev.GetString("_v36_trigger_kind")
 	editAllowed := trigger == "explicit" || (trigger == "quote" && ev.Get("_v350_quote_gate_passed") == true)
-	explicitPrompt, hasExplicitPrompt := ev.Get("_v3153_explicit_imagegen_prompt").(string)
-	if editReference && imagePath != "" && editAllowed && (hasExplicitPrompt || imageEditFollowupIntent(instruction)) {
+	t.explicitPrompt, t.hasExplicitPrompt = ev.Get("_v3153_explicit_imagegen_prompt").(string)
+	if t.editReference && t.imagePath != "" && editAllowed && (t.hasExplicitPrompt || imageEditFollowupIntent(t.instruction)) {
 		if !imageGenEnabled() {
-			w.cleanupImageRef(ref)
-			return w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
+			w.cleanupImageRef(t.ref)
+			return true, w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
 		}
-		w.v3163MediaRouteShadowObserve(ev, "image_edit", true, visualSource, hasExplicitPrompt)
-		owned := ref
-		editInstruction := instruction
-		if hasExplicitPrompt {
-			editInstruction = explicitPrompt
-		} else if imageEditNeedsRecentContext(instruction) {
-			editInstruction = imageEditContextualPrompt(instruction, providerPrompt)
+		w.v3163MediaRouteShadowObserve(ev, "image_edit", true, t.visualSource, t.hasExplicitPrompt)
+		owned := t.ref
+		editInstruction := t.instruction
+		if t.hasExplicitPrompt {
+			editInstruction = t.explicitPrompt
+		} else if imageEditNeedsRecentContext(t.instruction) {
+			editInstruction = imageEditContextualPrompt(t.instruction, t.providerPrompt)
 		}
-		if err := w.v323StartImageEdit(ev, owned, orStr(refSource, "adjacent"), editInstruction); err != nil {
+		if err := w.v323StartImageEdit(ev, owned, orStr(t.refSource, "adjacent"), editInstruction); err != nil {
 			w.cleanupImageRef(owned)
-			return err
+			return true, err
 		}
-		return nil
+		return true, nil
 	}
-	if ev.Get("_v3153_explicit_imagegen_reference_expected") == true && imagePath == "" {
-		w.cleanupImageRef(ref)
-		return w.sendFixed("这张引用图暂时解析失败，没法按“生成图片：”直接改图。你可以重新引用图片再试一次。")
+	if ev.Get("_v3153_explicit_imagegen_reference_expected") == true && t.imagePath == "" {
+		w.cleanupImageRef(t.ref)
+		return true, w.sendFixed("这张引用图暂时解析失败，没法按“生成图片：”直接改图。你可以重新引用图片再试一次。")
 	}
+	return false, nil
+}
 
-	mediaRoute := w.v3167MediaRouteActiveDecide(ev, imagePath != "", visualSource, hasExplicitPrompt)
+// answerRouteMedia applies the decision service's media route: image
+// generation and edits start their jobs; a route that does not fit the
+// available media falls back to the host's own routing.
+func (w *GroupWorker) answerRouteMedia(t *answerTurn) (bool, error) {
+	ev, name := t.ev, t.name
+	t.mediaRoute = w.v3167MediaRouteActiveDecide(ev, t.imagePath != "", t.visualSource, t.hasExplicitPrompt)
 	switch {
-	case mediaRoute == "imagegen":
+	case t.mediaRoute == "imagegen":
 		if !imageGenEnabled() {
-			w.cleanupImageRef(ref)
-			return w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
+			w.cleanupImageRef(t.ref)
+			return true, w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
 		}
-		if ref != nil {
-			w.cleanupImageRef(ref)
-			ref, imagePath = nil, ""
+		if t.ref != nil {
+			w.cleanupImageRef(t.ref)
+			t.ref, t.imagePath = nil, ""
 		}
-		override := pystr.Strip(orStr(instruction, question))
+		override := pystr.Strip(orStr(t.instruction, t.question))
 		override = w.v3192ImagegenPromptWithQuotedText(ev, override)
 		if w.v322StartImagegen(ev, imagegenStart{promptOverride: &override}) {
 			log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=imagegen fallback=no", name, ev.LocalID))
-			return nil
+			return true, nil
 		}
-		mediaRoute = "host_fallback"
-	case mediaRoute == "image_edit":
-		if ref != nil && imagePath != "" {
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "image_edit":
+		if t.ref != nil && t.imagePath != "" {
 			if !imageGenEnabled() {
-				w.cleanupImageRef(ref)
-				return w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
+				w.cleanupImageRef(t.ref)
+				return true, w.sendFixed("生图功能现在暂时关闭，其他功能正常。")
 			}
-			owned := ref
-			editInstruction := pystr.Strip(orStr(instruction, question))
+			owned := t.ref
+			editInstruction := pystr.Strip(orStr(t.instruction, t.question))
 			if imageEditNeedsRecentContext(editInstruction) {
-				editInstruction = imageEditContextualPrompt(editInstruction, providerPrompt)
+				editInstruction = imageEditContextualPrompt(editInstruction, t.providerPrompt)
 			}
-			if err := w.v323StartImageEdit(ev, owned, orStr(refSource, orStr(visualSource, "resolved")), editInstruction); err != nil {
+			if err := w.v323StartImageEdit(ev, owned, orStr(t.refSource, orStr(t.visualSource, "resolved")), editInstruction); err != nil {
 				w.cleanupImageRef(owned)
-				return err
+				return true, err
 			}
 			log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=image_edit fallback=no", name, ev.LocalID))
-			return nil
+			return true, nil
 		}
-		mediaRoute = "host_fallback"
-	case mediaRoute == "vision" && imagePath == "":
-		mediaRoute = "host_fallback"
-	case mediaRoute == "text" && imagePath != "":
-		mediaRoute = "host_fallback"
-	case mediaRoute != "vision" && mediaRoute != "text" && mediaRoute != "host_fallback" && mediaRoute != "":
-		mediaRoute = "host_fallback"
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "vision" && t.imagePath == "":
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "text" && t.imagePath != "":
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute != "vision" && t.mediaRoute != "text" && t.mediaRoute != "host_fallback" && t.mediaRoute != "":
+		t.mediaRoute = "host_fallback"
 	}
-	if mediaRoute == "vision" || mediaRoute == "text" {
-		log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=%s fallback=no", name, ev.LocalID, mediaRoute))
+	if t.mediaRoute == "vision" || t.mediaRoute == "text" {
+		log(fmt.Sprintf("[v3.167-decision-media-active] group=%s local_id=%d route=%s fallback=no", name, ev.LocalID, t.mediaRoute))
 	} else {
-		mediaRoute = "host_fallback"
+		t.mediaRoute = "host_fallback"
 	}
+	return false, nil
+}
 
+// answerSubmit freezes the context and queues the reply job on the text or
+// vision lane, reserving the sender so their replies stay in order.
+func (w *GroupWorker) answerSubmit(t *answerTurn) error {
+	ev, name, sender, ref, imagePath := t.ev, t.name, t.sender, t.ref, t.imagePath
 	cfgSnapshot := copyMap(w.cfg())
 	snap, _ := ev.Get("_v335_context_snapshot").(*ContextSnapshot)
 	if snap == nil {
 		hist := w.v380ProviderQuestion(ev)
-		snap = freezeLLMContextBounded(cfgSnapshot, orStr(sender, legacy), question, &hist)
+		snap = freezeLLMContextBounded(cfgSnapshot, orStr(sender, t.legacy), t.question, &hist)
 	}
 	evSnapshot := ev.Copy()
 	evSnapshot.Del("_v335_context_snapshot")
@@ -235,9 +306,9 @@ func (w *GroupWorker) answer(ev *Event, ref *ImageRef) error {
 
 	w.v335ReserveSender(senderKey)
 	work := &FormalReplyWork{
-		Generation: generation, Event: evSnapshot, ImagePath: imagePath, ProviderPrompt: providerPrompt,
-		Sender: sender, HasSender: sender != "", Display: display, LegacySender: legacy, GroupCfg: cfgSnapshot,
-		ContextSnapshot: snap, QueuedAt: queuedAt, MediaVisualSource: visualSource, MediaRoute: mediaRoute,
+		Generation: generation, Event: evSnapshot, ImagePath: imagePath, ProviderPrompt: t.providerPrompt,
+		Sender: sender, HasSender: sender != "", Display: t.display, LegacySender: t.legacy, GroupCfg: cfgSnapshot,
+		ContextSnapshot: snap, QueuedAt: queuedAt, MediaVisualSource: t.visualSource, MediaRoute: t.mediaRoute,
 	}
 	if ref != nil {
 		work.ImageLocalID, work.HasImageLocalID = ref.LocalID, true

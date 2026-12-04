@@ -497,36 +497,11 @@ func (r *Runtime) Run() error {
 	}
 }
 
-// loopOnce is one iteration of the main while-loop.
+// loopOnce is one iteration of the main while-loop: gates, wait for work,
+// snapshot, refresh configuration and private chats, ingest each group.
 func (r *Runtime) loopOnce() error {
-	if !r.uiLoginGate() {
-		runtimeSleep(0.5)
-		return nil
-	}
-	if fileExists(PAUSE_FILE) {
-		if !r.pauseLogged {
-			log("paused by " + PAUSE_FILE)
-			r.pauseLogged = true
-		}
-		runtimeSleep(0.5)
-		return nil
-	}
-	if r.pauseLogged {
-		snap, err := r.db.Snapshot(true, nil, false, true)
-		if err != nil {
-			return err
-		}
-		log("resumed; history-backfilling then re-baselining all group checkpoints without replay")
-		if err := r.syncGroups(snap, "resume", true); err != nil {
-			return err
-		}
-		if err := catchErr(func() error { return r.baselinePrivate(snap, "resume") }); err != nil {
-			log(fmt.Sprintf("[v3.10-private] resume_baseline_error=%s: %s", errName(err), err.Error()))
-		}
-		if r.walEnabled {
-			r.resetWalTimers()
-		}
-		r.pauseLogged = false
+	if proceed, err := r.loopGates(); !proceed || err != nil {
+		return err
 	}
 	groupChanged, err := r.reloadConfigs()
 	if err != nil {
@@ -537,6 +512,70 @@ func (r *Runtime) loopOnce() error {
 		return nil
 	}
 	pollStarted := monotonic()
+	snap, groupChanged, err := r.loopSnapshot(changed, wake, groupChanged)
+	if err != nil || snap == nil {
+		return err
+	}
+	r.loopRefresh(snap, groupChanged)
+	totalNew, err := r.ingestGroups(snap, changed)
+	if err != nil {
+		return err
+	}
+	elapsed := monotonic() - pollStarted
+	if totalNew > 0 {
+		log(fmt.Sprintf("poll complete; new=%d; wake=%s; dbs=%d; refreshed=%d; reused=%d; refresh=%.2fs; scan=%.2fs",
+			totalNew, wake, len(snap.DBs), snap.RefreshedDBs, snap.ReusedDBs, snap.RefreshSeconds, elapsed))
+		if r.walEnabled && (wake == "stat-fallback" || wake == "sanity" || wake == "watcher-recovery") {
+			log(fmt.Sprintf("[v3.30-wal-ingest] fallback_caught=yes reason=%s new=%d watcher_miss_possible=yes", wake, totalNew))
+		}
+	}
+	r.images.GC(false)
+	if !r.walEnabled {
+		runtimeSleep(maxF(0.05, POLL_SECONDS-elapsed))
+	}
+	return nil
+}
+
+// loopGates holds ingest while the desktop client is logged out or the
+// pause file exists, and rebaselines everything when a pause ends.
+func (r *Runtime) loopGates() (bool, error) {
+	if !r.uiLoginGate() {
+		runtimeSleep(0.5)
+		return false, nil
+	}
+	if fileExists(PAUSE_FILE) {
+		if !r.pauseLogged {
+			log("paused by " + PAUSE_FILE)
+			r.pauseLogged = true
+		}
+		runtimeSleep(0.5)
+		return false, nil
+	}
+	if !r.pauseLogged {
+		return true, nil
+	}
+	snap, err := r.db.Snapshot(true, nil, false, true)
+	if err != nil {
+		return false, err
+	}
+	log("resumed; history-backfilling then re-baselining all group checkpoints without replay")
+	if err := r.syncGroups(snap, "resume", true); err != nil {
+		return false, err
+	}
+	if err := catchErr(func() error { return r.baselinePrivate(snap, "resume") }); err != nil {
+		log(fmt.Sprintf("[v3.10-private] resume_baseline_error=%s: %s", errName(err), err.Error()))
+	}
+	if r.walEnabled {
+		r.resetWalTimers()
+	}
+	r.pauseLogged = false
+	return true, nil
+}
+
+// loopSnapshot takes the poll's snapshot, then registers newly joined
+// groups and activates pending ones, re-snapshotting after either. A nil
+// snapshot with no error means the snapshot failed and the pass is over.
+func (r *Runtime) loopSnapshot(changed map[string]bool, wake string, groupChanged bool) (*Snapshot, bool, error) {
 	var changedKeys []string
 	if changed != nil {
 		changedKeys = sortedKeys(changed)
@@ -545,7 +584,7 @@ func (r *Runtime) loopOnce() error {
 	if err != nil {
 		log(fmt.Sprintf("DB snapshot error: %s: %s", errName(err), err.Error()))
 		runtimeSleep(POLL_SECONDS)
-		return nil
+		return nil, groupChanged, nil
 	}
 	if r.walEnabled {
 		r.wal.UpdateRelKeys(r.db.AllKeys())
@@ -559,34 +598,46 @@ func (r *Runtime) loopOnce() error {
 	registered := 0
 	if probe {
 		if registered, err = r.autoRegisterGroups(snap, wake); err != nil {
-			return err
+			return nil, groupChanged, err
 		}
 	}
 	if registered > 0 {
 		reloaded, err := r.reloadConfigs()
 		if err != nil {
-			return err
+			return nil, groupChanged, err
 		}
 		groupChanged = reloaded || groupChanged
-		if snap, err = r.db.Snapshot(true, nil, false, true); err != nil {
-			return err
-		}
-		if r.walEnabled {
-			r.wal.UpdateRelKeys(r.db.AllKeys())
+		if snap, err = r.freshSnapshot(); err != nil {
+			return nil, groupChanged, err
 		}
 	}
 	activated, err := r.syncPendingGroups(snap, "pending-discovery")
 	if err != nil {
-		return err
+		return nil, groupChanged, err
 	}
 	if activated > 0 {
-		if snap, err = r.db.Snapshot(true, nil, false, true); err != nil {
-			return err
-		}
-		if r.walEnabled {
-			r.wal.UpdateRelKeys(r.db.AllKeys())
+		if snap, err = r.freshSnapshot(); err != nil {
+			return nil, groupChanged, err
 		}
 	}
+	return snap, groupChanged, nil
+}
+
+// freshSnapshot takes a full snapshot and updates the watched keys.
+func (r *Runtime) freshSnapshot() (*Snapshot, error) {
+	snap, err := r.db.Snapshot(true, nil, false, true)
+	if err != nil {
+		return nil, err
+	}
+	if r.walEnabled {
+		r.wal.UpdateRelKeys(r.db.AllKeys())
+	}
+	return snap, nil
+}
+
+// loopRefresh applies a groups.json hot reload, polls private chats and
+// updates each group's desktop window title.
+func (r *Runtime) loopRefresh(snap *Snapshot, groupChanged bool) {
 	if groupChanged {
 		if err := catchErr(func() error { return r.syncGroups(snap, "groups-hot-reload", false) }); err != nil {
 			log(fmt.Sprintf("group hot-reload resolution error: %s: %s", errName(err), err.Error()))
@@ -604,6 +655,11 @@ func (r *Runtime) loopOnce() error {
 			updateGroupUITitle(name, title)
 		}
 	}
+}
+
+// ingestGroups reads each touched group's new messages, hands them to its
+// worker and advances the checkpoint.
+func (r *Runtime) ingestGroups(snap *Snapshot, changed map[string]bool) (int, error) {
 	totalNew := 0
 	for _, name := range r.entryNames() {
 		e := r.entry(name)
@@ -638,24 +694,12 @@ func (r *Runtime) loopOnce() error {
 		}
 		e.cursor = max(e.cursor, next)
 		if err := r.state.SetCheckpoint(name, e.resolved.ChatUsername, e.resolved.TableName, e.cursor); err != nil {
-			return err
+			return totalNew, err
 		}
 		totalNew += len(dispatch)
 		log(fmt.Sprintf("group=%s new=%d checkpoint=%d worker_q=%d", repr(name), len(dispatch), e.cursor, e.worker.q.Len()))
 	}
-	elapsed := monotonic() - pollStarted
-	if totalNew > 0 {
-		log(fmt.Sprintf("poll complete; new=%d; wake=%s; dbs=%d; refreshed=%d; reused=%d; refresh=%.2fs; scan=%.2fs",
-			totalNew, wake, len(snap.DBs), snap.RefreshedDBs, snap.ReusedDBs, snap.RefreshSeconds, elapsed))
-		if r.walEnabled && (wake == "stat-fallback" || wake == "sanity" || wake == "watcher-recovery") {
-			log(fmt.Sprintf("[v3.30-wal-ingest] fallback_caught=yes reason=%s new=%d watcher_miss_possible=yes", wake, totalNew))
-		}
-	}
-	r.images.GC(false)
-	if !r.walEnabled {
-		runtimeSleep(maxF(0.05, POLL_SECONDS-elapsed))
-	}
-	return nil
+	return totalNew, nil
 }
 
 var _ = sort.Strings

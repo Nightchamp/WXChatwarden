@@ -1,4 +1,10 @@
 // Private worker: handling one incoming private message (private_worker.py).
+//
+// PrivateWorker._handle is one long function in Python. Here it runs as a
+// sequence of stages over one privateTurn: classify the message, prepare
+// its input (voice, sticker, image, quote, adjacent edit), route media
+// (image generation, edit, vision or text), generate the reply and deliver
+// it. Each stage returns done=true where Python's function returned.
 package cw
 
 import (
@@ -7,22 +13,79 @@ import (
 	"wxchatwarden/bot/internal/pystr"
 )
 
+// privateTurn is the state of one private message as it moves through the
+// stages of handle.
+type privateTurn struct {
+	ev   *Event
+	name string // repr of the chat name
+	peer string // repr of the peer wxid
+
+	currentText       string
+	quoteMeta         *QuoteMeta
+	explicitPrompt    string
+	explicitImagegen  bool
+	referenceExpected bool
+
+	directImage    bool
+	directEmoticon bool
+	directVoice    bool
+	ordinaryText   bool
+	appType        int64
+	appDetail      string
+	adjacentEdit   *Event
+
+	imagePath      string
+	kind           string
+	providerPrompt string
+	contextText    string
+	visualSource   string
+	mediaRoute     string
+
+	formalCfg       GroupCfg
+	snap            *ContextSnapshot
+	started         float64
+	providerSeconds float64
+	reply           string
+}
+
+func (t *privateTurn) supportedApp() bool { return t.appDetail != "" }
+
 // handle is PrivateWorker._handle.
 func (pw *PrivateWorker) handle(ev *Event) error {
 	if ev.SenderUsername != pw.peerWxid {
 		return nil
 	}
-	name := pw.name()
-	peer := repr(pw.peerWxid)
+	if done, err := pw.gateTurn(ev); done || err != nil {
+		return err
+	}
+	t := pw.classifyTurn(ev)
+	stages := []func(*privateTurn) (bool, error){
+		pw.turnExplicitImagegen,
+		pw.turnTrackRecentImage,
+		pw.turnPrepareInput,
+		pw.turnRouteMedia,
+		pw.turnGenerateReply,
+		pw.turnDeliver,
+	}
+	for _, stage := range stages {
+		if done, err := stage(t); done || err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// gateTurn runs owner /设置 commands and the per-contact reply switch.
+func (pw *PrivateWorker) gateTurn(ev *Event) (bool, error) {
 	owner := pystr.Strip(ownerWxid())
 	isOwner := owner != "" && pw.peerWxid == owner
 	if isOwner && ev.LocalType == 1 {
 		handled := false
 		if err := osCatch(func() error { handled = pw.ownerSettings().Handle(ev.Text); return nil }); err != nil {
-			return err
+			return true, err
 		}
 		if handled {
-			return nil
+			return true, nil
 		}
 	}
 	if !isOwner && !privateReplyEnabled(pw.peerWxid) {
@@ -31,473 +94,539 @@ func (pw *PrivateWorker) handle(ev *Event) error {
 			source = "contact"
 		}
 		log(fmt.Sprintf("[v3.193-private-gate] reply=no source=%s local_type=%d", source, ev.LocalType))
-		return nil
+		return true, nil
 	}
-	currentText := privateCurrentText(ev)
-	quoteMeta := v37ParseQuotePayload(ev.RawContent)
-	explicitPrompt, explicitImagegen := imageGenExplicitPrompt(currentText, ev.BotDisplayName, pw.botWxid)
-	referenceExpected := false
-	if explicitImagegen {
-		if explicitPrompt == "" {
-			return pw.sendNotice("请在“生成图片：”后面写上你想生成或修改的内容。")
+	return false, nil
+}
+
+// classifyTurn reads what kind of message this is.
+func (pw *PrivateWorker) classifyTurn(ev *Event) *privateTurn {
+	t := &privateTurn{ev: ev, name: pw.name(), peer: repr(pw.peerWxid)}
+	t.currentText = privateCurrentText(ev)
+	t.quoteMeta = v37ParseQuotePayload(ev.RawContent)
+	t.explicitPrompt, t.explicitImagegen = imageGenExplicitPrompt(t.currentText, ev.BotDisplayName, pw.botWxid)
+	t.directImage = privateIsImage(ev)
+	t.directEmoticon = isEmoticonEvent(ev)
+	t.directVoice = ev.LocalType == 34
+	t.ordinaryText = ev.LocalType == 1 && t.currentText != ""
+	t.appType, t.appDetail = pw.appDetail(ev)
+	return t
+}
+
+// turnExplicitImagegen handles "生成图片：…" without a quote, and records
+// whether a quoted message must provide the reference image.
+func (pw *PrivateWorker) turnExplicitImagegen(t *privateTurn) (bool, error) {
+	ev := t.ev
+	if t.explicitImagegen {
+		if t.explicitPrompt == "" {
+			return true, pw.sendNotice("请在“生成图片：”后面写上你想生成或修改的内容。")
 		}
-		ev.Set("_v3153_explicit_imagegen_prompt", explicitPrompt)
+		ev.Set("_v3153_explicit_imagegen_prompt", t.explicitPrompt)
 		var referType int64
-		if quoteMeta != nil {
-			referType = quoteMeta.ReferType
+		if t.quoteMeta != nil {
+			referType = t.quoteMeta.ReferType
 		}
-		referenceExpected = referType == 3 || referType == 47
-		if referType == 49 && quoteMeta != nil {
-			referenceExpected = quotedIsEmoticon(quoteMeta)
+		t.referenceExpected = referType == 3 || referType == 47
+		if referType == 49 && t.quoteMeta != nil {
+			t.referenceExpected = quotedIsEmoticon(t.quoteMeta)
 		}
 	}
-	directImage := privateIsImage(ev)
-	directEmoticon := isEmoticonEvent(ev)
-	directVoice := ev.LocalType == 34
-	ordinaryText := ev.LocalType == 1 && currentText != ""
-	appType, appDetail := pw.appDetail(ev)
-	supportedApp := appDetail != ""
-	var adjacentEdit *Event
-
-	if explicitImagegen && quoteMeta == nil {
-		if !imageGenEnabled() {
-			return pw.sendNotice(imagegenOffNotice)
-		}
-		if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, currentText); err != nil {
-			return err
-		}
-		log(fmt.Sprintf("[v3.153-explicit-imagegen-private] chat=%s local_id=%d route=text-to-image llm_gate=no", name, ev.LocalID))
-		pw.mediaRouteShadowObserve(ev, "imagegen", false, "none", true)
-		_, err := pw.startImagegen(ev, currentText, "", &explicitPrompt)
-		return err
+	if !t.explicitImagegen || t.quoteMeta != nil {
+		return false, nil
 	}
+	if !imageGenEnabled() {
+		return true, pw.sendNotice(imagegenOffNotice)
+	}
+	if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, t.currentText); err != nil {
+		return true, err
+	}
+	log(fmt.Sprintf("[v3.153-explicit-imagegen-private] chat=%s local_id=%d route=text-to-image llm_gate=no", t.name, ev.LocalID))
+	pw.mediaRouteShadowObserve(ev, "imagegen", false, "none", true)
+	_, err := pw.startImagegen(ev, t.currentText, "", &t.explicitPrompt)
+	return true, err
+}
 
+// turnTrackRecentImage keeps the last image for an adjacent edit request,
+// and drops messages of unsupported types.
+func (pw *PrivateWorker) turnTrackRecentImage(t *privateTurn) (bool, error) {
+	ev := t.ev
 	switch {
-	case directImage:
+	case t.directImage:
 		pw.recentImage = &recentTextEntry{event: ev.Copy(), created: monotonic()}
-	case ordinaryText && quoteMeta == nil:
+	case t.ordinaryText && t.quoteMeta == nil:
 		recent := pw.recentImage
 		pw.recentImage = nil
-		if imageEditIntent(currentText) && recent != nil && monotonic()-recent.created <= pw.recentImageTTL && recent.event != nil {
-			adjacentEdit = recent.event
+		if imageEditIntent(t.currentText) && recent != nil && monotonic()-recent.created <= pw.recentImageTTL && recent.event != nil {
+			t.adjacentEdit = recent.event
 		}
-	case quoteMeta != nil || directEmoticon || directVoice || supportedApp:
+	case t.quoteMeta != nil || t.directEmoticon || t.directVoice || t.supportedApp():
 		pw.recentImage = nil
 	}
-
-	if !(directImage || directEmoticon || directVoice || quoteMeta != nil || ordinaryText || supportedApp) {
-		log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s local_id=%d ignored=unsupported-message", name, peer, ev.LocalID))
-		return nil
+	if !(t.directImage || t.directEmoticon || t.directVoice || t.quoteMeta != nil || t.ordinaryText || t.supportedApp()) {
+		log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s local_id=%d ignored=unsupported-message", t.name, t.peer, ev.LocalID))
+		return true, nil
 	}
+	return false, nil
+}
 
-	imagePath := ""
-	kind := "text"
-	providerPrompt := currentText
-	contextText := currentText
-
+// turnPrepareInput turns the message into the provider prompt, the text
+// saved to context, and an image when there is one.
+func (pw *PrivateWorker) turnPrepareInput(t *privateTurn) (bool, error) {
+	ev, name, peer := t.ev, t.name, t.peer
+	t.kind = "text"
+	t.providerPrompt = t.currentText
+	t.contextText = t.currentText
 	switch {
-	case supportedApp:
-		kind = "link-card"
-		if appType == 19 {
-			kind = "merged-record"
+	case t.supportedApp():
+		t.kind = "link-card"
+		if t.appType == 19 {
+			t.kind = "merged-record"
 		}
-		currentText, providerPrompt, contextText = appDetail, appDetail, appDetail
-	case directVoice:
-		kind = "voice"
-		voice, err := func() (v *VoiceTranscript, err error) {
-			audio := ""
-			defer func() {
-				if r := recover(); r != nil {
-					v, err = nil, panicErr(r)
-				}
-				if audio != "" {
-					pw.voicePipeline.Cleanup(audio)
-				}
-			}()
-			if pw.voicePipeline == nil {
-				return nil, newErr("RuntimeError", "voice pipeline unavailable")
-			}
-			audio, err = pw.voicePipeline.DecodeEvent(ev)
-			if err != nil {
-				return nil, err
-			}
-			return callVoiceTranscript(audio)
-		}()
+		t.currentText, t.providerPrompt, t.contextText = t.appDetail, t.appDetail, t.appDetail
+	case t.directVoice:
+		t.kind = "voice"
+		voice, err := pw.transcribeVoice(ev)
 		if err != nil {
 			log(fmt.Sprintf("[v3.135-voice-private] chat=%s peer=%s local_id=%d listen_failed=yes error=%s wechat_asr=no", name, peer, ev.LocalID, errName(err)))
 			if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, "[语音]"); err != nil {
-				return err
+				return true, err
 			}
-			return pw.sendNotice("这条语音我暂时没听清，你再发一次试试。")
+			return true, pw.sendNotice("这条语音我暂时没听清，你再发一次试试。")
 		}
 		transcript := pystr.Strip(voice.Transcript)
 		if !voice.SpeechDetected || transcript == "" {
 			if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, "[语音：未识别到可懂语音]"); err != nil {
-				return err
+				return true, err
 			}
-			return pw.sendNotice("这条语音里我没听到清楚可辨的说话内容。")
+			return true, pw.sendNotice("这条语音里我没听到清楚可辨的说话内容。")
 		}
-		currentText, providerPrompt, contextText = transcript, transcript, "[语音] "+transcript
+		t.currentText, t.providerPrompt, t.contextText = transcript, transcript, "[语音] "+transcript
 		log(fmt.Sprintf("[v3.135-voice-private] chat=%s peer=%s local_id=%d transcript_chars=%d route=private-formal wechat_asr=no",
 			name, peer, ev.LocalID, pystr.Len(transcript)))
-	case directEmoticon:
-		kind = "emoticon"
-		contextText = "[表情]"
-		providerPrompt = "对方刚刚发来一个微信表情。" +
+	case t.directEmoticon:
+		t.kind = "emoticon"
+		t.contextText = "[表情]"
+		t.providerPrompt = "对方刚刚发来一个微信表情。" +
 			"请结合表情图片内容和当前私聊语境自然回复；" +
 			"重点理解它表达的情绪、态度或梗，不要机械描述画面。"
 		p, err := pw.emoticonPipeline.DecodeEvent(ev)
 		if err != nil {
 			log(fmt.Sprintf("[v3.12-emoticon] chat=%s local_id=%d direct_vision=failed error=%s: %s fallback=text-only",
 				name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
-			providerPrompt = "对方刚刚发来一个微信表情，但图像资源暂时无法解析。" +
+			t.providerPrompt = "对方刚刚发来一个微信表情，但图像资源暂时无法解析。" +
 				"不要猜测具体图像内容；请根据当前私聊语境简短自然回应。"
 		} else {
-			imagePath = p
+			t.imagePath = p
 		}
-	case directImage:
-		kind = "image"
-		contextText = orStr(currentText, "[图片]")
-		if providerPrompt == "" || providerPrompt == "[图片]" || providerPrompt == "图片" {
-			providerPrompt = "对方刚刚发来一张图片。请结合图片内容自然回复。"
+	case t.directImage:
+		t.kind = "image"
+		t.contextText = orStr(t.currentText, "[图片]")
+		if t.providerPrompt == "" || t.providerPrompt == "[图片]" || t.providerPrompt == "图片" {
+			t.providerPrompt = "对方刚刚发来一张图片。请结合图片内容自然回复。"
 		}
 		p, err := pw.imagePipeline.DecodeEvent(ev, false)
 		if err != nil {
 			log(fmt.Sprintf("[v3.10-private] chat=%s local_id=%d image_decode=failed error=%s: %s reply_suppressed=yes", name, ev.LocalID, errName(err), err.Error()))
-			return nil
+			return true, nil
 		}
-		imagePath = p
-	case quoteMeta != nil:
-		kind = "quote"
-		target := pw.resolveQuoteTarget(quoteMeta)
-		providerPrompt = pw.quotePrompt(currentText, quoteMeta, target)
-		contextText = orStr(currentText, "[引用消息]")
-		if target != nil && privateIsImage(target) {
-			kind = "quote-image"
-			p, err := pw.imagePipeline.DecodeEvent(target, false)
-			if err != nil {
-				log(fmt.Sprintf("[v3.10-private] chat=%s local_id=%d quoted_image_vision=failed error=%s: %s fallback=text-only", name, ev.LocalID, errName(err), err.Error()))
-			} else {
-				imagePath = p
-				log(fmt.Sprintf("[v3.10-private] chat=%s local_id=%d quote_target_local_id=%d quoted_image_vision=yes", name, ev.LocalID, target.LocalID))
-			}
-		} else if target != nil && isEmoticonEvent(target) {
-			kind = "quote-emoticon"
-			p, err := pw.emoticonPipeline.DecodeEvent(target)
-			if err != nil {
-				log(fmt.Sprintf("[v3.12-emoticon] chat=%s local_id=%d quoted_emoticon_vision=failed error=%s: %s fallback=text-only",
-					name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
-			} else {
-				imagePath = p
-				log(fmt.Sprintf("[v3.12-emoticon] chat=%s local_id=%d quote_target_local_id=%d quoted_emoticon_vision=yes", name, ev.LocalID, target.LocalID))
-			}
-		}
-	case adjacentEdit != nil:
-		kind = "adjacent-image-edit"
-		p, err := pw.imagePipeline.DecodeEvent(adjacentEdit, false)
+		t.imagePath = p
+	case t.quoteMeta != nil:
+		pw.prepareQuote(t)
+	case t.adjacentEdit != nil:
+		t.kind = "adjacent-image-edit"
+		p, err := pw.imagePipeline.DecodeEvent(t.adjacentEdit, false)
 		if err != nil {
 			log(fmt.Sprintf("[v3.23-image-edit-private] chat=%s local_id=%d adjacent_reference_decode=failed error=%s: %s", name, ev.LocalID, errName(err), err.Error()))
-			return pw.sendNotice("刚才那张参考图暂时解析失败，没法用它生成新图。")
+			return true, pw.sendNotice("刚才那张参考图暂时解析失败，没法用它生成新图。")
 		}
-		imagePath = p
+		t.imagePath = p
 	default:
-		if providerPrompt == "" {
-			return nil
+		if t.providerPrompt == "" {
+			return true, nil
 		}
 	}
+	return false, nil
+}
 
-	if referenceExpected && imagePath == "" {
-		return pw.sendNotice("这张引用图暂时解析失败，没法按“生成图片：”直接改图。你可以重新引用图片再试一次。")
-	}
-	if explicitImagegen && quoteMeta != nil && !referenceExpected && kind != "quote-image" && kind != "quote-emoticon" {
-		if !imageGenEnabled() {
-			return pw.sendNotice(imagegenOffNotice)
+// transcribeVoice decodes and transcribes a voice message, always removing
+// the decoded audio.
+func (pw *PrivateWorker) transcribeVoice(ev *Event) (v *VoiceTranscript, err error) {
+	audio := ""
+	defer func() {
+		if r := recover(); r != nil {
+			v, err = nil, panicErr(r)
 		}
-		if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, contextText); err != nil {
-			return err
+		if audio != "" {
+			pw.voicePipeline.Cleanup(audio)
+		}
+	}()
+	if pw.voicePipeline == nil {
+		return nil, newErr("RuntimeError", "voice pipeline unavailable")
+	}
+	audio, err = pw.voicePipeline.DecodeEvent(ev)
+	if err != nil {
+		return nil, err
+	}
+	return callVoiceTranscript(audio)
+}
+
+// prepareQuote builds the prompt for a quoted message and decodes a quoted
+// image or sticker for vision.
+func (pw *PrivateWorker) prepareQuote(t *privateTurn) {
+	ev, name := t.ev, t.name
+	t.kind = "quote"
+	target := pw.resolveQuoteTarget(t.quoteMeta)
+	t.providerPrompt = pw.quotePrompt(t.currentText, t.quoteMeta, target)
+	t.contextText = orStr(t.currentText, "[引用消息]")
+	switch {
+	case target != nil && privateIsImage(target):
+		t.kind = "quote-image"
+		p, err := pw.imagePipeline.DecodeEvent(target, false)
+		if err != nil {
+			log(fmt.Sprintf("[v3.10-private] chat=%s local_id=%d quoted_image_vision=failed error=%s: %s fallback=text-only", name, ev.LocalID, errName(err), err.Error()))
+		} else {
+			t.imagePath = p
+			log(fmt.Sprintf("[v3.10-private] chat=%s local_id=%d quote_target_local_id=%d quoted_image_vision=yes", name, ev.LocalID, target.LocalID))
+		}
+	case target != nil && isEmoticonEvent(target):
+		t.kind = "quote-emoticon"
+		p, err := pw.emoticonPipeline.DecodeEvent(target)
+		if err != nil {
+			log(fmt.Sprintf("[v3.12-emoticon] chat=%s local_id=%d quoted_emoticon_vision=failed error=%s: %s fallback=text-only",
+				name, ev.LocalID, errName(err), pystr.Head(err.Error(), 180)))
+		} else {
+			t.imagePath = p
+			log(fmt.Sprintf("[v3.12-emoticon] chat=%s local_id=%d quote_target_local_id=%d quoted_emoticon_vision=yes", name, ev.LocalID, target.LocalID))
+		}
+	}
+}
+
+// turnRouteMedia sends edit and generation requests to their jobs, saves
+// the user's message to context, and settles the media route for the reply.
+func (pw *PrivateWorker) turnRouteMedia(t *privateTurn) (bool, error) {
+	ev, name := t.ev, t.name
+	if t.referenceExpected && t.imagePath == "" {
+		return true, pw.sendNotice("这张引用图暂时解析失败，没法按“生成图片：”直接改图。你可以重新引用图片再试一次。")
+	}
+	if t.explicitImagegen && t.quoteMeta != nil && !t.referenceExpected && t.kind != "quote-image" && t.kind != "quote-emoticon" {
+		if !imageGenEnabled() {
+			return true, pw.sendNotice(imagegenOffNotice)
+		}
+		if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, t.contextText); err != nil {
+			return true, err
 		}
 		log(fmt.Sprintf("[v3.153-explicit-imagegen-private] chat=%s local_id=%d route=text-to-image quoted_nonvisual=yes llm_gate=no", name, ev.LocalID))
 		pw.mediaRouteShadowObserve(ev, "imagegen", false, "none", true)
-		_, err := pw.startImagegen(ev, currentText, "", &explicitPrompt)
-		return err
+		_, err := pw.startImagegen(ev, t.currentText, "", &t.explicitPrompt)
+		return true, err
 	}
-	if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, contextText); err != nil {
-		return err
+	if err := saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, t.contextText); err != nil {
+		return true, err
 	}
 
-	editKind := kind == "quote-image" || kind == "adjacent-image-edit" || (explicitImagegen && kind == "quote-emoticon")
-	if imagePath != "" && editKind && (explicitImagegen || imageEditIntent(currentText)) {
+	editKind := t.kind == "quote-image" || t.kind == "adjacent-image-edit" || (t.explicitImagegen && t.kind == "quote-emoticon")
+	if t.imagePath != "" && editKind && (t.explicitImagegen || imageEditIntent(t.currentText)) {
 		source := "adjacent"
-		switch kind {
+		switch t.kind {
 		case "quote-image":
 			source = "quoted"
 		case "quote-emoticon":
 			source = "quoted-emoticon"
 		}
 		if !imageGenEnabled() {
-			pw.cleanup(imagePath)
-			return pw.sendNotice(imagegenOffNotice)
+			pw.cleanup(t.imagePath)
+			return true, pw.sendNotice(imagegenOffNotice)
 		}
-		owned := imagePath
-		pw.mediaRouteShadowObserve(ev, "image_edit", true, source, explicitImagegen)
-		instruction := currentText
-		if explicitImagegen {
-			instruction = explicitPrompt
+		owned := t.imagePath
+		pw.mediaRouteShadowObserve(ev, "image_edit", true, source, t.explicitImagegen)
+		instruction := t.currentText
+		if t.explicitImagegen {
+			instruction = t.explicitPrompt
 		}
 		if err := pw.startImageEdit(ev, instruction, owned, source); err != nil {
 			pw.cleanup(owned)
-			return err
+			return true, err
 		}
-		return nil
+		return true, nil
 	}
 
-	visualSource := "none"
-	if imagePath != "" {
-		switch kind {
-		case "image", "emoticon":
-			visualSource = "current"
-		case "quote-image":
-			visualSource = "quoted"
-		case "quote-emoticon":
-			visualSource = "quoted-emoticon"
-		case "adjacent-image-edit":
-			visualSource = "adjacent"
-		default:
-			visualSource = "resolved"
-		}
-	}
-	mediaRoute := pw.mediaRouteActiveDecide(ev, imagePath != "", visualSource, explicitImagegen)
+	t.visualSource = privateVisualSource(t.kind, t.imagePath)
+	t.mediaRoute = pw.mediaRouteActiveDecide(ev, t.imagePath != "", t.visualSource, t.explicitImagegen)
 	switch {
-	case mediaRoute == "imagegen":
+	case t.mediaRoute == "imagegen":
 		if !imageGenEnabled() {
-			pw.cleanup(imagePath)
-			return pw.sendNotice(imagegenOffNotice)
+			pw.cleanup(t.imagePath)
+			return true, pw.sendNotice(imagegenOffNotice)
 		}
-		started, err := pw.startImagegen(ev, currentText, "", &currentText)
+		started, err := pw.startImagegen(ev, t.currentText, "", &t.currentText)
 		if err != nil {
-			return err
+			return true, err
 		}
 		if started {
-			if imagePath != "" {
-				pw.cleanup(imagePath)
-				imagePath = ""
+			if t.imagePath != "" {
+				pw.cleanup(t.imagePath)
+				t.imagePath = ""
 			}
 			log(fmt.Sprintf("[v3.167-decision-media-active] chat=%s local_id=%d route=imagegen private=yes fallback=no", name, ev.LocalID))
-			return nil
+			return true, nil
 		}
-		mediaRoute = "host_fallback"
-	case mediaRoute == "image_edit":
-		if imagePath != "" {
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "image_edit":
+		if t.imagePath != "" {
 			if !imageGenEnabled() {
-				pw.cleanup(imagePath)
-				return pw.sendNotice(imagegenOffNotice)
+				pw.cleanup(t.imagePath)
+				return true, pw.sendNotice(imagegenOffNotice)
 			}
-			owned := imagePath
-			if err := pw.startImageEdit(ev, currentText, owned, visualSource); err != nil {
+			owned := t.imagePath
+			if err := pw.startImageEdit(ev, t.currentText, owned, t.visualSource); err != nil {
 				pw.cleanup(owned)
-				return err
+				return true, err
 			}
 			log(fmt.Sprintf("[v3.167-decision-media-active] chat=%s local_id=%d route=image_edit private=yes fallback=no", name, ev.LocalID))
-			return nil
+			return true, nil
 		}
-		mediaRoute = "host_fallback"
-	case mediaRoute == "vision" && imagePath == "":
-		mediaRoute = "host_fallback"
-	case mediaRoute == "text" && imagePath != "":
-		mediaRoute = "host_fallback"
-	case mediaRoute != "vision" && mediaRoute != "text" && mediaRoute != "host_fallback" && mediaRoute != "":
-		mediaRoute = "host_fallback"
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "vision" && t.imagePath == "":
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute == "text" && t.imagePath != "":
+		t.mediaRoute = "host_fallback"
+	case t.mediaRoute != "vision" && t.mediaRoute != "text" && t.mediaRoute != "host_fallback" && t.mediaRoute != "":
+		t.mediaRoute = "host_fallback"
 	}
-	if mediaRoute == "vision" || mediaRoute == "text" {
-		log(fmt.Sprintf("[v3.167-decision-media-active] chat=%s local_id=%d route=%s private=yes fallback=no", name, ev.LocalID, mediaRoute))
+	if t.mediaRoute == "vision" || t.mediaRoute == "text" {
+		log(fmt.Sprintf("[v3.167-decision-media-active] chat=%s local_id=%d route=%s private=yes fallback=no", name, ev.LocalID, t.mediaRoute))
 	} else {
-		mediaRoute = "host_fallback"
+		t.mediaRoute = "host_fallback"
 	}
+	return false, nil
+}
 
+// privateVisualSource names where the reply's image came from.
+func privateVisualSource(kind, imagePath string) string {
+	if imagePath == "" {
+		return "none"
+	}
+	switch kind {
+	case "image", "emoticon":
+		return "current"
+	case "quote-image":
+		return "quoted"
+	case "quote-emoticon":
+		return "quoted-emoticon"
+	case "adjacent-image-edit":
+		return "adjacent"
+	}
+	return "resolved"
+}
+
+// turnGenerateReply freezes context, routes owner tasks, calls the model,
+// and handles image-generation markers in its answer.
+func (pw *PrivateWorker) turnGenerateReply(t *privateTurn) (bool, error) {
+	ev, name, peer := t.ev, t.name, t.peer
 	dbAge := 0.0
 	if ev.Timestamp != 0 {
 		dbAge = maxF(0, now()-float64(ev.Timestamp))
 	}
 	pw.mu.Lock()
-	formalCfg := copyMap(pw.privateCfg)
+	t.formalCfg = copyMap(pw.privateCfg)
 	pw.mu.Unlock()
 	if pw.Stopped() {
-		return nil
+		return true, nil
 	}
-	snap := freezeLLMContextBounded(formalCfg, pw.peerWxid, currentText, nil)
+	t.snap = freezeLLMContextBounded(t.formalCfg, pw.peerWxid, t.currentText, nil)
 	if pw.Stopped() {
-		return nil
+		return true, nil
 	}
-	quoteYes := yesNo(quoteMeta != nil)
 	log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s local_id=%d kind=%s image=%s quote=%s db_age=%.2fs calling native backend=gateway",
-		name, peer, ev.LocalID, kind, yesNo(imagePath != ""), quoteYes, dbAge))
+		name, peer, ev.LocalID, t.kind, yesNo(t.imagePath != ""), yesNo(t.quoteMeta != nil), dbAge))
 
-	started := monotonic()
+	t.started = monotonic()
 	providerStarted := monotonic()
-	var reply string
-	ownerRouted := false
-	err := func() error {
-		defer pw.cleanup(imagePath)
-		ownerRoute, ownerContext := false, []OwnerContextItem(nil)
-		if imagePath == "" && pystr.Strip(currentText) != "" {
-			ownerRoute, ownerContext = ownerTaskRoute(ev, currentText, pw.contextName, true)
-		}
-		if ownerRoute {
-			ownerRouted = true
-			ack, ok, err := ownerJobsSubmit(ev, currentText, pw.ChatName(), true, ownerContext)
-			if err != nil {
-				e, isLLM := asLLMError(err)
-				if !isLLM {
-					return err
-				}
-				log("[wechat-owner-async] private_submission_failed=" + e.Kind)
-				ack, ok = "管理员任务没有成功提交；请稍后重试。", true
-			}
-			if ok && ack != "" && !pw.Stopped() {
-				if _, err := pw.send(BOT_PREFIX + ack); err != nil {
-					return err
-				}
-				return saveMessage(pw.contextName, "bot", BOT_PREFIX+ack)
-			}
-			return nil
-		}
-		var ack *SlowAck
-		if imagePath != "" {
-			ack = NewSlowAck(slowAckVisionDelay(), pw.sendVisionAck,
-				fmt.Sprintf("chat=%s local_id=%d lane=private-vision", name, ev.LocalID)).Start()
-		}
-		question := currentText
-		r, err := callFormalReply(formalCfg, providerPrompt, pw.peerWxid, imagePath, &question, snap, true, "private", mediaRoute == "host_fallback")
-		if ack != nil {
-			ack.Finish()
-		}
-		reply = r
-		return err
-	}()
+	ownerRouted, err := pw.callProvider(t)
 	if err != nil || ownerRouted {
-		return err
+		return true, err
 	}
-	providerSeconds := monotonic() - providerStarted
+	t.providerSeconds = monotonic() - providerStarted
 	if pw.Stopped() {
 		log("[v3.131-llm-private] stale_after_provider=yes send=no")
-		return nil
+		return true, nil
 	}
-	reply = pystr.Strip(reply)
-	if reply == "" {
+	t.reply = pystr.Strip(t.reply)
+	if t.reply == "" {
 		log("[v3.10-private] chat=" + name + " reply_suppressed=empty")
-		return nil
+		return true, nil
 	}
-	if isImageGenMarker(reply) && mediaRoute == "host_fallback" {
+	if isImageGenMarker(t.reply) && t.mediaRoute == "host_fallback" {
 		if imageGenEnabled() {
-			ok, err := pw.startImagegen(ev, currentText, reply, nil)
+			ok, err := pw.startImagegen(ev, t.currentText, t.reply, nil)
 			if err != nil {
-				return err
+				return true, err
 			}
 			if ok {
-				pw.mediaRouteShadowObserve(ev, "imagegen", imagePath != "", visualSource, explicitImagegen)
-				return nil
+				pw.mediaRouteShadowObserve(ev, "imagegen", t.imagePath != "", t.visualSource, t.explicitImagegen)
+				return true, nil
 			}
-			reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
+			t.reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
 		} else {
-			reply = imagegenOffNotice
+			t.reply = imagegenOffNotice
 			log(fmt.Sprintf("[v3.22-imagegen-private] chat=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
 		}
 	}
-	if isInternalImageGenMarkerLike(reply) {
+	if isInternalImageGenMarkerLike(t.reply) {
 		log(fmt.Sprintf("[v3.74-imagegen-marker-guard-private] chat=%s local_id=%d invalid_marker_suppressed=yes route=imagegen-no", name, ev.LocalID))
-		return pw.sendNotice("刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
+		return true, pw.sendNotice("刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
 	}
 	route := "text"
-	if imagePath != "" {
+	if t.imagePath != "" {
 		route = "vision"
 	}
-	pw.mediaRouteShadowObserve(ev, route, imagePath != "", visualSource, explicitImagegen)
+	pw.mediaRouteShadowObserve(ev, route, t.imagePath != "", t.visualSource, t.explicitImagegen)
+	return false, nil
+}
 
-	reachRouted := false
-	reachPrompt, reachMode := "", ""
-	visionCtx, hasVisionCtx := visionAgentReachContext(reply)
-	switch {
-	case hasVisionCtx:
-		p, err := buildVisionAgentReachPrompt(providerPrompt, visionCtx)
-		if err != nil {
-			return err
-		}
-		reachPrompt, reachMode = p, "vision-handoff"
-	case isVisionAgentReachMarker(reply):
-		log(fmt.Sprintf("[v3.37-vision-reach-private] chat=%s local_id=%d gate=invalid handoff_suppressed=yes", name, ev.LocalID))
-		return pw.sendNotice("我看出来这张图需要先识别再查，但这次没拿到足够可检索的线索。" + "可以补充店名、地点，或者换张更清楚的图再试。")
-	case isAgentReachMarker(reply):
-		reachPrompt, reachMode = providerPrompt, "text-gate"
+// callProvider submits an owner task, or asks the model for the reply,
+// with a slow-vision notice while an image is being read. The image is
+// removed afterwards either way.
+func (pw *PrivateWorker) callProvider(t *privateTurn) (ownerRouted bool, err error) {
+	ev, name := t.ev, t.name
+	defer pw.cleanup(t.imagePath)
+	ownerRoute, ownerContext := false, []OwnerContextItem(nil)
+	if t.imagePath == "" && pystr.Strip(t.currentText) != "" {
+		ownerRoute, ownerContext = ownerTaskRoute(ev, t.currentText, pw.contextName, true)
 	}
-	if reachMode != "" {
-		reachRouted = true
-		ackSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), []string{BOT_PREFIX + AGENT_REACH_ACK}, pw.isCurrent)
+	if ownerRoute {
+		ack, ok, err := ownerJobsSubmit(ev, t.currentText, pw.ChatName(), true, ownerContext)
 		if err != nil {
-			return err
-		}
-		if !ok {
-			return nil
-		}
-		extra := ""
-		if hasVisionCtx {
-			extra = fmt.Sprintf("visual_context_chars=%d ", pystr.Len(visionCtx))
-		}
-		log(fmt.Sprintf("[v3.11-reach-private] chat=%s peer=%s local_id=%d gate=yes mode=%s %sack_sent=yes send=%.2fs",
-			name, peer, ev.LocalID, reachMode, extra, ackSeconds))
-		reachStarted := monotonic()
-		r, err := callAgentReach(formalCfg, reachPrompt, pw.peerWxid, snap)
-		if err != nil {
-			if _, _, serr := privateFocusAndSendMany(pw.ChatName(), []string{BOT_PREFIX + "刚才调查链路出了点问题，没能查完。你可以再试一次。"}, pw.isCurrent); serr != nil {
-				return serr
+			e, isLLM := asLLMError(err)
+			if !isLLM {
+				return true, err
 			}
-			log(fmt.Sprintf("[v3.11-reach-private] chat=%s local_id=%d failed=%s: %s", name, ev.LocalID, errName(err), err.Error()))
-			return nil
+			log("[wechat-owner-async] private_submission_failed=" + e.Kind)
+			ack, ok = "管理员任务没有成功提交；请稍后重试。", true
 		}
-		reply = r
-		reachSeconds := monotonic() - reachStarted
-		providerSeconds += reachSeconds
-		log(fmt.Sprintf("[v3.11-reach-private] chat=%s local_id=%d completed=yes reach=%.2fs", name, ev.LocalID, reachSeconds))
+		if ok && ack != "" && !pw.Stopped() {
+			if _, err := pw.send(BOT_PREFIX + ack); err != nil {
+				return true, err
+			}
+			return true, saveMessage(pw.contextName, "bot", BOT_PREFIX+ack)
+		}
+		return true, nil
 	}
-	if reachRouted {
+	var ack *SlowAck
+	if t.imagePath != "" {
+		ack = NewSlowAck(slowAckVisionDelay(), pw.sendVisionAck,
+			fmt.Sprintf("chat=%s local_id=%d lane=private-vision", name, ev.LocalID)).Start()
+	}
+	question := t.currentText
+	r, err := callFormalReply(t.formalCfg, t.providerPrompt, pw.peerWxid, t.imagePath, &question, t.snap, true, "private", t.mediaRoute == "host_fallback")
+	if ack != nil {
+		ack.Finish()
+	}
+	t.reply = r
+	return false, err
+}
+
+// turnDeliver hands research requests to Agent Reach, then sends the reply
+// in chunks and saves it to context.
+func (pw *PrivateWorker) turnDeliver(t *privateTurn) (bool, error) {
+	ev, name, peer := t.ev, t.name, t.peer
+	routed, done, err := pw.deliverReach(t)
+	if done || err != nil {
+		return true, err
+	}
+	reply := t.reply
+	if routed {
 		chunks := splitAgentReachReply(reply, 0)
 		if len(chunks) == 0 {
-			return newErr("RuntimeError", "Agent Reach reply became empty before private send")
+			return true, newErr("RuntimeError", "Agent Reach reply became empty before private send")
 		}
-		finals := make([]string, len(chunks))
-		for i, c := range chunks {
-			finals[i] = BOT_PREFIX + c
-		}
-		sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), finals, pw.isCurrent)
+		sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), prefixedChunks(chunks), pw.isCurrent)
 		if err != nil || !ok {
-			return err
+			return true, err
 		}
 		if err := saveMessage(pw.contextName, "bot", BOT_PREFIX+reply); err != nil {
-			return err
+			return true, err
 		}
 		log(fmt.Sprintf("[v3.11.1-reach-private] chat=%s peer=%s local_id=%d reply_sent=yes chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs",
-			name, peer, ev.LocalID, len(chunks), pystr.Len(reply), providerSeconds, sendSeconds, monotonic()-started))
-		return nil
+			name, peer, ev.LocalID, len(chunks), pystr.Len(reply), t.providerSeconds, sendSeconds, monotonic()-t.started))
+		return true, nil
 	}
 	chunks := splitFormalReply(reply)
 	if len(chunks) == 0 {
-		return newErr("RuntimeError", "private formal reply became empty before send")
+		return true, newErr("RuntimeError", "private formal reply became empty before send")
 	}
+	sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), prefixedChunks(chunks), pw.isCurrent)
+	if err != nil {
+		return true, err
+	}
+	if !ok {
+		log("[v3.131-llm-private] stale_before_send=yes save=no")
+		return true, nil
+	}
+	if err := saveMessage(pw.contextName, "bot", BOT_PREFIX+reply); err != nil {
+		return true, err
+	}
+	log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s kind=%s reply_sent=yes chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs",
+		name, peer, t.kind, len(chunks), pystr.Len(reply), t.providerSeconds, sendSeconds, monotonic()-t.started))
+	return true, nil
+}
+
+// deliverReach runs the Agent Reach hand-off when the model asked for it.
+// routed reports that t.reply now holds the research answer.
+func (pw *PrivateWorker) deliverReach(t *privateTurn) (routed, done bool, err error) {
+	ev, name, peer := t.ev, t.name, t.peer
+	reachPrompt, reachMode := "", ""
+	visionCtx, hasVisionCtx := visionAgentReachContext(t.reply)
+	switch {
+	case hasVisionCtx:
+		p, err := buildVisionAgentReachPrompt(t.providerPrompt, visionCtx)
+		if err != nil {
+			return false, true, err
+		}
+		reachPrompt, reachMode = p, "vision-handoff"
+	case isVisionAgentReachMarker(t.reply):
+		log(fmt.Sprintf("[v3.37-vision-reach-private] chat=%s local_id=%d gate=invalid handoff_suppressed=yes", name, ev.LocalID))
+		return false, true, pw.sendNotice("我看出来这张图需要先识别再查，但这次没拿到足够可检索的线索。" + "可以补充店名、地点，或者换张更清楚的图再试。")
+	case isAgentReachMarker(t.reply):
+		reachPrompt, reachMode = t.providerPrompt, "text-gate"
+	}
+	if reachMode == "" {
+		return false, false, nil
+	}
+	ackSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), []string{BOT_PREFIX + AGENT_REACH_ACK}, pw.isCurrent)
+	if err != nil {
+		return true, true, err
+	}
+	if !ok {
+		return true, true, nil
+	}
+	extra := ""
+	if hasVisionCtx {
+		extra = fmt.Sprintf("visual_context_chars=%d ", pystr.Len(visionCtx))
+	}
+	log(fmt.Sprintf("[v3.11-reach-private] chat=%s peer=%s local_id=%d gate=yes mode=%s %sack_sent=yes send=%.2fs",
+		name, peer, ev.LocalID, reachMode, extra, ackSeconds))
+	reachStarted := monotonic()
+	r, err := callAgentReach(t.formalCfg, reachPrompt, pw.peerWxid, t.snap)
+	if err != nil {
+		if _, _, serr := privateFocusAndSendMany(pw.ChatName(), []string{BOT_PREFIX + "刚才调查链路出了点问题，没能查完。你可以再试一次。"}, pw.isCurrent); serr != nil {
+			return true, true, serr
+		}
+		log(fmt.Sprintf("[v3.11-reach-private] chat=%s local_id=%d failed=%s: %s", name, ev.LocalID, errName(err), err.Error()))
+		return true, true, nil
+	}
+	t.reply = r
+	reachSeconds := monotonic() - reachStarted
+	t.providerSeconds += reachSeconds
+	log(fmt.Sprintf("[v3.11-reach-private] chat=%s local_id=%d completed=yes reach=%.2fs", name, ev.LocalID, reachSeconds))
+	return true, false, nil
+}
+
+// prefixedChunks adds the bot prefix to every chunk.
+func prefixedChunks(chunks []string) []string {
 	finals := make([]string, len(chunks))
 	for i, c := range chunks {
 		finals[i] = BOT_PREFIX + c
 	}
-	sendSeconds, ok, err := privateFocusAndSendMany(pw.ChatName(), finals, pw.isCurrent)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		log("[v3.131-llm-private] stale_before_send=yes save=no")
-		return nil
-	}
-	if err := saveMessage(pw.contextName, "bot", BOT_PREFIX+reply); err != nil {
-		return err
-	}
-	log(fmt.Sprintf("[v3.10-private] chat=%s peer=%s kind=%s reply_sent=yes chunks=%d chars=%d provider=%.2fs send=%.2fs total=%.2fs",
-		name, peer, kind, len(chunks), pystr.Len(reply), providerSeconds, sendSeconds, monotonic()-started))
-	return nil
+	return finals
 }
