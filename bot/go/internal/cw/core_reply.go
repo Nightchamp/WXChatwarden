@@ -15,9 +15,16 @@ import (
 
 // callVisionReply is core.call_vision_reply.
 func callVisionReply(cfg pyrt.GroupCfg, question, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, error) {
+	reply, _, err := callVisionReplyViewed(cfg, question, senderIdentity, imagePath, rawQuestion, snap, privateChat)
+	return reply, err
+}
+
+// callVisionReplyViewed is callVisionReply that also says whether the reply
+// came from a Vision call that viewed the image (not a local answer).
+func callVisionReplyViewed(cfg pyrt.GroupCfg, question, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, privateChat bool) (string, bool, error) {
 	prompt, local, isLocal := prepareFormalPrompt(cfg, question, senderIdentity, rawQuestion, snap, privateChat)
 	if isLocal {
-		return local, nil
+		return local, false, nil
 	}
 	guidance := "\n\n本次问题关联了一张由 Bot 唯一选定的微信图片，必须实际查看指定文件再回答。" +
 		"图片不可用或看不清时明确说明，不用旧上下文猜图，也不寻找其它图片。" +
@@ -37,7 +44,7 @@ func callVisionReply(cfg pyrt.GroupCfg, question, senderIdentity, imagePath stri
 		if e, ok := asLLMError(err); ok {
 			pyrt.Log("[v3.133-llm-vision] failed=yes kind=" + e.Kind + " fallback_exhausted=yes")
 		}
-		return "", &VisionGenerationError{"Vision did not return a verified image result"}
+		return "", false, &VisionGenerationError{"Vision did not return a verified image result"}
 	}
 	fallback := result.True("fallback_used")
 	provider := "gateway"
@@ -55,7 +62,7 @@ func callVisionReply(cfg pyrt.GroupCfg, question, senderIdentity, imagePath stri
 	if rawQuestion != nil {
 		req = *rawQuestion
 	}
-	return _normalize_wechat_chat_reply(result.Str("text"), req), nil
+	return _normalize_wechat_chat_reply(result.Str("text"), req), result.True("image_viewed"), nil
 }
 
 func orPy(r LLMResult, key string) string {
@@ -271,6 +278,16 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 }
 
 // callFormalReply is core.call_formal_reply.
+// callFormalReplyViewed is callFormalReply that also says whether the reply
+// came from a Vision call that viewed imagePath.
+func callFormalReplyViewed(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, explicit bool, taskKind string, allowImagegen bool) (string, bool, error) {
+	if imagePath != "" && (taskKind == "" || taskKind == "formal") {
+		return callVisionReplyViewed(cfg, prompt, senderIdentity, imagePath, rawQuestion, snap, false)
+	}
+	reply, err := callFormalReply(cfg, prompt, senderIdentity, imagePath, rawQuestion, snap, explicit, taskKind, allowImagegen)
+	return reply, false, err
+}
+
 func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string, rawQuestion *string, snap *ContextSnapshot, explicit bool, taskKind string, allowImagegen bool) (string, error) {
 	if taskKind == "" {
 		taskKind = "formal"

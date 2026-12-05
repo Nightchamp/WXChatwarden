@@ -69,7 +69,13 @@ func (w *GroupWorker) v396PruneLastVision(t float64) {
 }
 
 func (w *GroupWorker) v396NoteVisionSource(ev *store.Event, imageLocalID int64, reason string, replyText string) {
-	sender := pystr.Strip(ev.SenderUsername)
+	w.v396NoteVisionAnchor(ev.SenderUsername, imageLocalID, reason, replyText)
+}
+
+// v396NoteVisionAnchor keys the anchor by sender alone; v3.213 also uses it
+// for a proactive turn, keyed by the image's sender.
+func (w *GroupWorker) v396NoteVisionAnchor(senderUsername string, imageLocalID int64, reason string, replyText string) {
+	sender := pystr.Strip(senderUsername)
 	if sender == "" || imageLocalID <= 0 {
 		return
 	}
@@ -368,7 +374,7 @@ func (w *GroupWorker) consumeQueuedForwardImage(ev *store.Event) *ImageRef {
 	}
 	name := pyrt.Repr(w.chatName)
 	w.followupNoteIntervening(sender)
-	if err := saveMessage(w.chatName, "dbwxid:"+sender, "[图片]"); err != nil {
+	if err := w.v3213SaveImageMarker("dbwxid:"+sender, imageEv.LocalID); err != nil {
 		panic(err)
 	}
 	ref := &ImageRef{Sender: sender, LocalID: imageEv.LocalID}

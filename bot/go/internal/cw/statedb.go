@@ -329,6 +329,7 @@ func v317Clean(content string) string { return _v317_clean_text(content, _V317_R
 type ctxRow struct {
 	sender  string
 	content string
+	id      int64 // group_messages.id; 0 when unknown
 }
 
 var (
@@ -359,6 +360,20 @@ func _recent_context_chat_lock(chat string) *sync.Mutex {
 
 // saveMessage is core.save_message.
 func saveMessage(chatName, senderID, content string) error {
+	_, err := saveMessageID(chatName, senderID, content)
+	return err
+}
+
+// saveMessageID is saveMessage that also returns the new group_messages id.
+func saveMessageID(chatName, senderID, content string) (int64, error) {
+	return saveMessageWith(chatName, senderID, content, nil)
+}
+
+// saveMessageWith is saveMessageID that also runs inTx, if given, inside the
+// same write transaction right after the insert; an error from it rolls the
+// whole transaction back.
+func saveMessageWith(chatName, senderID, content string, inTx func(tx dbq, rowID int64) error) (int64, error) {
+	var rowID int64
 	lock := _recent_context_chat_lock(chatName)
 	lock.Lock()
 	_RECENT_CONTEXT_CACHE_LOCK.Lock()
@@ -366,9 +381,18 @@ func saveMessage(chatName, senderID, content string) error {
 	_RECENT_CONTEXT_CACHE_LOCK.Unlock()
 	err := stateTx(func(tx dbq) error {
 		t := pyrt.Now()
-		if _, err := tx.Exec("INSERT INTO group_messages (chat, sender_id, content, created_at) VALUES (?, ?, ?, ?)",
-			chatName, senderID, content, t); err != nil {
+		res, err := tx.Exec("INSERT INTO group_messages (chat, sender_id, content, created_at) VALUES (?, ?, ?, ?)",
+			chatName, senderID, content, t)
+		if err != nil {
 			return err
+		}
+		if id, err := res.LastInsertId(); err == nil {
+			rowID = id
+		}
+		if inTx != nil && rowID > 0 {
+			if err := inTx(tx, rowID); err != nil {
+				return err
+			}
 		}
 		if _, err := _v317_remember_in_conn(tx, chatName, senderID, content, t); err != nil {
 			return err
@@ -381,7 +405,7 @@ func saveMessage(chatName, senderID, content string) error {
 	if err == nil && cachePresent {
 		_RECENT_CONTEXT_CACHE_LOCK.Lock()
 		rows := append([]ctxRow(nil), _RECENT_CONTEXT_CACHE[chatName]...)
-		rows = append(rows, ctxRow{senderID, content})
+		rows = append(rows, ctxRow{sender: senderID, content: content, id: rowID})
 		if len(rows) > _RECENT_CONTEXT_CACHE_MAX {
 			rows = rows[len(rows)-_RECENT_CONTEXT_CACHE_MAX:]
 		}
@@ -390,12 +414,12 @@ func saveMessage(chatName, senderID, content string) error {
 	}
 	lock.Unlock()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if strings.HasPrefix(chatName, "private:") {
 		_v3194_private_record(chatName, senderID, content)
 	}
-	return nil
+	return rowID, nil
 }
 
 func _v3194_private_record(chatName, senderID, content string) {
@@ -461,12 +485,16 @@ func recentContext(chatName string, cfg pyrt.GroupCfg) string {
 	if len(rows) > CONTEXT_MESSAGES {
 		rows = rows[len(rows)-CONTEXT_MESSAGES:]
 	}
+	notes := v3213NotesForRows(chatName, v3213ContextRoom(chatName, cfg), rows)
 	var out []string
 	for _, r := range rows {
 		label := senderContextLabel(r.sender, cfg)
 		msg := pystr.Strip(r.content)
 		if pystr.Len(msg) > _CONTEXT_MESSAGE_MAX_CHARS {
 			msg = pystr.Head(msg, _CONTEXT_MESSAGE_MAX_CHARS) + "…"
+		}
+		if note, ok := notes[r.id]; ok {
+			msg = v3213RenderNote(note)
 		}
 		out = append(out, "["+label+"] "+msg)
 	}
@@ -479,18 +507,19 @@ func readRecentRows(chat string, limit int) ([]ctxRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.Query("SELECT sender_id, content FROM group_messages WHERE chat=? ORDER BY id DESC LIMIT ?", chat, limit)
+	rows, err := db.Query("SELECT id, sender_id, content FROM group_messages WHERE chat=? ORDER BY id DESC LIMIT ?", chat, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []ctxRow
 	for rows.Next() {
+		var id sql.NullInt64
 		var s, c sql.NullString
-		if err := rows.Scan(&s, &c); err != nil {
+		if err := rows.Scan(&id, &s, &c); err != nil {
 			return nil, err
 		}
-		out = append(out, ctxRow{s.String, c.String})
+		out = append(out, ctxRow{sender: s.String, content: c.String, id: id.Int64})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

@@ -29,6 +29,7 @@ type replyJob struct {
 	started         float64
 	reply           string
 	providerSeconds float64
+	imageViewed     bool // the reply came from a Vision call that viewed imagePath
 }
 
 // runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
@@ -142,8 +143,9 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			}, fmt.Sprintf("group=%s local_id=%d lane=vision", name, ev.LocalID)).Start()
 		}
 		question := w.v380ProviderQuestion(ev)
-		r, err := callFormalReply(work.GroupCfg, j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
+		r, viewed, err := callFormalReplyViewed(work.GroupCfg, j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
 			ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
+		j.imageViewed = viewed
 		if ack != nil {
 			ack.Finish()
 		}
@@ -194,8 +196,10 @@ func (w *GroupWorker) replyJobCheckReply(j *replyJob) (bool, error) {
 				return true, nil
 			}
 			j.reply = "我识别到你想生图，但这条消息里没有拿到可用的图片描述。请补充一下想生成什么。"
+			j.imageViewed = false
 		} else {
 			j.reply = "生图功能现在暂时关闭，其他功能正常。"
+			j.imageViewed = false
 			pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
 		}
 	}
@@ -273,6 +277,9 @@ func (w *GroupWorker) replyJobSend(j *replyJob) error {
 	w.followupAfterSuccess(ev)
 	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "success", final)
+		if j.imageViewed {
+			w.v3213NoteImage(work.ImageLocalID, "vision", j.reply)
+		}
 	}
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		return err

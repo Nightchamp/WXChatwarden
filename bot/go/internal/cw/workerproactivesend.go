@@ -107,7 +107,11 @@ func (w *GroupWorker) v39ShadowTimerFire(generation int64) {
 		promptVisual = visualItem
 	}
 	prompt := w.v39ShadowPrompt(window, len(active), participants, promptVisual)
-	if err := w.v39ProactiveDecideAndSend(prompt, visualRef, window, len(active), participants, snapshotLast, prefilterReason); err != nil {
+	visualType := int64(0)
+	if promptVisual != nil {
+		visualType = promptVisual.localType
+	}
+	if err := w.v39ProactiveDecideAndSend(prompt, visualRef, visualType, window, len(active), participants, snapshotLast, prefilterReason); err != nil {
 		w.v39RecordOutcome("ERROR")
 		pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s decision_or_send_error=%s: %s wechat_send=no-or-unknown", name, pyrt.ErrName(err), err.Error()))
 	}
@@ -123,7 +127,7 @@ func usageShown(u map[string]any, key, alt string) string {
 	return "?"
 }
 
-func (w *GroupWorker) v39ProactiveDecideAndSend(prompt string, visualRef *ImageRef, window []proactiveHuman, activeCount, participants int, snapshotLast int64, prefilterReason string) (err error) {
+func (w *GroupWorker) v39ProactiveDecideAndSend(prompt string, visualRef *ImageRef, visualType int64, window []proactiveHuman, activeCount, participants int, snapshotLast int64, prefilterReason string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = pyrt.PanicErr(r)
@@ -160,6 +164,12 @@ func (w *GroupWorker) v39ProactiveDecideAndSend(prompt string, visualRef *ImageR
 	}
 	if logReason != "" {
 		pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s reason=%s", name, pyrt.Repr(logReason)))
+	}
+	// v3.213: an image the model actually viewed leaves a note, whatever it
+	// decided.
+	viewedImage := visualRef != nil && visualType == 3 && d.usage["image_viewed"] == true && v3213ImageMemoryEnabled()
+	if viewedImage && (d.decision == "SPEAK" || d.decision == "SILENT") {
+		w.v3213NoteImage(visualRef.LocalID, "proactive", v3213ProactiveNote(d.reason))
 	}
 	if d.decision != "SPEAK" {
 		w.v39RecordOutcome("SILENT")
@@ -236,6 +246,13 @@ func (w *GroupWorker) v39ProactiveDecideAndSend(prompt string, visualRef *ImageR
 	p.mu.Unlock()
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
 		pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s context_save_failed=yes error=%s: %s", name, pyrt.ErrName(err), err.Error()))
+	}
+	if viewedImage {
+		// v3.213: the image's sender can follow up on this turn the way they
+		// can after a Vision reply (correction, visual continuation, or a
+		// quote of exactly this text).
+		// The anchor holds the text as delivered, which a quote carries.
+		w.v396NoteVisionAnchor(visualRef.Sender, visualRef.LocalID, "success", _normalize_outgoing_bot_text(final))
 	}
 	pyrt.Log(fmt.Sprintf("[v3.9-proactive-live] group=%s proactive_sent=yes daily=%d/%s send=%.2fs total_post_decision=%.2fs followup_lease_opened=no wechat_send=yes",
 		name, res.sendCount, p.dailyCapLabel, sendSeconds, pyrt.Monotonic()-sendStarted))
