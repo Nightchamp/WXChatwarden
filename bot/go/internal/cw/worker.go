@@ -170,6 +170,7 @@ func NewGroupWorker(resolved *store.ResolvedGroup, imagePipeline *ImagePipeline,
 		replyDeferredEvents: map[string][]*store.Event{}, burst: map[string]*burstState{},
 	}
 	w.refreshNewcomerWelcomeEnabled()
+	v3213SetRoom(resolved)
 	if imagePipeline != nil && imagePipeline.db != nil {
 		w.voicePipeline = NewVoicePipeline(imagePipeline.db, "")
 	}
@@ -266,6 +267,7 @@ func (w *GroupWorker) Update(resolved *store.ResolvedGroup, profiles any) {
 		w.resolved = resolved
 		w.groupCfg = resolved.GroupCfg
 		w.mu.Unlock()
+		v3213SetRoom(resolved)
 		w.refreshProactiveEnabled()
 		w.refreshNewcomerWelcomeEnabled()
 	}
@@ -438,7 +440,7 @@ func (w *GroupWorker) handle(ev *store.Event) error {
 		w.mu.Lock()
 		delete(w.recentApp, sender)
 		w.mu.Unlock()
-		if err := saveMessage(w.chatName, senderKeyOf(sender), "[图片]"); err != nil {
+		if err := w.v3213SaveImageMarker(senderKeyOf(sender), ev.LocalID); err != nil {
 			return err
 		}
 		w.v39NoteVisualContext(ev)

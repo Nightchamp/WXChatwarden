@@ -394,6 +394,9 @@ func (w *GroupWorker) v39ShadowPrompt(window []proactiveHuman, activeCount, part
 		"或\n" +
 		`{"decision":"SPEAK","draft":"准备直接发群里的1～2句话","reason":"一句短原因"}` + "\n\n" +
 		"`draft` 只能放准备直接发到群里的正文；判断过程、规则说明、为什么要接梗等内容只能放 `reason`，绝不能混入 `draft`。"
+	if visual != nil && visual.localType == 3 && v3213ImageMemoryEnabled() {
+		prompt += v3213ProactiveNoteGuidance
+	}
 	return pystr.Strip(prompt)
 }
 

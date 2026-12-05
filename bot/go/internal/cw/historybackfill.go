@@ -2,6 +2,7 @@
 package cw
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -71,29 +72,56 @@ func backfillGroupHistoryEvents(chatName, chatUsername string, events []*store.E
 	lock := _recent_context_chat_lock(chat)
 	lock.Lock()
 	defer lock.Unlock()
-	err := stateTx(func(tx dbq) error {
-		for _, p := range prepared {
-			r, err := tx.Exec("INSERT OR IGNORE INTO v395_history_backfill_seen (chat_username, local_id, recorded_at) VALUES (?, ?, ?)", username, p.localID, pyrt.Now())
-			if err != nil {
-				return err
+	// v3.213: with image memory on, image rows are recorded in the same
+	// transaction; if that fails, the batch is written again without them.
+	base := res
+	run := func(withImages bool) (bool, error) {
+		res = base
+		recorded := false
+		err := stateTx(func(tx dbq) error {
+			for _, p := range prepared {
+				r, err := tx.Exec("INSERT OR IGNORE INTO v395_history_backfill_seen (chat_username, local_id, recorded_at) VALUES (?, ?, ?)", username, p.localID, pyrt.Now())
+				if err != nil {
+					return err
+				}
+				if n, _ := r.RowsAffected(); n != 1 {
+					res.Duplicates++
+					continue
+				}
+				ins, err := tx.Exec("INSERT INTO group_messages (chat, sender_id, content, created_at) VALUES (?, ?, ?, ?)", chat, p.sender, p.content, p.ts)
+				if err != nil {
+					return err
+				}
+				if withImages && p.content == "[图片]" {
+					if rowID, err := ins.LastInsertId(); err == nil && rowID > 0 {
+						if err := v3213RecordImageRowIn(tx, chat, username, rowID, p.localID, pyrt.Now()); err != nil {
+							return err
+						}
+						recorded = true
+					}
+				}
+				if _, err := _v317_remember_in_conn(tx, chat, p.sender, p.content, p.ts); err != nil {
+					return err
+				}
+				if _, err := _v340_remember_group_in_conn(tx, chat, p.sender, p.content, p.ts); err != nil {
+					return err
+				}
+				res.Inserted++
 			}
-			if n, _ := r.RowsAffected(); n != 1 {
-				res.Duplicates++
-				continue
-			}
-			if _, err := tx.Exec("INSERT INTO group_messages (chat, sender_id, content, created_at) VALUES (?, ?, ?, ?)", chat, p.sender, p.content, p.ts); err != nil {
-				return err
-			}
-			if _, err := _v317_remember_in_conn(tx, chat, p.sender, p.content, p.ts); err != nil {
-				return err
-			}
-			if _, err := _v340_remember_group_in_conn(tx, chat, p.sender, p.content, p.ts); err != nil {
-				return err
-			}
-			res.Inserted++
-		}
-		return trimGroupMessages(tx, chat)
-	})
+			return trimGroupMessages(tx, chat)
+		})
+		return recorded, err
+	}
+	recorded, err := run(v3213ImageMemoryEnabled())
+	var rowErr *v3213RowError
+	if errors.As(err, &rowErr) {
+		pyrt.Log(fmt.Sprintf("[v3.213-image-note] group=%s backfill row_recorded=no error=%s", pyrt.Repr(chat), pyrt.ErrName(rowErr.err)))
+		recorded, err = run(false)
+	}
+	if err == nil && recorded {
+		v3213SchemaCommitted()
+		v3213MaybePrune(chat)
+	}
 	_RECENT_CONTEXT_CACHE_LOCK.Lock()
 	delete(_RECENT_CONTEXT_CACHE, chat)
 	_RECENT_CONTEXT_CACHE_LOCK.Unlock()

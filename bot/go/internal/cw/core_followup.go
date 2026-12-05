@@ -58,7 +58,7 @@ func buildFollowupSnapshot(cfg pyrt.GroupCfg, question, senderIdentity string, r
 	var context [][2]string
 	clean := make([]ctxRow, len(rows))
 	for i, r := range rows {
-		clean[i] = ctxRow{r.sender, pystr.Strip(r.content)}
+		clean[i] = ctxRow{sender: r.sender, content: pystr.Strip(r.content), id: r.id}
 	}
 	for _, r := range clean {
 		ident := identity(r.sender)

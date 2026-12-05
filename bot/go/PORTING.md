@@ -145,6 +145,28 @@ them:
   gate fails, the gate decides on the message alone. Python's exception
   would end that gate run.
 
+## Go-only features
+
+These run only in the Go bot. Each sits behind a setting that is off by
+default, so with the defaults both bots still behave the same.
+
+- **Image memory** (`CW_V3213_IMAGE_MEMORY=1`, `imagememory.go`). Each
+  `[图片]` history row (live or history-only backfill) is recorded in
+  `v3213_image_notes` with the image's chatroom and local id, in the same
+  transaction as the row. If recording fails, that transaction rolls back
+  and the row is saved again without it. After the bot has viewed the
+  image, the row gets one short note of what it saw. The recent context
+  shows the note in place of the bare marker, but only while the history
+  row exists and only for the chatroom the group is bound to now. A
+  proactive turn gets the note from a `reason` that starts with `图：`, so
+  the gateway's three-field schema is unchanged. A Vision reply stores the
+  start of the reply, but only when a Vision call viewed the image (not a
+  local answer) and the reply does not say the image could not be seen. A
+  proactive turn that viewed an image also sets the same Vision anchor
+  that a Vision reply sets, keyed by the image's sender and holding the
+  text as sent. The table is created on the first recorded row, so with
+  the setting off the state database is unchanged.
+
 ## Module map
 
 Each Python module maps to one Go file, or to a group of files named after
