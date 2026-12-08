@@ -1608,9 +1608,9 @@ func TestV3214SnapshotTitleSource(t *testing.T) {
 	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
 		t.Fatal(err)
 	}
-	// Her line goes; Bob's line stays and becomes the title, so none of her
-	// text is kept and nothing of his is lost.
-	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || strings.Contains(s, v3214Alice) || !strings.Contains(s, "好的") {
+	// Her line does not hold the words and stays; the title (clearly hers)
+	// is replaced, so the words are gone and nothing of Bob's is lost.
+	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || !strings.Contains(s, "好的") {
 		t.Fatalf("own long-title snapshot: %s", pystr.Head(s, 80))
 	}
 	// Opting out removes Alice's "好" but keeps Bob's snapshot and title.
@@ -1618,7 +1618,7 @@ func TestV3214SnapshotTitleSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := storedIn(v3214B)
-	if !strings.Contains(s, "b1") || !strings.Contains(s, title) || strings.Contains(s, v3214Alice) {
+	if !strings.Contains(s, title) || !strings.Contains(s, v3214Bob) || strings.Contains(s, v3214Alice) {
 		t.Fatalf("other member's snapshot after opt-out: %s", s)
 	}
 	// A title whose real source line is gone is not vouched for by a short
@@ -1698,5 +1698,93 @@ func TestV3214SnapshotScrubKeepsOthers(t *testing.T) {
 				t.Fatalf("withdrawn line kept: %+v", x)
 			}
 		}
+	}
+}
+
+// Seventh review: snapshots written now record the title's author, so a
+// withdrawal changes a title only when it is the member's own; for older
+// snapshots whose author cannot be told, the title is only marked hidden.
+func TestV3214SnapshotAuthorRules(t *testing.T) {
+	v3214Harness(t, true)
+	db, _ := stateRead()
+	snapshots := func(chat string) []GroupMemory {
+		var raw sql.NullString
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
+		return _v340_parse_memories(raw.String)
+	}
+	byAuthor := func(chat, wxid string) *GroupMemory {
+		for _, m := range snapshots(chat) {
+			if _v317_sender_wxid(m.AnchorSender) == wxid {
+				m := m
+				return &m
+			}
+		}
+		return nil
+	}
+	const carol, dave = "wxid_demo_carol", "wxid_demo_dave"
+
+	// Alice's short line, then Bob's long title whose 160th character is a
+	// space: Alice opting out leaves Bob's title whole.
+	v3214Say(t, v3214A, v3214Alice, "周六", 0)
+	bobTitle := "周六就这么定了" + strings.Repeat("嗯", 152) + " 去西湖边的银杏公园"
+	v3214Say(t, v3214A, v3214Bob, bobTitle, 0)
+	if b := byAuthor(v3214A, v3214Bob); b == nil || b.Anchor != bobTitle {
+		t.Fatalf("Bob's snapshot not written with its author: %+v", b)
+	}
+	// Forgetting matches only Bob's title, not Alice's own line: she keeps it.
+	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我说的银杏公园")); err != nil {
+		t.Fatal(err)
+	}
+	if b := byAuthor(v3214A, v3214Bob); b == nil || b.Anchor != bobTitle || b.TitleHidden {
+		t.Fatalf("Bob's title touched by Alice's forget: %+v", b)
+	}
+	aliceLine := false
+	for _, x := range byAuthor(v3214A, v3214Bob).Messages {
+		aliceLine = aliceLine || (_v317_sender_wxid(x.Sender) == v3214Alice && x.Text == "周六")
+	}
+	if !aliceLine {
+		t.Fatal("Alice's unrelated line removed by her forget request")
+	}
+	if err := v3214SetOptout(v3214Alice, true); err != nil {
+		t.Fatal(err)
+	}
+	if b := byAuthor(v3214A, v3214Bob); b == nil || b.Anchor != bobTitle || b.TitleHidden {
+		t.Fatalf("Bob's title touched by Alice's opt-out: %+v", b)
+	}
+
+	// Carol's long line, then Dave's title sharing its first 160 characters:
+	// Dave opting out replaces his own title with Carol's line, so his tail
+	// is gone and her line is kept.
+	common := strings.Repeat("周", 160)
+	v3214Say(t, v3214B, carol, common+"随便说说", 0)
+	v3214Say(t, v3214B, dave, common+"就这么定了，周日去银杏公园", 0)
+	if byAuthor(v3214B, dave) == nil {
+		t.Fatal("Dave's snapshot not written")
+	}
+	if err := v3214SetOptout(dave, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range snapshots(v3214B) {
+		if strings.Contains(m.Anchor, "银杏") || _v317_sender_wxid(m.AnchorSender) == dave {
+			t.Fatalf("Dave's title kept: %q", pystr.Head(m.Anchor, 20))
+		}
+		for _, x := range m.Messages {
+			if _v317_sender_wxid(x.Sender) == dave {
+				t.Fatalf("Dave's line kept: %+v", x)
+			}
+		}
+	}
+
+	// An older snapshot without an author whose title both members' lines
+	// could have produced: nothing is rewritten, the title is only hidden.
+	old := GroupMemory{ID: "old", At: pyrt.Now(), Anchor: common + "就这么定了，去银杏公园", Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + carol, Text: common}, {Sender: "dbwxid:" + v3214Bob, Text: common}}}
+	got, keep, touched := v3214ScrubSnapshot(old, carol, nil, 0)
+	if !keep || !touched || got.Anchor != old.Anchor || !got.TitleHidden || len(got.Messages) != 1 {
+		t.Fatalf("ambiguous old title: %+v keep=%v touched=%v", got, keep, touched)
+	}
+	st := &v3214State{since: map[string]float64{}, suppress: map[string][][]string{}}
+	if _, hidden := st.EpisodeView(got); !hidden {
+		t.Fatal("hidden title shown")
 	}
 }

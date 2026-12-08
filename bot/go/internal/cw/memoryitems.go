@@ -1093,26 +1093,29 @@ func v340MaybeTitleLine(title, text string) bool {
 // EpisodeView filters a stored v3.40 group snapshot before it is shown to a
 // model: lines whose sender opted out or asked to forget them are dropped.
 // Snapshots keep no time per line, so the snapshot's own time stands in.
-// The second result reports that the title must not be shown: it is one of
-// those lines, or no line of the snapshot is its source (a quoting reply
+// The second result reports that the title must not be shown: a withdrawal
+// marked it, its recorded author withdrew it, or (author not recorded) a
+// withdrawn line could be its source or no line clearly is (a quoting reply
 // whose line was filtered out, say), so its author cannot be checked.
 func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 	var out []GroupMemoryMessage
-	titleHidden, titleFound := false, false
+	titleHidden, titleFound := m.TitleHidden, false
 	for _, x := range m.Messages {
 		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, m.At) {
 			// Any withdrawn line that could be the title's source hides it.
-			titleHidden = titleHidden || v340MaybeTitleLine(m.Anchor, x.Text)
+			titleHidden = titleHidden || (m.AnchorSender == "" && v340MaybeTitleLine(m.Anchor, x.Text))
 			continue
 		}
 		titleFound = titleFound || v340TitleLine(m.Anchor, x.Text)
 		out = append(out, x)
 	}
-	if m.Anchor != "" && !titleFound {
+	if m.AnchorSender != "" {
+		titleHidden = titleHidden || st.Hidden(_v317_sender_wxid(m.AnchorSender), m.Anchor, m.At)
+	} else if m.Anchor != "" && !titleFound {
 		titleHidden = true
 	}
-	// The title is kept longer than a line, so check it on its own too; its
-	// sender is not stored, so any member's forget request counts.
+	// The title is kept longer than a line, so check it on its own too, and
+	// against any member's forget request (cautious; hiding loses nothing).
 	for _, list := range st.suppress {
 		for _, terms := range list {
 			if !titleHidden && m.Anchor != "" && v3214Hits(terms, m.Anchor) >= v3214Need(terms) {

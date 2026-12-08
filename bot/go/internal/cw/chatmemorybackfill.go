@@ -186,6 +186,9 @@ func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][
 				}
 				created := r.created
 				item := _v340_item_from_messages(rolling, anchor, created)
+				if item != nil {
+					item.AnchorSender = sender // v3.214: the title's author
+				}
 				if created == 0 && item != nil {
 					// float(created_at or 0.0) -> 0.0 -> "time.time()" inside
 					// _v340_item_from_messages, matching Python.

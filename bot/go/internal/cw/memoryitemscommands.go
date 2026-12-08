@@ -461,13 +461,8 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 
 // v3214ScrubSnapshots removes a member's withdrawn lines from the stored
 // v3.40 group snapshots: all their lines on opting out (terms nil), or the
-// lines matching a forget request. Only the member's own lines are touched,
-// in any group, and what others said is never deleted: a snapshot goes only
-// when no line is left; a title that one of the removed lines could have
-// produced is replaced by the first remaining line unless a remaining line is
-// clearly its source. A title that merely matches the request stays stored
-// (it is hidden when shown, see EpisodeView). Owner-set group settings are
-// kept.
+// lines matching a forget request, in every group; see v3214ScrubSnapshot.
+// Owner-set group settings are kept.
 func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 	rows, err := tx.Query("SELECT chat, memories_json FROM v340_group_memory")
 	if err != nil {
@@ -496,39 +491,11 @@ func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 				kept = append(kept, m)
 				continue
 			}
-			retitle := false
-			var msgs []GroupMemoryMessage
-			for _, x := range m.Messages {
-				// The member's line that could be the title's source is matched
-				// on the full title too, which is kept longer than the line.
-				maybeTitle := v340MaybeTitleLine(m.Anchor, x.Text)
-				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need ||
-					(maybeTitle && v3214Hits(terms, m.Anchor) >= need)) {
-					changed = true
-					retitle = retitle || maybeTitle
-					continue
-				}
-				msgs = append(msgs, x)
+			nm, keep, touched := v3214ScrubSnapshot(m, wxid, terms, need)
+			changed = changed || touched
+			if keep {
+				kept = append(kept, nm)
 			}
-			if len(msgs) == 0 {
-				changed = true
-				continue
-			}
-			// Never delete what others said. If the removed line could have
-			// been the title's source, keep the title only when a remaining
-			// line is clearly its source (then it is that member's);
-			// otherwise retitle the snapshot with its first remaining line.
-			if retitle {
-				own := false
-				for _, x := range msgs {
-					own = own || v340TitleLine(m.Anchor, x.Text)
-				}
-				if !own {
-					m.Anchor = pystr.Head(msgs[0].Text, _V340_ANCHOR_MAX_CHARS)
-				}
-			}
-			m.Messages = msgs
-			kept = append(kept, m)
 		}
 		if !changed {
 			continue
@@ -539,4 +506,71 @@ func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 		}
 	}
 	return nil
+}
+
+// v3214ScrubSnapshot applies one member's withdrawal to one stored snapshot.
+// It removes only that member's lines (all of them on opting out, matching
+// ones on forgetting) and never deletes or rewrites what anyone else said.
+// The title is handled by who wrote it:
+//   - recorded author (snapshots written since v3.214): the member's own
+//     withdrawn title is replaced by the first remaining line; anyone
+//     else's is left alone;
+//   - unknown author (older snapshots): replaced only when one of the
+//     member's lines is clearly its source and no remaining line is;
+//     when that cannot be told, the title is only marked hidden, so no one
+//     else's words are rewritten (the member's may then stay stored, never
+//     shown).
+//
+// The snapshot goes when no line is left. Its id is recomputed from what is
+// left, so a later identical snapshot is still recognised as a duplicate.
+func v3214ScrubSnapshot(m GroupMemory, wxid string, terms []string, need int) (GroupMemory, bool, bool) {
+	titleHit := terms == nil || v3214Hits(terms, m.Anchor) >= need
+	var msgs []GroupMemoryMessage
+	removed, mineStrict, mineMaybe, otherStrict := false, false, false, false
+	for _, x := range m.Messages {
+		mine := _v317_sender_wxid(x.Sender) == wxid
+		if mine {
+			mineStrict = mineStrict || v340TitleLine(m.Anchor, x.Text)
+			mineMaybe = mineMaybe || v340MaybeTitleLine(m.Anchor, x.Text)
+			if terms == nil || v3214Hits(terms, x.Text) >= need {
+				removed = true
+				continue
+			}
+		}
+		msgs = append(msgs, x)
+	}
+	for _, x := range msgs {
+		if _v317_sender_wxid(x.Sender) != wxid && v340TitleLine(m.Anchor, x.Text) {
+			otherStrict = true
+		}
+	}
+	retitle, hide := false, false
+	if titleHit {
+		if m.AnchorSender != "" {
+			retitle = _v317_sender_wxid(m.AnchorSender) == wxid
+		} else if mineStrict && !otherStrict {
+			retitle = true
+		} else if mineStrict || mineMaybe {
+			hide = !m.TitleHidden
+		}
+	}
+	if !removed && !retitle && !hide {
+		return m, true, false
+	}
+	if len(msgs) == 0 {
+		return m, false, true
+	}
+	if retitle {
+		m.Anchor = pystr.Head(msgs[0].Text, _V340_ANCHOR_MAX_CHARS)
+		m.AnchorSender = msgs[0].Sender
+		m.TitleHidden = false
+	}
+	if hide {
+		m.TitleHidden = true
+	}
+	if item := _v340_item_from_messages(msgs, m.Anchor, m.At); item != nil {
+		m.ID = item.ID
+	}
+	m.Messages = msgs
+	return m, true, true
 }

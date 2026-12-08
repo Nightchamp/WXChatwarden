@@ -140,12 +140,14 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			clean = clean[len(clean)-_V340_EPISODE_MESSAGES:]
 		}
 		out = append(out, GroupMemory{
-			ID:        pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("id"), ""))),
-			At:        at,
-			Anchor:    pystr.Head(anchor, _V340_ANCHOR_MAX_CHARS),
-			Messages:  clean,
-			Manual:    get("manual") == true,
-			HasManual: true,
+			ID:           pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("id"), ""))),
+			At:           at,
+			Anchor:       pystr.Head(anchor, _V340_ANCHOR_MAX_CHARS),
+			Messages:     clean,
+			Manual:       get("manual") == true,
+			HasManual:    true,
+			AnchorSender: pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("anchor_sender"), ""))),
+			TitleHidden:  get("title_hidden") == true,
 		})
 	}
 	return out
@@ -272,6 +274,7 @@ func _v340_remember_group_in_conn(q dbq, chatName, senderID, content string, tim
 	if err != nil || item == nil {
 		return false, err
 	}
+	item.AnchorSender = pystr.Strip(senderID) // v3.214: the title's author
 	var raw sql.NullString
 	var cnt sql.NullInt64
 	err = q.QueryRow("SELECT memories_json, memory_count FROM v340_group_memory WHERE chat=?", chat).Scan(&raw, &cnt)

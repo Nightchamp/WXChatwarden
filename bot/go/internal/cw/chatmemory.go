@@ -159,6 +159,11 @@ type GroupMemory struct {
 	Messages  []GroupMemoryMessage
 	Manual    bool
 	HasManual bool
+	// v3.214: who wrote the title (the triggering message's sender id; empty
+	// in snapshots stored before this was kept) and whether a withdrawal
+	// left the title's author in doubt, so it must not be shown.
+	AnchorSender string
+	TitleHidden  bool
 }
 
 func (m GroupMemory) object() *pyjson.Object {
@@ -169,6 +174,12 @@ func (m GroupMemory) object() *pyjson.Object {
 	o := pyjson.NewObject().Set("id", m.ID).Set("at", pyjson.Float(m.At)).Set("anchor", m.Anchor).Set("messages", msgs)
 	if m.HasManual {
 		o.Set("manual", m.Manual)
+	}
+	if m.AnchorSender != "" {
+		o.Set("anchor_sender", m.AnchorSender)
+	}
+	if m.TitleHidden {
+		o.Set("title_hidden", true)
 	}
 	return o
 }
