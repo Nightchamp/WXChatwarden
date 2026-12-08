@@ -461,9 +461,12 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 
 // v3214ScrubSnapshots removes a member's withdrawn lines from the stored
 // v3.40 group snapshots: all their lines on opting out (terms nil), or the
-// lines matching a forget request. A snapshot whose title matches the
-// request, whose title was one of the removed lines, or that is left empty
-// goes entirely. Owner-set group settings are kept.
+// lines matching a forget request. Only the member's own lines are touched,
+// in any group: a snapshot whose title was one of them, or that is left
+// empty, goes entirely. A title written by someone else stays stored even if
+// it matches the request (it is hidden when shown, see EpisodeView), so one
+// member's request never deletes what others said. Owner-set group settings
+// are kept.
 func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 	rows, err := tx.Query("SELECT chat, memories_json FROM v340_group_memory")
 	if err != nil {
@@ -492,12 +495,12 @@ func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 				kept = append(kept, m)
 				continue
 			}
-			drop := terms != nil && m.Anchor != "" && v3214Hits(terms, m.Anchor) >= need
+			drop := false
 			var msgs []GroupMemoryMessage
 			for _, x := range m.Messages {
 				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need) {
 					changed = true
-					if m.Anchor != "" && x.Text != "" && (strings.Contains(x.Text, m.Anchor) || strings.Contains(m.Anchor, x.Text)) {
+					if v340TitleLine(m.Anchor, x.Text) {
 						drop = true
 					}
 					continue

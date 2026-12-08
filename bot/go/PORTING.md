@@ -205,8 +205,11 @@ default, so with the defaults both bots still behave the same.
   sent, not when the queued job runs); the v3.172 rebuilds and the v3.40
   group snapshots (written and shown, titles included) skip them too, with
   the setting on or off. Opting out also deletes group items resting on
-  the member's lines; opting out or forgetting also removes the withdrawn
-  lines from stored v3.40 snapshots (owner-set group settings stay). A
+  the member's lines; opting out or forgetting also removes the member's
+  own withdrawn lines from stored v3.40 snapshots in every group, never
+  what others said (owner-set group settings stay). A snapshot title is
+  shown only when one of its lines is its source and that line may be
+  shown, and never when it matches a forget request. A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and

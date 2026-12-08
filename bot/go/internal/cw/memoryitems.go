@@ -1065,21 +1065,31 @@ func (st *v3214State) OptedOut(wxid string) bool {
 	return has && since == 0
 }
 
+// v340TitleLine reports whether a snapshot line is where its title came from.
+func v340TitleLine(title, text string) bool {
+	return title != "" && text != "" && (strings.Contains(text, title) || strings.Contains(title, text))
+}
+
 // EpisodeView filters a stored v3.40 group snapshot before it is shown to a
 // model: lines whose sender opted out or asked to forget them are dropped.
 // Snapshots keep no time per line, so the snapshot's own time stands in.
-// The second result reports that the snapshot's title is one of those lines.
+// The second result reports that the title must not be shown: it is one of
+// those lines, or no line of the snapshot is its source (a quoting reply
+// whose line was filtered out, say), so its author cannot be checked.
 func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 	var out []GroupMemoryMessage
-	titleHidden := false
+	titleHidden, titleFound := false, false
 	for _, x := range m.Messages {
+		isTitle := v340TitleLine(m.Anchor, x.Text)
+		titleFound = titleFound || isTitle
 		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, m.At) {
-			if m.Anchor != "" && x.Text != "" && (strings.Contains(x.Text, m.Anchor) || strings.Contains(m.Anchor, x.Text)) {
-				titleHidden = true
-			}
+			titleHidden = titleHidden || isTitle
 			continue
 		}
 		out = append(out, x)
+	}
+	if m.Anchor != "" && !titleFound {
+		titleHidden = true
 	}
 	// The title is kept longer than a line, so check it on its own too; its
 	// sender is not stored, so any member's forget request counts.

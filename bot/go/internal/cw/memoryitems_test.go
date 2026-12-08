@@ -1444,33 +1444,41 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
 
-	// Stored snapshots: opting out removes the member's lines; forgetting
-	// removes a snapshot whose title holds the fact.
-	// s2: an old snapshot whose title holds the fact while its kept lines do not.
-	title := "就这么定了，我喜欢猫"
+	// Stored snapshots. s2: a title someone else wrote that matches Alice's
+	// later forget request; s4: a title with no source line left (its author
+	// cannot be checked); s5 (another group): Alice's own snapshot.
 	snaps := []GroupMemory{
 		{ID: "s1", At: pyrt.Now(), Anchor: "以后就这么定了，周日打球", Messages: []GroupMemoryMessage{
 			{Sender: "dbwxid:" + carol, Text: "我住在杭州西湖边"}, {Sender: "dbwxid:" + v3214Bob, Text: "以后就这么定了，周日打球"}}},
-		{ID: "s2", At: pyrt.Now(), Anchor: title, Messages: []GroupMemoryMessage{
+		{ID: "s2", At: pyrt.Now(), Anchor: "就这么定了，爱丽丝喜欢猫", Messages: []GroupMemoryMessage{
+			{Sender: "dbwxid:" + v3214Bob, Text: "就这么定了，爱丽丝喜欢猫"}}},
+		{ID: "s4", At: pyrt.Now(), Anchor: "以后就这么定了，周六唱歌", Messages: []GroupMemoryMessage{
 			{Sender: "dbwxid:" + v3214Bob, Text: "好的，就这样"}}},
 		{ID: "s3", At: pyrt.Now(), Anchor: "主人设定", Manual: true, HasManual: true, Messages: []GroupMemoryMessage{
 			{Sender: _V3171_GROUP_SETTING_SENDER, Text: "主人设定"}}},
 	}
+	own := []GroupMemory{{ID: "s5", At: pyrt.Now(), Anchor: "那就定了，我喜欢猫", Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + v3214Alice, Text: "那就定了，我喜欢猫"}, {Sender: "dbwxid:" + v3214Bob, Text: "好"}}}}
 	if err := stateTx(func(tx dbq) error {
-		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 3, ?)",
-			v3214B, dumpsMemories(snaps), pyrt.Now())
+		if _, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 4, ?)",
+			v3214B, dumpsMemories(snaps), pyrt.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
+			v3214A, dumpsMemories(own), pyrt.Now())
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	db, _ := stateRead()
-	stored := func() string {
+	storedIn := func(chat string) string {
 		var raw sql.NullString
-		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", v3214B).Scan(&raw)
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
 		return raw.String
 	}
-	// The legacy group prompt (no document yet) lists snapshot titles; a
-	// title matching a forget request is left out even before any scrub.
+	stored := func() string { return storedIn(v3214B) }
+	// The legacy group prompt (no document yet) lists snapshot titles: one
+	// matching a forget request, or with no source line, is left out.
 	if err := stateTx(func(tx dbq) error {
 		if err := v3214EnsureSchema(tx); err != nil {
 			return err
@@ -1488,7 +1496,7 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(prompt, "喜欢猫") || !strings.Contains(prompt, "周日打球") {
+	if strings.Contains(prompt, "喜欢猫") || strings.Contains(prompt, "周六唱歌") || !strings.Contains(prompt, "周日打球") {
 		t.Fatalf("legacy group prompt:\n%s", prompt)
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
@@ -1498,11 +1506,16 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	if s := stored(); strings.Contains(s, "杭州") || !strings.Contains(s, "周日打球") || !strings.Contains(s, "主人设定") {
 		t.Fatalf("after opt-out: %s", s)
 	}
-	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+	// Forgetting removes only Alice's own lines, in any group: her snapshot
+	// in group A goes; Bob's snapshots in group B stay stored.
+	if _, err := v3214Forget(v3214Alice, v3214B, v3214ForgetTerms("我喜欢猫")); err != nil {
 		t.Fatal(err)
 	}
-	if s := stored(); strings.Contains(s, "喜欢猫") || !strings.Contains(s, "主人设定") {
-		t.Fatalf("after forget: %s", s)
+	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") {
+		t.Fatalf("own snapshot kept: %s", s)
+	}
+	if s := stored(); !strings.Contains(s, "爱丽丝喜欢猫") || !strings.Contains(s, "周六唱歌") || !strings.Contains(s, "主人设定") {
+		t.Fatalf("another member's snapshots deleted: %s", s)
 	}
 
 	// A legacy group rebuild overtaken by an opt-out stores nothing and
