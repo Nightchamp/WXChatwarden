@@ -1608,8 +1608,10 @@ func TestV3214SnapshotTitleSource(t *testing.T) {
 	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
 		t.Fatal(err)
 	}
-	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || strings.Contains(s, "a1") {
-		t.Fatalf("own long-title snapshot kept: %s", pystr.Head(s, 80))
+	// Her line goes; Bob's line stays and becomes the title, so none of her
+	// text is kept and nothing of his is lost.
+	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || strings.Contains(s, v3214Alice) || !strings.Contains(s, "好的") {
+		t.Fatalf("own long-title snapshot: %s", pystr.Head(s, 80))
 	}
 	// Opting out removes Alice's "好" but keeps Bob's snapshot and title.
 	if err := v3214SetOptout(v3214Alice, true); err != nil {
@@ -1625,5 +1627,76 @@ func TestV3214SnapshotTitleSource(t *testing.T) {
 	if _, hidden := st.EpisodeView(GroupMemory{Anchor: title, Messages: []GroupMemoryMessage{
 		{Sender: "dbwxid:" + v3214Bob, Text: "好"}}}); !hidden {
 		t.Fatal("title shown on a short line inside it")
+	}
+}
+
+// Sixth review: through the real snapshot writer, a scrub never deletes or
+// rewrites what another member said, even when two messages share their
+// first 160 characters, and a withdrawn title whose 160th character was a
+// space is not kept.
+func TestV3214SnapshotScrubKeepsOthers(t *testing.T) {
+	v3214Harness(t, true)
+	db, _ := stateRead()
+	snapshots := func(chat string) []GroupMemory {
+		var raw sql.NullString
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
+		return _v340_parse_memories(raw.String)
+	}
+	common := strings.Repeat("周", 160)
+	v3214Say(t, v3214B, v3214Alice, common+"就这么定了，周日爬山", 0)
+	bobTitle := common + "就这么定了，周六去银杏公园"
+	v3214Say(t, v3214B, v3214Bob, bobTitle, 0)
+	var bobSnap *GroupMemory
+	for _, m := range snapshots(v3214B) {
+		if m.Anchor == bobTitle {
+			m := m
+			bobSnap = &m
+		}
+	}
+	if bobSnap == nil {
+		t.Fatalf("no snapshot for Bob's title: %+v", snapshots(v3214B))
+	}
+	// Alice's request matches only the tail of Bob's title.
+	if _, err := v3214Forget(v3214Alice, v3214B, v3214ForgetTerms("我说的银杏公园")); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range snapshots(v3214B) {
+		if m.ID == bobSnap.ID {
+			found = true
+			if m.Anchor != bobTitle {
+				t.Fatalf("Bob's title changed: %q", m.Anchor)
+			}
+			hasBob := false
+			for _, x := range m.Messages {
+				hasBob = hasBob || _v317_sender_wxid(x.Sender) == v3214Bob
+			}
+			if !hasBob {
+				t.Fatalf("Bob's line lost: %+v", m.Messages)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Bob's snapshot deleted by Alice's request")
+	}
+
+	// A title of Carol's whose 160th character is a space: stored lines lose
+	// that space, yet her opting out still clears her text from the title.
+	const carol = "wxid_demo_carol"
+	v3214Say(t, v3214A, v3214Bob, "好", 0)
+	carolTitle := strings.Repeat("周", 159) + " 就这么定了，周六去西湖"
+	v3214Say(t, v3214A, carol, carolTitle, 0)
+	if err := v3214SetOptout(carol, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range snapshots(v3214A) {
+		if strings.Contains(m.Anchor, "西湖") {
+			t.Fatalf("withdrawn title kept: %q", pystr.Head(m.Anchor, 20))
+		}
+		for _, x := range m.Messages {
+			if _v317_sender_wxid(x.Sender) == carol {
+				t.Fatalf("withdrawn line kept: %+v", x)
+			}
+		}
 	}
 }

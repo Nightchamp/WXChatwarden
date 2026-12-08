@@ -1078,6 +1078,18 @@ func v340TitleLine(title, text string) bool {
 		(strings.HasPrefix(title, text) && pystr.Len(text) >= _V340_MESSAGE_MAX_CHARS)
 }
 
+// v340MaybeTitleLine is the loose test: the line could be where the title
+// came from (one starts with the other, ignoring a space the 160-character
+// cut may have left and parsing then dropped). Used only to decide caution:
+// to hide a title, or to stop keeping a withdrawn line's text in one.
+func v340MaybeTitleLine(title, text string) bool {
+	t := strings.TrimSpace(text)
+	if title == "" || t == "" {
+		return false
+	}
+	return strings.HasPrefix(title, t) || strings.HasPrefix(t, title)
+}
+
 // EpisodeView filters a stored v3.40 group snapshot before it is shown to a
 // model: lines whose sender opted out or asked to forget them are dropped.
 // Snapshots keep no time per line, so the snapshot's own time stands in.
@@ -1088,12 +1100,12 @@ func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 	var out []GroupMemoryMessage
 	titleHidden, titleFound := false, false
 	for _, x := range m.Messages {
-		isTitle := v340TitleLine(m.Anchor, x.Text)
-		titleFound = titleFound || isTitle
 		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, m.At) {
-			titleHidden = titleHidden || isTitle
+			// Any withdrawn line that could be the title's source hides it.
+			titleHidden = titleHidden || v340MaybeTitleLine(m.Anchor, x.Text)
 			continue
 		}
+		titleFound = titleFound || v340TitleLine(m.Anchor, x.Text)
 		out = append(out, x)
 	}
 	if m.Anchor != "" && !titleFound {
