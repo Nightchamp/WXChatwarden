@@ -210,6 +210,9 @@ default, so with the defaults both bots still behave the same.
   not record who wrote each title, and group items and documents cover
   what they were for. Snapshots stored before stay in the table unused;
   the owner's group settings, kept in the same table, work as before. A
+  snapshot title a v3.172 group document already copied stays there until
+  the document is rebuilt, and the Python bot, if switched back to on the
+  same database, still reads and writes snapshots. A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and

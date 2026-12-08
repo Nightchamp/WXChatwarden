@@ -179,38 +179,6 @@ func _v340_group_memory_candidate(content string) bool {
 	return (collective || strings.Contains(text, "一起")) && groupPlanRe.Has(text)
 }
 
-func _v340_item_from_messages(messages []GroupMemoryMessage, anchor string, timestamp float64) *GroupMemory {
-	var clean []GroupMemoryMessage
-	for _, m := range messages {
-		sender := pystr.Strip(m.Sender)
-		text := _v317_clean_text(m.Text, _V340_MESSAGE_MAX_CHARS)
-		if sender == "" || text == "" || _v317_is_sensitive_text(text) {
-			continue
-		}
-		clean = append(clean, GroupMemoryMessage{Sender: sender, Text: text})
-	}
-	if len(clean) == 0 {
-		return nil
-	}
-	if len(clean) > _V340_EPISODE_MESSAGES {
-		clean = clean[len(clean)-_V340_EPISODE_MESSAGES:]
-	}
-	list := make([]any, len(clean))
-	for i, m := range clean {
-		list[i] = pyjson.NewObject().Set("sender", m.Sender).Set("text", m.Text)
-	}
-	fp := pyjson.MustDumps(list, pyjson.Options{SortKeys: true})
-	if timestamp == 0 {
-		timestamp = pyrt.Now()
-	}
-	return &GroupMemory{
-		ID:       pyrt.Sha256hex(fp)[:16],
-		At:       timestamp,
-		Anchor:   pystr.Head(anchor, _V340_ANCHOR_MAX_CHARS),
-		Messages: clean,
-	}
-}
-
 // _v340_remember_group_in_conn kept an automatic snapshot (the latest lines)
 // when a group message read like a decision. v3.214: no longer kept. A
 // member's opt-out or forget request could not be applied to such snapshots

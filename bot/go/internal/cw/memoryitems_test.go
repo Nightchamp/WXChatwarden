@@ -1414,8 +1414,8 @@ func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
 }
 
 // Third deployment review: queued explicit text judged by its send time,
-// stored v3.40 snapshots scrubbed on opt-out and forget (titles included),
-// a legacy group rebuild voided by a request during its model call, and a
+// stored v3.40 snapshots never used (and left alone by withdrawals), a
+// legacy group rebuild voided by a request during its model call, and a
 // partial or unreadable privacy state failing closed.
 func TestV3214WithdrawalEdges(t *testing.T) {
 	stub := v3214Harness(t, true)
@@ -1504,7 +1504,19 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
 
 	// A partial privacy schema is an error, not "never used", and the raw
-	// notes then store nothing.
+	// notes then store nothing; the group memory block (a stored group
+	// document included) is left out even with the setting off.
+	if err := stateTx(func(tx dbq) error {
+		_, err := tx.Exec("INSERT OR REPLACE INTO v3172_memory_doc (scope, subject, doc, cursor_id, updated_at) VALUES ('group', ?, ?, 0, ?)",
+			v3214B, "## 群概况\n## 常聊话题\n- 周末常约打羽毛球\n## 群梗和黑话\n## 约定和近期大事", pyrt.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	if block := groupMemoryContext(v3214B, nil, "随便聊聊", true); !strings.Contains(block, "羽毛球") {
+		t.Fatalf("group document not shown with a readable state: %s", block)
+	}
 	if err := stateTx(func(tx dbq) error {
 		_, err := tx.Exec("DROP TABLE v3214_memory_suppress")
 		return err
@@ -1521,4 +1533,8 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	if v3214RawAllowed(db, v3214Alice, pyrt.Now(), "我在学吉他") {
 		t.Fatal("raw note allowed with an unreadable privacy state")
 	}
+	if block := groupMemoryContext(v3214B, nil, "随便聊聊", true); block != "" {
+		t.Fatalf("group memory shown with an unreadable privacy state: %s", block)
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
 }
