@@ -452,4 +452,3 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 	}
 	return nil
 }
-
