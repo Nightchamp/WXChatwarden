@@ -113,7 +113,7 @@ Requests without the field are unchanged.
 Text kinds: `formal`, `private`, `search`, `research`, `vision`. Structured
 kinds (JSON output): `classifier`, `owner_intent`, `proactive`,
 `history_metadata`, `personality`, `personality_random`, `welcome`,
-`history_summary`, `settings_intent`, `voice_transcript`.
+`history_summary`, `memory_extract`, `settings_intent`, `voice_transcript`.
 
 `gateway/server.py` implements this against any OpenAI-compatible
 chat-completions API, keeps short rotating sessions, and retries a malformed

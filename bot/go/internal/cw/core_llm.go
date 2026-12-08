@@ -201,6 +201,8 @@ func freezeLLMContext(cfg pyrt.GroupCfg, triggerSender, currentText string, hist
 	}
 	if strings.HasPrefix(chat, "private:") {
 		parts = append([]string{_v3194_private_memory(chat, text)}, parts...)
+	} else if historyContext == "" {
+		parts = append(parts, v3214GroupRecallBlock(chat, cfg, triggerSender, text))
 	}
 	memory := joinNonEmpty("\n\n", parts...)
 	recent := ""

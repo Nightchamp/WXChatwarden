@@ -166,6 +166,40 @@ default, so with the defaults both bots still behave the same.
   that a Vision reply sets, keyed by the image's sender and holding the
   text as sent. The table is created on the first recorded row, so with
   the setting off the state database is unchanged.
+- **Memory items** (`CW_V3214_MEMORY_ITEMS=1`, `memoryitems*.go`). The
+  v3.172 rebuild job no longer rewrites a member or group document as a
+  whole. It sends the subject's active items and its new messages, each
+  numbered, to the gateway's `memory_extract` task, which answers with one
+  operation per line: add, reinforce or supersede, each citing the message
+  it rests on. The code checks every citation (it must exist; a relation
+  comes from, and is only reinforced or replaced from, its own group; a
+  shared item stays shared; most kinds must share words with the cited
+  message; group decisions, plans and jokes must cite two different
+  members), drops anything about authority or verification, applies the
+  sensitive-text filter, duplicates and the member's forget list, then
+  writes the items, the journal and the re-rendered document in one
+  transaction with the cursor. A failed call, an unusable answer, or one
+  whose every operation cites nothing real changes nothing. The first run
+  turns an existing document into legacy items. Plans get an end date only
+  from time words in the cited messages, each read relative to when it was
+  sent; events stay recent for 30 days. The reply to "更新我的画像" is
+  rendered by code from the current group's view. Items fade
+  by age only when a subject is over its cap, and archived or expired items
+  stay searchable. Prompt blocks are rendered from the live items, so an
+  expired plan drops out at once. In a group, a message with a recall cue
+  also gets matching older history lines and old items of that group. Any
+  member can, with a structured @ in a plain, non-quoting message from a
+  database-proven sender, forget items about themself ("忘掉我…"; shared
+  items and this group's relations only, with the journal text and kept
+  document versions cleared), stop being remembered ("别记我") or undo
+  that ("可以记我了", which resumes after the newest stored message and
+  skips anything sent before it, even if backfilled later); the replies
+  never repeat the forgotten text, and owner-pinned facts stay. "记住我…"
+  also needs a database-proven sender when the setting is on. Opt-outs
+  and forget terms keep applying to the raw v3.17 notes even after the
+  setting is turned off again, and for two minutes after "可以记我了"
+  nothing new is learned (a queue may still hold an opted-out message). The tables are created on first use, so with
+  the setting off the state database is unchanged.
 
 ## Module map
 

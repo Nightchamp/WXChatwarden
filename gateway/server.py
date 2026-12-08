@@ -117,6 +117,7 @@ SCHEMAS = {
     }),
     "welcome": _obj({"text": _text(240, 1)}),
     "history_summary": _obj({"summary": _text(60000, 1)}),
+    "memory_extract": _obj({"items": _text(12000), "summary": _text(300)}),
     "settings_intent": _obj({
         "commands": _text(3000),
         "reply": _text(600, 1),
@@ -152,6 +153,7 @@ PROFILES = {
     "welcome": Profile(STRUCTURED_PROMPT, 30, schema=SCHEMAS["welcome"]),
     "history_summary": Profile(STRUCTURED_PROMPT, 90, schema=SCHEMAS["history_summary"]),
     "settings_intent": Profile(STRUCTURED_PROMPT, 45, schema=SCHEMAS["settings_intent"]),
+    "memory_extract": Profile(STRUCTURED_PROMPT, 90, schema=SCHEMAS["memory_extract"]),
     "voice_transcript": Profile(AUDIO_PROMPT, 60, tier="audio", schema=SCHEMAS["voice_transcript"]),
 }
 

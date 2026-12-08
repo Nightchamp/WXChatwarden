@@ -183,7 +183,14 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 	}
 	var lines []string
 	active := pyrt.Set{}
+	since := v3214OptinSince(wxid) // v3.214, whatever the setting
 	for _, r := range rows {
+		if since > 0 && r.Created < since {
+			continue // said before the member opted back in
+		}
+		if v3214Forgotten(wxid, r.Content) {
+			continue // something the member asked the bot to forget
+		}
 		if v := mdLine(r.Content); v != "" {
 			lines = append(lines, "["+reverse[r.Chat]+" "+mdStamp(r.Created)+"] "+v)
 			active[r.Chat] = true
@@ -311,6 +318,10 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 			first = false
 		}
 		if _v317_sender_wxid(sender.String) == "" {
+			continue
+		}
+		// v3.214, whatever the setting: a line its sender asked to forget.
+		if v3214Forgotten(_v317_sender_wxid(sender.String), content.String) {
 			continue
 		}
 		if v := mdLine(content.String); v != "" {

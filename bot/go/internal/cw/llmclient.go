@@ -44,7 +44,7 @@ var AUX_TIMEOUTS = map[string]int{
 	"classifier": 14, "owner_intent": 26,
 	"history_metadata": 30, "personality": 75,
 	"personality_random": 75, "welcome": 55, "proactive": 90, "history_summary": 140,
-	"voice_transcript": 65, "settings_intent": 60,
+	"voice_transcript": 65, "settings_intent": 60, "memory_extract": 140,
 }
 
 var AUX_KEYS = map[string][]string{
@@ -58,6 +58,7 @@ var AUX_KEYS = map[string][]string{
 	"history_summary":    {"summary"},
 	"voice_transcript":   {"speech_detected", "transcript"},
 	"settings_intent":    {"commands", "reply"},
+	"memory_extract":     {"items", "summary"},
 }
 
 var (
@@ -255,6 +256,11 @@ func validateAuxiliary(kind string, raw any) bool {
 	}
 	bad := func(v string) bool {
 		return strings.Contains(strings.ToLower(v), "<think>") || strings.Contains(v, GATEWAY_DIR)
+	}
+	if kind == "memory_extract" {
+		// v3.214: both fields may be empty (nothing new to remember).
+		return pystr.Len(values["items"]) <= 12000 && pystr.Len(values["summary"]) <= 300 &&
+			!bad(values["items"]) && !bad(values["summary"])
 	}
 	if kind == "settings_intent" {
 		if !(pystr.Len(values["commands"]) <= 3000 && pystr.Strip(values["reply"]) != "" && pystr.Len(values["reply"]) <= 600) {

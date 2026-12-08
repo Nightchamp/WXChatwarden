@@ -139,6 +139,9 @@ func (w *GroupWorker) textCommands(t *textTurn) (bool, error) {
 	if handled, err := w.v3109HandlePersonalityCommand(t.ev, t.explicit, t.intentText); handled || err != nil {
 		return true, err
 	}
+	if handled, err := w.v3214HandleMemoryCommand(t.ev, t.explicit, t.mediaText); handled || err != nil {
+		return true, err
+	}
 	if handled, err := w.v3172HandleProfileRequest(t.ev, t.explicit, t.mediaText); handled || err != nil {
 		return true, err
 	}
