@@ -199,7 +199,7 @@ var v3214GroundKinds = pyrt.StrSet("identity", "preference", "style", "relation"
 
 // v3214Apply validates and applies parsed operations inside tx. It returns
 // counts for the log.
-type v3214Counts struct{ New, Reinforced, Superseded, Dropped, Invalid, Archived, Expired int }
+type v3214Counts struct{ New, Reinforced, Superseded, Dropped, Invalid, Archived, Expired, Forgotten int }
 
 // v3214AuthorityRe: memory never records who may command the bot or who is
 // verified; those come only from the exact owner configuration.
@@ -486,6 +486,7 @@ func (r *v3214Run) apply(q dbq, ops []v3214Op) (v3214Counts, error) {
 					if _, err := q.Exec("UPDATE v3214_memory_journal SET detail='' WHERE scope='group' AND item_id=?", target.ID); err != nil {
 						return err
 					}
+					c.Forgotten++
 					return v3214Journal(q, r.scope, r.subject, target.ID, "forget", "member_request", "")
 				}
 				senders = append(senders, w)
@@ -1018,7 +1019,15 @@ func v3214RebuildGroup(chatName string, explicit bool, reason string) (string, e
 			return err
 		}
 		doc = v3214RenderGroup(items, run.now)
-		return mdStoreSuccessTx(tx, "group", chat, doc, maxID, run.now)
+		if err := mdStoreSuccessTx(tx, "group", chat, doc, maxID, run.now); err != nil {
+			return err
+		}
+		if c.Forgotten > 0 {
+			// The kept earlier versions still hold the forgotten item.
+			_, err := tx.Exec("UPDATE v3172_memory_doc SET history_json='[]' WHERE scope='group' AND subject=?", chat)
+			return err
+		}
+		return nil
 	})
 	mdDocLock.Unlock()
 	if err != nil {

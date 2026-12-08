@@ -1191,6 +1191,12 @@ func TestV3214EighthReviewFixes(t *testing.T) {
 	if n := len(v3214Items(t, "group", v3214A)); n != 0 {
 		t.Fatalf("reinforcement kept a fact Alice asked to forget: %d", n)
 	}
+	db, _ := stateRead()
+	var hist, doc string
+	db.QueryRow("SELECT history_json, doc FROM v3172_memory_doc WHERE scope='group' AND subject=?", v3214A).Scan(&hist, &doc)
+	if strings.Contains(hist, "猫咖") || strings.Contains(doc, "猫咖") {
+		t.Fatalf("forgotten fact kept in the group document: doc=%s history=%s", doc, hist)
+	}
 
 	// With the setting off, the legacy group prompt skips her forgotten line.
 	v3214Backfill(t, v3214A, v3214Alice, "我爱去猫咖", pyrt.Now())
