@@ -305,10 +305,6 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 	if v3214Enabled() {
 		return v3214RebuildMember(wxid, currentChat, extraText, wantSummary, explicit, reason)
 	}
-	// A v3.214 opt-out also holds with the setting off.
-	if v3214OptedOutRead(_v317_sender_wxid("dbwxid:" + wxid)) {
-		return "", "", mdErr("opted_out")
-	}
 	if reason == "" {
 		reason = "scheduled"
 	}
@@ -319,6 +315,16 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 	started := pyrt.Monotonic()
 	lock := mdSubjectLock("member", wxid)
 	lock.Lock()
+	// A v3.214 opt-out also holds with the setting off. Checked under the
+	// subject lock, which opting out also takes and which this rebuild keeps
+	// through the model call, so an opt-out cannot slip in between.
+	if priv, err := v3214Privacy(nil); err != nil || priv.OptedOut(wxid) {
+		lock.Unlock()
+		if err != nil {
+			return "", "", err
+		}
+		return "", "", mdErr("opted_out")
+	}
 	// Released early below, and by the defer if anything panics.
 	locked := true
 	unlock := func() {

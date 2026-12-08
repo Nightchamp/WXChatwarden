@@ -183,13 +183,18 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 	}
 	var lines []string
 	active := pyrt.Set{}
-	since := v3214OptinSince(wxid) // v3.214, whatever the setting
+	// v3.214, whatever the setting: nothing said before opting back in or
+	// asked to be forgotten reaches the model, explicit text included.
+	priv, err := v3214Privacy(nil)
+	if err != nil {
+		return nil, err
+	}
+	if extraText != "" && priv.Hidden(wxid, extraText, pyrt.Now()) {
+		extraText = ""
+	}
 	for _, r := range rows {
-		if since > 0 && r.Created < since {
-			continue // said before the member opted back in
-		}
-		if v3214Forgotten(wxid, r.Content) {
-			continue // something the member asked the bot to forget
+		if priv.Hidden(wxid, r.Content, r.Created) {
+			continue
 		}
 		if v := mdLine(r.Content); v != "" {
 			lines = append(lines, "["+reverse[r.Chat]+" "+mdStamp(r.Created)+"] "+v)
@@ -297,6 +302,10 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 	if err != nil {
 		return "", 0, 0, err
 	}
+	priv, err := v3214Privacy(db) // before the result set holds a connection
+	if err != nil {
+		return "", 0, 0, err
+	}
 	rows, err := db.Query("SELECT id, sender_id, content, created_at FROM group_messages WHERE chat=? AND id>? ORDER BY id",
 		chatName, entry.CursorID)
 	if err != nil {
@@ -322,7 +331,7 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 		}
 		// v3.214, whatever the setting: a line whose sender opted out or
 		// asked to forget it.
-		if v3214Hidden(_v317_sender_wxid(sender.String), content.String, created.Float64) {
+		if priv.Hidden(_v317_sender_wxid(sender.String), content.String, created.Float64) {
 			continue
 		}
 		if v := mdLine(content.String); v != "" {
@@ -368,6 +377,9 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 		}
 		var ls []string
 		for _, m := range episodes {
+			if _, hidden := priv.EpisodeView(m); hidden {
+				continue // the title is a withdrawn line
+			}
 			if a := mdLine(m.Anchor); a != "" {
 				ls = append(ls, "- ["+localStamp(m.At, "01-02")+"] "+a)
 			}

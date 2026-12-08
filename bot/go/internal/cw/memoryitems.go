@@ -228,6 +228,23 @@ func v3214TablesExist(q dbq) bool {
 	return q.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name='v3214_memory_items'").Scan(&name) == nil
 }
 
+// v3214TablesExistErr is v3214TablesExist that tells a missing table (never
+// used: false, nil) from a failed read (an error).
+func v3214TablesExistErr(q dbq) (bool, error) {
+	v3214SchemaMu.Lock()
+	ready := v3214SchemaReady == DB_FILE
+	v3214SchemaMu.Unlock()
+	if ready {
+		return true, nil
+	}
+	var name sql.NullString
+	err := q.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name='v3214_memory_optout'").Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // --------------------------------------------------------------------- text
 
 // v3214Norm is the dedupe key: lower case, letters and digits only.
@@ -575,7 +592,11 @@ func v3214LoadState(q dbq) (*v3214State, bool) {
 	gen, db := v3214StateGen, DB_FILE
 	v3214StateMu.Unlock()
 	st := &v3214State{since: map[string]float64{}, suppress: map[string][][]string{}}
-	if v3214TablesExist(q) {
+	exists, err := v3214TablesExistErr(q)
+	if err != nil {
+		return nil, false // not cached; the caller decides
+	}
+	if exists {
 		rows, err := q.Query("SELECT wxid, since FROM v3214_memory_optout")
 		if err != nil {
 			return nil, false // not cached; the caller fails open for this call
@@ -633,17 +654,16 @@ func v3214OptedOut(q dbq, wxid string) bool {
 
 // v3214RawAllowed reports whether a member's message may enter the raw v3.17
 // notes: not while opted out, not if it was sent before the member opted back
-// in (a late backfill), and not if it repeats something they asked to forget.
-func v3214RawAllowed(q dbq, wxid, text string, sent float64) bool {
+// in (a late backfill), and not if it repeats something they asked to forget,
+// in the original message or the cleaned text. An unreadable state allows
+// nothing.
+func v3214RawAllowed(q dbq, wxid string, sent float64, texts ...string) bool {
 	st, ok := v3214LoadState(q)
 	if !ok {
-		return true
-	}
-	if since, has := st.since[wxid]; has && (since == 0 || sent < since) {
 		return false
 	}
-	for _, terms := range st.suppress[wxid] {
-		if v3214Hits(terms, text) >= v3214Need(terms) {
+	for _, text := range texts {
+		if st.Hidden(wxid, text, sent) {
 			return false
 		}
 	}
@@ -973,17 +993,54 @@ func v3214DocInTx(tx dbq, scope, subject string) (*MemoryDoc, error) {
 	return d, err
 }
 
-// v3214Forgotten reports whether text matches what a member asked to forget,
-// whatever the setting (a database without the tables has no terms).
-func v3214Forgotten(wxid, text string) bool {
-	db, err := stateRead()
-	if err != nil {
-		return false
+// v3214Privacy loads the opt-out and forget state once, whatever the setting
+// (a database that never had the feature has an empty state). Loading may
+// need its own query, so a caller loads it before opening a result set and
+// then checks each row in memory: a lookup per row while the set holds a
+// pooled connection could wait on the pool forever. An unreadable state is
+// an error, and callers then keep the lines out (fail closed).
+func v3214Privacy(q dbq) (*v3214State, error) {
+	if q == nil {
+		db, err := stateRead()
+		if err != nil {
+			return nil, err
+		}
+		q = db
 	}
-	st, ok := v3214LoadState(db)
+	st, ok := v3214LoadState(q)
 	if !ok {
-		return false
+		return nil, mdErr("privacy_state")
 	}
+	return st, nil
+}
+
+// OptedOut reports whether the member has opted out (and not back in).
+func (st *v3214State) OptedOut(wxid string) bool {
+	since, has := st.since[wxid]
+	return has && since == 0
+}
+
+// EpisodeView filters a stored v3.40 group snapshot before it is shown to a
+// model: lines whose sender opted out or asked to forget them are dropped.
+// Snapshots keep no time per line, so the snapshot's own time stands in.
+// The second result reports that the snapshot's title is one of those lines.
+func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
+	var out []GroupMemoryMessage
+	titleHidden := false
+	for _, x := range m.Messages {
+		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, m.At) {
+			if m.Anchor != "" && x.Text != "" && (strings.Contains(x.Text, m.Anchor) || strings.Contains(m.Anchor, x.Text)) {
+				titleHidden = true
+			}
+			continue
+		}
+		out = append(out, x)
+	}
+	return out, titleHidden
+}
+
+// Forgotten reports whether text matches what the member asked to forget.
+func (st *v3214State) Forgotten(wxid, text string) bool {
 	for _, terms := range st.suppress[wxid] {
 		if v3214Hits(terms, text) >= v3214Need(terms) {
 			return true
@@ -992,28 +1049,16 @@ func v3214Forgotten(wxid, text string) bool {
 	return false
 }
 
-// v3214Hidden reports whether one group line must stay out of memory input
-// and recall, whatever the setting: its sender opted out, said it before
-// opting back in, or asked to forget it.
-func v3214Hidden(wxid, text string, created float64) bool {
+// Hidden reports whether one line must stay out of memory input, recall and
+// stored group snapshots: its sender opted out, sent it before opting back
+// in (or within the grace window after), or asked to forget it. Callers pass
+// the full original text, not a shortened copy.
+func (st *v3214State) Hidden(wxid, text string, sent float64) bool {
 	if wxid == "" {
 		return false
 	}
-	db, err := stateRead()
-	if err != nil {
-		return false
-	}
-	st, ok := v3214LoadState(db)
-	if !ok {
-		return false
-	}
-	if since, has := st.since[wxid]; has && (since == 0 || created < since) {
+	if since, has := st.since[wxid]; has && (since == 0 || sent < since) {
 		return true
 	}
-	for _, terms := range st.suppress[wxid] {
-		if v3214Hits(terms, text) >= v3214Need(terms) {
-			return true
-		}
-	}
-	return false
+	return st.Forgotten(wxid, text)
 }
