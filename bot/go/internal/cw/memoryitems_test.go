@@ -1193,7 +1193,9 @@ func TestV3214EighthReviewFixes(t *testing.T) {
 	}
 	db, _ := stateRead()
 	var hist, doc string
-	db.QueryRow("SELECT history_json, doc FROM v3172_memory_doc WHERE scope='group' AND subject=?", v3214A).Scan(&hist, &doc)
+	if err := db.QueryRow("SELECT history_json, doc FROM v3172_memory_doc WHERE scope='group' AND subject=?", v3214A).Scan(&hist, &doc); err != nil {
+		t.Fatalf("group document row: %v", err)
+	}
 	if strings.Contains(hist, "猫咖") || strings.Contains(doc, "猫咖") {
 		t.Fatalf("forgotten fact kept in the group document: doc=%s history=%s", doc, hist)
 	}
