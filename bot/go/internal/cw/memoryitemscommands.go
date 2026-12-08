@@ -462,11 +462,12 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 // v3214ScrubSnapshots removes a member's withdrawn lines from the stored
 // v3.40 group snapshots: all their lines on opting out (terms nil), or the
 // lines matching a forget request. Only the member's own lines are touched,
-// in any group: a snapshot whose title was one of them, or that is left
-// empty, goes entirely. A title written by someone else stays stored even if
-// it matches the request (it is hidden when shown, see EpisodeView), so one
-// member's request never deletes what others said. Owner-set group settings
-// are kept.
+// in any group, and what others said is never deleted: a snapshot goes only
+// when no line is left; a title that one of the removed lines could have
+// produced is replaced by the first remaining line unless a remaining line is
+// clearly its source. A title that merely matches the request stays stored
+// (it is hidden when shown, see EpisodeView). Owner-set group settings are
+// kept.
 func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 	rows, err := tx.Query("SELECT chat, memories_json FROM v340_group_memory")
 	if err != nil {
@@ -495,25 +496,36 @@ func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 				kept = append(kept, m)
 				continue
 			}
-			drop := false
+			retitle := false
 			var msgs []GroupMemoryMessage
 			for _, x := range m.Messages {
-				// The member's title line is matched on the full title too, which
-				// is kept longer than the line.
-				isTitle := v340TitleLine(m.Anchor, x.Text)
+				// The member's line that could be the title's source is matched
+				// on the full title too, which is kept longer than the line.
+				maybeTitle := v340MaybeTitleLine(m.Anchor, x.Text)
 				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need ||
-					(isTitle && v3214Hits(terms, m.Anchor) >= need)) {
+					(maybeTitle && v3214Hits(terms, m.Anchor) >= need)) {
 					changed = true
-					if isTitle {
-						drop = true
-					}
+					retitle = retitle || maybeTitle
 					continue
 				}
 				msgs = append(msgs, x)
 			}
-			if drop || len(msgs) == 0 {
+			if len(msgs) == 0 {
 				changed = true
 				continue
+			}
+			// Never delete what others said. If the removed line could have
+			// been the title's source, keep the title only when a remaining
+			// line is clearly its source (then it is that member's);
+			// otherwise retitle the snapshot with its first remaining line.
+			if retitle {
+				own := false
+				for _, x := range msgs {
+					own = own || v340TitleLine(m.Anchor, x.Text)
+				}
+				if !own {
+					m.Anchor = pystr.Head(msgs[0].Text, _V340_ANCHOR_MAX_CHARS)
+				}
 			}
 			m.Messages = msgs
 			kept = append(kept, m)

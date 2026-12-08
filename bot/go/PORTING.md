@@ -206,10 +206,13 @@ default, so with the defaults both bots still behave the same.
   group snapshots (written and shown, titles included) skip them too, with
   the setting on or off. Opting out also deletes group items resting on
   the member's lines; opting out or forgetting also removes the member's
-  own withdrawn lines from stored v3.40 snapshots in every group, never
-  what others said (owner-set group settings stay). A snapshot title is
-  shown only when one of its lines is its source and that line may be
-  shown, and never when it matches a forget request. A
+  own withdrawn lines from stored v3.40 snapshots in every group and never
+  deletes what others said: a snapshot goes only when no line is left, and
+  a title one of the removed lines could have produced is replaced by the
+  first remaining line unless a remaining line is clearly its source
+  (owner-set group settings stay). A snapshot title is shown only when one
+  of its lines is clearly its source and no withdrawn line could be, and
+  never when it matches a forget request. A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and
