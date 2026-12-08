@@ -296,10 +296,6 @@ var _V317_SENSITIVE_MARKERS = []string{
 	`焦虑症`,
 }
 
-var _V340_MEMORY_MAX = 20
-
-var _V340_INJECT_MAX = 3
-
 var _V340_EPISODE_MESSAGES = 3
 
 var _V340_MESSAGE_MAX_CHARS = 160
