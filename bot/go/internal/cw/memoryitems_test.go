@@ -24,6 +24,7 @@ const (
 type v3214Stub struct {
 	prompts []string
 	replies []v3214Extracted
+	during  func() // runs once inside the next model call (after the prompt is built)
 }
 
 func v3214Harness(t *testing.T, enabled bool) *v3214Stub {
@@ -54,6 +55,10 @@ func v3214Harness(t *testing.T, enabled bool) *v3214Stub {
 	oldCall := v3214CallModel
 	v3214CallModel = func(prompt string, explicit bool) (v3214Extracted, error) {
 		stub.prompts = append(stub.prompts, prompt)
+		if f := stub.during; f != nil {
+			stub.during = nil
+			f()
+		}
 		if len(stub.replies) == 0 {
 			t.Fatalf("unexpected model call:\n%s", prompt)
 		}
@@ -848,12 +853,16 @@ func TestV3214ThirdReviewFixes(t *testing.T) {
 	if strings.Contains(strings.Join(append(mem.Recent, mem.Facts...), "|"), "猫") {
 		t.Fatalf("forgotten fact back in raw notes: %+v", mem)
 	}
+	// Both new lines repeat the forgotten fact, so neither reaches the model.
 	stub.replies = []v3214Extracted{{Items: "新增|偏好|#2|爱爬山"}}
 	if _, _, err := memoryDocRebuildMember(v3214Alice, "", "", false, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	items := v3214Items(t, "member", v3214Alice, "active")
-	if len(items) != 1 || items[0].Text != "爱爬山" || items[0].Quote != "" {
+	if len(stub.replies) != 1 || len(stub.prompts) != 1 {
+		t.Fatalf("model called with forgotten lines: %d prompts", len(stub.prompts))
+	}
+	stub.replies = nil
+	if items := v3214Items(t, "member", v3214Alice, "active"); len(items) != 0 {
 		t.Fatalf("items = %+v", items)
 	}
 
@@ -934,18 +943,22 @@ func TestV3214FourthReviewFixes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A group item resting on a member's line drops what they asked to forget.
+	// A group item resting on a member's line drops what they asked to
+	// forget while the model was running.
+	v3214PassGrace(t, v3214Bob)
 	v3214Say(t, v3214A, v3214Alice, "我喜欢猫", 0)
 	stub.replies = []v3214Extracted{{Items: "新增|偏好|#1|喜欢猫"}}
 	if _, _, err := memoryDocRebuildMember(v3214Alice, "", "", false, false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
-		t.Fatal(err)
-	}
 	v3214Say(t, v3214A, v3214Alice, "我喜欢猫，周五一起爬山", 0)
 	v3214Say(t, v3214A, v3214Bob, "好，周五爬山", 0)
-	stub.replies = []v3214Extracted{{Items: "新增|约定|#3,#4|周五一起爬山\n新增|梗|#3,#4|爱丽丝喜欢猫"}}
+	stub.during = func() {
+		if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub.replies = []v3214Extracted{{Items: "新增|约定|#3,#4|周五一起爬山\n新增|梗|#2,#3|爱丽丝喜欢猫"}}
 	if _, err := memoryDocRebuildGroup(v3214A, false, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -1177,12 +1190,14 @@ func TestV3214EighthReviewFixes(t *testing.T) {
 	}
 	id := v3214Items(t, "group", v3214A)[0].ID
 	v3214Say(t, v3214A, v3214Alice, "我又去猫咖了", 0)
-	// The forget commits while the model is "running" (before apply).
-	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我爱去猫咖")); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(v3214Items(t, "group", v3214A)); n != 1 {
-		t.Fatalf("forget touched an item not yet citing Alice: %d", n)
+	// The forget commits while the model is running (before apply).
+	stub.during = func() {
+		if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我爱去猫咖")); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(v3214Items(t, "group", v3214A)); n != 1 {
+			t.Fatalf("forget touched an item not yet citing Alice: %d", n)
+		}
 	}
 	stub.replies = []v3214Extracted{{Items: fmt.Sprintf("加强|@%d|#1", id)}}
 	if _, err := memoryDocRebuildGroup(v3214A, false, ""); err != nil {
@@ -1209,6 +1224,72 @@ func TestV3214EighthReviewFixes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(prompt, "我爱去猫咖") || !strings.Contains(prompt, "今天天气不错") {
+		t.Fatalf("legacy group prompt:\n%s", prompt)
+	}
+}
+
+// Deployment review: lines a member asked to forget, and every line of a
+// member who opted out, never reach the extraction model or group recall,
+// with the setting on or off.
+func TestV3214HiddenLinesStayOutOfInputs(t *testing.T) {
+	stub := v3214Harness(t, true)
+	const carol = "wxid_demo_carol"
+	v3214Say(t, v3214A, v3214Alice, "我喜欢猫", 0)
+	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+		t.Fatal(err)
+	}
+	if err := v3214SetOptout(carol, true); err != nil {
+		t.Fatal(err)
+	}
+	v3214Say(t, v3214A, carol, "我在深圳上班", 0)
+	v3214Say(t, v3214A, v3214Alice, "我周末去爬山", 0)
+	v3214Say(t, v3214A, v3214Bob, "我喜欢打球", 0)
+
+	stub.replies = []v3214Extracted{{}}
+	if _, _, err := memoryDocRebuildMember(v3214Alice, "", "", false, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := stub.prompts[0]; strings.Contains(p, "喜欢猫") || !strings.Contains(p, "爬山") {
+		t.Fatalf("member prompt:\n%s", p)
+	}
+	stub.replies = []v3214Extracted{{}}
+	if _, err := memoryDocRebuildGroup(v3214A, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p := stub.prompts[1]; strings.Contains(p, "喜欢猫") || strings.Contains(p, "深圳") ||
+		!strings.Contains(p, "爬山") || !strings.Contains(p, "打球") {
+		t.Fatalf("group prompt:\n%s", p)
+	}
+
+	for i := 0; i < CONTEXT_MESSAGES+2; i++ {
+		v3214Say(t, v3214A, v3214Bob, fmt.Sprintf("闲聊第%d句", i), 0)
+	}
+	for _, q := range []string{"上次谁说喜欢猫来着", "上次谁说在深圳上班来着"} {
+		if got := v3214GroupRecallBlock(v3214A, nil, "dbwxid:"+v3214Bob, q); strings.Contains(got, "我喜欢猫") || strings.Contains(got, "我在深圳上班") {
+			t.Fatalf("recall %q = %s", q, got)
+		}
+	}
+	if got := v3214GroupRecallBlock(v3214A, nil, "dbwxid:"+v3214Alice, "上次谁说喜欢打球来着"); !strings.Contains(got, "我喜欢打球") {
+		t.Fatalf("recall control = %s", got)
+	}
+
+	// The legacy group prompt skips the same lines with the setting off.
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	v3214Say(t, v3214A, carol, "我养了一只狗", 0)
+	v3214Say(t, v3214A, v3214Alice, "我还是喜欢猫", 0)
+	v3214Say(t, v3214A, v3214Bob, "周日去打球", 0)
+	if err := stateTx(func(tx dbq) error {
+		_, err := tx.Exec("UPDATE v3172_memory_doc SET cursor_id=0 WHERE scope='group'")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prompt, _, _, err := memoryDocBuildGroupPrompt(v3214A)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prompt, "深圳") || strings.Contains(prompt, "养了一只狗") || strings.Contains(prompt, "喜欢猫") ||
+		!strings.Contains(prompt, "周日去打球") {
 		t.Fatalf("legacy group prompt:\n%s", prompt)
 	}
 }

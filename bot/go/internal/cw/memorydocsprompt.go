@@ -320,8 +320,9 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 		if _v317_sender_wxid(sender.String) == "" {
 			continue
 		}
-		// v3.214, whatever the setting: a line its sender asked to forget.
-		if v3214Forgotten(_v317_sender_wxid(sender.String), content.String) {
+		// v3.214, whatever the setting: a line whose sender opted out or
+		// asked to forget it.
+		if v3214Hidden(_v317_sender_wxid(sender.String), content.String, created.Float64) {
 			continue
 		}
 		if v := mdLine(content.String); v != "" {

@@ -130,6 +130,9 @@ func v3214RecallMessages(db *sql.DB, chat string, cfg pyrt.GroupCfg, terms []str
 		if text == "" || text == current {
 			continue
 		}
+		if v3214Hidden(_v317_sender_wxid(sender.String), text, created.Float64) {
+			continue // opted out or asked to forget
+		}
 		cands = append(cands, cand{id, sender.String, text, created.Float64})
 		texts = append(texts, text)
 	}
