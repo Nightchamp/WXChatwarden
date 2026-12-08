@@ -201,9 +201,17 @@ default, so with the defaults both bots still behave the same.
   nothing new is learned (a queue may still hold an opted-out message).
   Lines a member asked to forget, and every line of a member who opted
   out or sent before opting back in, never reach the extraction model or
-  group recall; the v3.172 group rebuild skips them too, with the setting
-  on or off. The tables are created on first use, so with the setting off
-  the state database is unchanged.
+  group recall, explicit "记住…" text included; the v3.172 rebuilds and
+  the v3.40 group snapshots (written and shown) skip them too, with the
+  setting on or off. Opting out also deletes group items resting on the
+  member's lines, and a group rebuild re-reads the state when it commits,
+  dropping operations that cite a line withdrawn while the model ran. The
+  state is read once before a scan (never per row while a result set holds
+  a pooled connection), matching uses the whole message, and when it
+  cannot be read nothing is sent or stored. Explicit history lookups
+  ("昨天聊了什么"), the recent context window and image notes are chat
+  history, not memory, and are not filtered. The tables are created on
+  first use, so with the setting off the state database is unchanged.
 
 ## Module map
 

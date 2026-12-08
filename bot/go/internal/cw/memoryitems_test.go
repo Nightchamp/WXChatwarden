@@ -943,8 +943,9 @@ func TestV3214FourthReviewFixes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A group item resting on a member's line drops what they asked to
-	// forget while the model was running.
+	// A group op citing a line its sender asked to forget while the model
+	// was running is dropped at commit, even one that would otherwise pass
+	// (two senders, grounded); an op citing other lines is kept.
 	v3214PassGrace(t, v3214Bob)
 	v3214Say(t, v3214A, v3214Alice, "我喜欢猫", 0)
 	stub.replies = []v3214Extracted{{Items: "新增|偏好|#1|喜欢猫"}}
@@ -953,17 +954,19 @@ func TestV3214FourthReviewFixes(t *testing.T) {
 	}
 	v3214Say(t, v3214A, v3214Alice, "我喜欢猫，周五一起爬山", 0)
 	v3214Say(t, v3214A, v3214Bob, "好，周五爬山", 0)
+	v3214Say(t, v3214A, "wxid_demo_carol", "我也去，周五爬山", 0)
 	stub.during = func() {
 		if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	stub.replies = []v3214Extracted{{Items: "新增|约定|#3,#4|周五一起爬山\n新增|梗|#2,#3|爱丽丝喜欢猫"}}
+	stub.replies = []v3214Extracted{{Items: "新增|梗|#3,#4|爱丽丝喜欢猫\n新增|约定|#3,#4|周五一起爬山\n新增|约定|#4,#5|周五一起爬山"}}
 	if _, err := memoryDocRebuildGroup(v3214A, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	items := v3214Items(t, "group", v3214A)
-	if len(items) != 1 || items[0].Text != "周五一起爬山" || items[0].Quote != "" {
+	if len(items) != 1 || items[0].Text != "周五一起爬山" || items[0].Quote != "好，周五爬山" ||
+		strings.Contains(items[0].Senders, v3214Alice) {
 		for _, l := range stub.prompts {
 			t.Log(l)
 		}
@@ -1291,5 +1294,125 @@ func TestV3214HiddenLinesStayOutOfInputs(t *testing.T) {
 	if strings.Contains(prompt, "深圳") || strings.Contains(prompt, "养了一只狗") || strings.Contains(prompt, "喜欢猫") ||
 		!strings.Contains(prompt, "周日去打球") {
 		t.Fatalf("legacy group prompt:\n%s", prompt)
+	}
+}
+
+// Second deployment review: withdrawn lines also stay out of the explicit
+// "记住…" text, stored group items, a group rebuild that an opt-out
+// overtakes, the v3.40 group snapshots, and recall of long messages.
+func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
+	stub := v3214Harness(t, true)
+	const carol, dave = "wxid_demo_carol", "wxid_demo_dave"
+	v3214Say(t, v3214A, v3214Alice, "我喜欢猫", 0)
+	stub.replies = []v3214Extracted{{Items: "新增|偏好|#1|喜欢猫"}}
+	if _, _, err := memoryDocRebuildMember(v3214Alice, "", "", false, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+		t.Fatal(err)
+	}
+	// Explicit text repeating a forgotten fact, or sent in the grace window
+	// after opting back in, is never sent (nothing else is new: no call).
+	calls := len(stub.prompts)
+	if _, _, err := memoryDocRebuildMember(v3214Alice, v3214A, "记住我喜欢猫", false, true, "explicit"); err == nil &&
+		len(stub.prompts) != calls {
+		t.Fatalf("forgotten explicit text sent:\n%s", stub.prompts[len(stub.prompts)-1])
+	}
+	if err := v3214SetOptout(v3214Bob, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := v3214SetOptout(v3214Bob, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := memoryDocRebuildMember(v3214Bob, v3214A, "记住我在学吉他", false, true, "explicit"); err == nil &&
+		len(stub.prompts) != calls {
+		t.Fatalf("grace-window explicit text sent:\n%s", stub.prompts[len(stub.prompts)-1])
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	if mp, err := memoryDocBuildMemberPrompt(v3214Alice, v3214A, "记住我喜欢猫", false); err != nil || strings.Contains(mp.Prompt, "喜欢猫") {
+		t.Fatalf("legacy explicit text: err=%v", err)
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
+	v3214PassGrace(t, v3214Bob)
+
+	// Opting out removes group items resting on the member's lines, and the
+	// group document they appear in.
+	v3214Say(t, v3214B, v3214Bob, "以后每周五都去爬山", 0)
+	v3214Say(t, v3214B, carol, "好，每周五爬山", 0)
+	stub.replies = []v3214Extracted{{Items: "新增|决定|#1,#2|每周五一起爬山"}}
+	if _, err := memoryDocRebuildGroup(v3214B, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := v3214Texts(v3214Items(t, "group", v3214B)); got != "每周五一起爬山" {
+		t.Fatalf("group items = %s", got)
+	}
+	if err := v3214SetOptout(carol, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(v3214Items(t, "group", v3214B)); n != 0 {
+		t.Fatalf("group item kept after a cited member opted out: %d", n)
+	}
+	if entry, _ := memoryDocGet("group", v3214B); entry != nil && strings.Contains(entry.Doc, "爬山") {
+		t.Fatalf("group document kept it: %s", entry.Doc)
+	}
+
+	// An opt-out that commits while the group model runs drops ops citing
+	// that member's lines.
+	v3214Say(t, v3214B, v3214Bob, "周六一起去看电影吧", 0)
+	v3214Say(t, v3214B, dave, "好，周六看电影", 0)
+	stub.during = func() {
+		if err := v3214SetOptout(dave, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub.replies = []v3214Extracted{{Items: "新增|约定|#1,#2|周六一起看电影"}}
+	if _, err := memoryDocRebuildGroup(v3214B, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(v3214Items(t, "group", v3214B)); n != 0 {
+		t.Fatalf("op citing an opted-out member applied: %d", n)
+	}
+
+	// v3.40 snapshots: none triggered by an opted-out member, none holding
+	// their lines, and an old snapshot holding one shows without it.
+	db, _ := stateRead()
+	snapshots := func() string {
+		var raw sql.NullString
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", v3214B).Scan(&raw)
+		return raw.String
+	}
+	v3214Say(t, v3214B, carol, "以后就这么定了，周日打球", 0)
+	if strings.Contains(snapshots(), "周日打球") {
+		t.Fatalf("snapshot of an opted-out member: %s", snapshots())
+	}
+	v3214Say(t, v3214B, carol, "我住在杭州西湖边", 0)
+	v3214Say(t, v3214B, v3214Bob, "那就定了，下周一起聚餐", 0)
+	if s := snapshots(); !strings.Contains(s, "下周一起聚餐") || strings.Contains(s, "杭州") {
+		t.Fatalf("snapshot = %s", s)
+	}
+	old := GroupMemory{ID: "demo", At: pyrt.Now(), Anchor: "就这么定了，周日打球", Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + carol, Text: "就这么定了，周日打球"}, {Sender: "dbwxid:" + v3214Bob, Text: "周日见"}}}
+	if err := stateTx(func(tx dbq) error {
+		_, err := tx.Exec("UPDATE v340_group_memory SET memories_json=? WHERE chat=?", dumpsMemories([]GroupMemory{old}), v3214B)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if block := groupMemoryContext(v3214B, nil, "随便聊聊", true); strings.Contains(block, "周日打球") || !strings.Contains(block, "周日见") {
+		t.Fatalf("snapshot block = %s", block)
+	}
+	msgs, titleHidden := (&v3214State{since: map[string]float64{carol: 0}}).EpisodeView(old)
+	if len(msgs) != 1 || !titleHidden {
+		t.Fatalf("episode view = %+v %v", msgs, titleHidden)
+	}
+
+	// Recall decides on the whole message, not the shortened line.
+	long := "周末去露营" + strings.Repeat("，然后", 45) + "，我喜欢猫"
+	v3214Say(t, v3214A, v3214Alice, long, 0)
+	for i := 0; i < CONTEXT_MESSAGES+2; i++ {
+		v3214Say(t, v3214A, v3214Bob, fmt.Sprintf("闲聊第%d句", i), 0)
+	}
+	if got := v3214GroupRecallBlock(v3214A, nil, "dbwxid:"+v3214Bob, "上次说周末露营的是谁来着"); strings.Contains(got, "露营") {
+		t.Fatalf("recall = %s", got)
 	}
 }

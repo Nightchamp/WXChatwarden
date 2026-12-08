@@ -102,6 +102,10 @@ func v3214GroupRecallBlock(chat string, cfg pyrt.GroupCfg, senderID, currentText
 }
 
 func v3214RecallMessages(db *sql.DB, chat string, cfg pyrt.GroupCfg, terms []string, need int, current string) ([]v3214Hit, error) {
+	priv, err := v3214Privacy(db) // before the result set holds a connection
+	if err != nil {
+		return nil, err
+	}
 	rows, err := db.Query("SELECT id, sender_id, content, created_at FROM group_messages WHERE chat=? "+
 		"ORDER BY id DESC LIMIT ? OFFSET ?", chat, v3214RecallScanRows, CONTEXT_MESSAGES)
 	if err != nil {
@@ -130,8 +134,10 @@ func v3214RecallMessages(db *sql.DB, chat string, cfg pyrt.GroupCfg, terms []str
 		if text == "" || text == current {
 			continue
 		}
-		if v3214Hidden(_v317_sender_wxid(sender.String), text, created.Float64) {
-			continue // opted out or asked to forget
+		// Opted out or asked to forget, matched on the whole message (the
+		// shown line is shortened).
+		if priv.Hidden(_v317_sender_wxid(sender.String), content.String, created.Float64) {
+			continue
 		}
 		cands = append(cands, cand{id, sender.String, text, created.Float64})
 		texts = append(texts, text)

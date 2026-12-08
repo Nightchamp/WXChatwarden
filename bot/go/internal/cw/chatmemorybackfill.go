@@ -138,6 +138,12 @@ func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][
 	}
 	stats := map[string][3]int{}
 	statsObj := pyjson.NewObject()
+	// v3.214, whatever the setting: lines of members who opted out or asked to
+	// forget them are not snapshotted (loaded before any result set).
+	priv, err := v3214Privacy(q)
+	if err != nil {
+		return false, nil, err
+	}
 	for _, chat := range names {
 		rows, err := q.Query("SELECT sender_id, content, created_at FROM group_messages WHERE chat=? ORDER BY id", chat)
 		if err != nil {
@@ -163,6 +169,9 @@ func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][
 		candidates := 0
 		for _, r := range all {
 			sender := pystr.Strip(r.sender)
+			if priv.Hidden(_v317_sender_wxid(sender), r.content, r.created) {
+				continue
+			}
 			text := _v317_clean_text(r.content, _V340_MESSAGE_MAX_CHARS)
 			if text != "" && !_v317_is_sensitive_text(text) {
 				rolling = append(rolling, GroupMemoryMessage{Sender: pyrt.OrStr(sender, "unknown"), Text: text})

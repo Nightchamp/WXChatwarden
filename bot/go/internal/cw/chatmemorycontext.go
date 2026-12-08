@@ -208,6 +208,12 @@ func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, 
 	if db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw) == nil {
 		memories = _v340_parse_memories(raw.String)
 	}
+	// v3.214, whatever the setting: snapshot lines of members who opted out or
+	// asked to forget them are not shown; an unreadable state shows nothing.
+	priv, err := v3214Privacy(db)
+	if err != nil {
+		return ""
+	}
 	currentAnchor := _v317_clean_text(currentText, _V340_ANCHOR_MAX_CHARS)
 	var manual []GroupMemory
 	for _, m := range memories {
@@ -255,8 +261,12 @@ func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, 
 		if item.At > 0 {
 			dateText = time.Unix(int64(item.At), 0).Local().Format("2006-01-02")
 		}
+		msgs, _ := priv.EpisodeView(item)
+		if len(msgs) == 0 {
+			continue
+		}
 		lines = append(lines, "["+dateText+"] 群内片段：")
-		for _, m := range item.Messages {
+		for _, m := range msgs {
 			sender := pystr.Strip(m.Sender)
 			text := pystr.Strip(m.Text)
 			if sender == "" || text == "" {

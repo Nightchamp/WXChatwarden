@@ -211,17 +211,24 @@ func _v340_item_from_messages(messages []GroupMemoryMessage, anchor string, time
 	}
 }
 
-func _v340_build_episode(q dbq, chat, anchor string, timestamp float64) (*GroupMemory, error) {
-	rows, err := q.Query("SELECT sender_id, content FROM group_messages WHERE chat=? ORDER BY id DESC LIMIT ?", chat, _V340_EPISODE_MESSAGES)
+// _v340_build_episode snapshots the latest lines of a group. v3.214: lines of
+// members who opted out or asked to forget them are left out; priv is loaded
+// by the caller before this result set takes a connection.
+func _v340_build_episode(q dbq, priv *v3214State, chat, anchor string, timestamp float64) (*GroupMemory, error) {
+	rows, err := q.Query("SELECT sender_id, content, created_at FROM group_messages WHERE chat=? ORDER BY id DESC LIMIT ?", chat, _V340_EPISODE_MESSAGES)
 	if err != nil {
 		return nil, err
 	}
 	var msgs []GroupMemoryMessage
 	for rows.Next() {
 		var s, c sql.NullString
-		if err := rows.Scan(&s, &c); err != nil {
+		var cr sql.NullFloat64
+		if err := rows.Scan(&s, &c, &cr); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if priv.Hidden(_v317_sender_wxid(s.String), c.String, cr.Float64) {
+			continue
 		}
 		msgs = append(msgs, GroupMemoryMessage{Sender: pyrt.OrStr(pystr.Strip(s.String), "unknown"), Text: c.String})
 	}
@@ -240,6 +247,13 @@ func _v340_remember_group_in_conn(q dbq, chatName, senderID, content string, tim
 	if _v317_sender_wxid(senderID) == "" {
 		return false, nil
 	}
+	// v3.214, whatever the setting: no snapshot triggered by a member who
+	// opted out or by a line they asked to forget; an unreadable state stores
+	// nothing.
+	priv, err := v3214Privacy(q)
+	if err != nil {
+		return false, nil
+	}
 	anchor := _v317_clean_text(content, _V340_ANCHOR_MAX_CHARS)
 	if strings.Contains(anchor, "↳ 回复") {
 		anchor = pystr.Strip(strings.SplitN(anchor, "↳ 回复", 2)[0])
@@ -251,7 +265,10 @@ func _v340_remember_group_in_conn(q dbq, chatName, senderID, content string, tim
 	if t == 0 {
 		t = pyrt.Now()
 	}
-	item, err := _v340_build_episode(q, chat, anchor, t)
+	if priv.Hidden(_v317_sender_wxid(senderID), content, t) {
+		return false, nil
+	}
+	item, err := _v340_build_episode(q, priv, chat, anchor, t)
 	if err != nil || item == nil {
 		return false, err
 	}
@@ -312,7 +329,7 @@ func _v317_remember_in_conn(q dbq, chatName, senderID, content string, timestamp
 	// of something the member asked to forget. Checked even with the setting
 	// off, so turning it off never undoes a member's request; a database
 	// that never had the feature has no such rows (one cached schema read).
-	if !v3214RawAllowed(q, wxid, text, t) {
+	if !v3214RawAllowed(q, wxid, t, text, content) {
 		return false, nil
 	}
 	var r0, r1 sql.NullString

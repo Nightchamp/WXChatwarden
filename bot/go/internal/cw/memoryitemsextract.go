@@ -27,6 +27,7 @@ type v3214Line struct {
 	ID      int64
 	Chat    string
 	Content string
+	Raw     string // group lines: the full message, for privacy checks
 	Sender  string // group lines: the sender id, for the consensus check
 	Created float64
 }
@@ -314,6 +315,41 @@ type v3214Run struct {
 	lines          map[int]v3214Line
 	reason         string
 	now            float64
+	withheld       map[int]bool // lines whose sender withdrew them while the model ran
+}
+
+// withhold re-reads the opt-out and forget state inside the write
+// transaction and marks group lines whose sender has since opted out or
+// asked to forget them; an op citing one is dropped. Member runs hold the
+// member's lock, which opt-out and forget take, so nothing changes there.
+func (r *v3214Run) withhold(q dbq) error {
+	if r.scope != "group" {
+		return nil
+	}
+	st, err := v3214Privacy(q)
+	if err != nil {
+		return err
+	}
+	r.withheld = map[int]bool{}
+	for n, l := range r.lines {
+		text := l.Raw
+		if text == "" {
+			text = l.Content
+		}
+		if st.Hidden(_v317_sender_wxid(l.Sender), text, l.Created) {
+			r.withheld[n] = true
+		}
+	}
+	return nil
+}
+
+func (r *v3214Run) citesWithheld(refs []int) bool {
+	for _, n := range refs {
+		if r.withheld[n] {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *v3214Run) cited(refs []int) ([]v3214Line, bool) {
@@ -428,6 +464,9 @@ func (r *v3214Run) build(q dbq, op v3214Op) (v3214Item, bool, error) {
 
 func (r *v3214Run) apply(q dbq, ops []v3214Op) (v3214Counts, error) {
 	var c v3214Counts
+	if err := r.withhold(q); err != nil {
+		return c, err
+	}
 	// Expire first, so a plan whose day has passed cannot absorb a new one
 	// as a duplicate.
 	expired, err := v3214Expire(q, r.scope, r.subject, r.now)
@@ -454,6 +493,18 @@ func (r *v3214Run) apply(q dbq, ops []v3214Op) (v3214Counts, error) {
 		known[it.ID] = true
 	}
 	touched := map[int64]bool{}
+	// forgetTarget removes a group item that a member asked to forget.
+	forgetTarget := func(target *v3214Item) error {
+		target.Status = "forgotten"
+		if _, err := q.Exec("DELETE FROM v3214_memory_items WHERE id=?", target.ID); err != nil {
+			return err
+		}
+		if _, err := q.Exec("UPDATE v3214_memory_journal SET detail='' WHERE scope='group' AND item_id=?", target.ID); err != nil {
+			return err
+		}
+		c.Forgotten++
+		return v3214Journal(q, r.scope, r.subject, target.ID, "forget", "member_request", "")
+	}
 	reinforce := func(target *v3214Item, refs []int) error {
 		lines, _ := r.cited(refs)
 		last := target.LastSeen
@@ -479,15 +530,7 @@ func (r *v3214Run) apply(q dbq, ops []v3214Op) (v3214Counts, error) {
 					return err
 				}
 				if hit {
-					target.Status = "forgotten"
-					if _, err := q.Exec("DELETE FROM v3214_memory_items WHERE id=?", target.ID); err != nil {
-						return err
-					}
-					if _, err := q.Exec("UPDATE v3214_memory_journal SET detail='' WHERE scope='group' AND item_id=?", target.ID); err != nil {
-						return err
-					}
-					c.Forgotten++
-					return v3214Journal(q, r.scope, r.subject, target.ID, "forget", "member_request", "")
+					return forgetTarget(target)
 				}
 				senders = append(senders, w)
 			}
@@ -522,6 +565,32 @@ func (r *v3214Run) apply(q dbq, ops []v3214Op) (v3214Counts, error) {
 		return nil
 	}
 	for _, op := range ops {
+		if r.citesWithheld(op.Refs) {
+			// Not applied. But a reinforcement shows the item is about what a
+			// cited member has since asked to forget: then the item goes,
+			// as the request would have removed it had it cited them.
+			if target := byID[op.Target]; op.Action == "reinforce" && target != nil && target.Status == "active" {
+				lines, _ := r.cited(op.Refs)
+				for _, l := range lines {
+					w := _v317_sender_wxid(l.Sender)
+					if w == "" {
+						continue
+					}
+					hit, err := v3214Suppressed(q, "member", w, target.Text)
+					if err != nil {
+						return c, err
+					}
+					if hit {
+						if err := forgetTarget(target); err != nil {
+							return c, err
+						}
+						break
+					}
+				}
+			}
+			c.Dropped++
+			continue
+		}
 		switch op.Action {
 		case "reinforce":
 			target := byID[op.Target]
@@ -639,9 +708,14 @@ func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explic
 	lock := mdSubjectLock("member", wxid)
 	lock.Lock()
 	defer lock.Unlock()
-	// Checked under the subject lock, which opt-out also takes, so a rebuild
-	// cannot write items for a member who opted out while it waited.
-	if v3214OptedOutRead(wxid) {
+	// Checked under the subject lock, which opt-out and forget also take, so
+	// neither can change while this rebuild runs. An unreadable state stops
+	// the rebuild rather than risk sending what the member withheld.
+	priv, err := v3214Privacy(nil)
+	if err != nil {
+		return "", "", err
+	}
+	if priv.OptedOut(wxid) {
 		return "", "", mdErr("opted_out")
 	}
 	fail := func(err error) (string, string, error) {
@@ -678,15 +752,13 @@ func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explic
 		return fail(err)
 	}
 	maxID := entry.CursorID
-	since := v3214OptinSince(wxid)
 	var all []v3214Line
 	for _, row := range rows {
 		maxID = max(maxID, row.ID)
-		if since > 0 && row.Created < since {
-			continue // said before "可以记我了", e.g. a late history backfill
-		}
-		if v3214Forgotten(wxid, row.Content) {
-			continue // asked to forget: never sent to the model
+		// Before "可以记我了" (e.g. a late history backfill) or asked to
+		// forget: never sent to the model.
+		if priv.Hidden(wxid, row.Content, row.Created) {
+			continue
 		}
 		if v := mdLine(row.Content); v != "" {
 			all = append(all, v3214Line{ID: row.ID, Chat: row.Chat, Content: v, Created: row.Created})
@@ -702,7 +774,9 @@ func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explic
 		active[all[i].Chat] = true
 		textLines = append(textLines, fmt.Sprintf("#%d [%s %s] %s", all[i].N, tagOf[all[i].Chat], mdStamp(all[i].Created), all[i].Content))
 	}
-	if extraText != "" && currentChat != "" {
+	// "记住…" text is checked like any other line: inside the grace window
+	// after opting back in, or repeating a forgotten fact, it is not sent.
+	if extraText != "" && currentChat != "" && !priv.Hidden(wxid, extraText, pyrt.Now()) {
 		if v := mdLine(extraText); v != "" {
 			lines[0] = v3214Line{N: 0, Chat: currentChat, Content: v, Created: pyrt.Now()}
 			textLines = append([]string{"#0 [" + tagOf[currentChat] + " 此人刚刚明确要求机器人记住] " + v}, textLines...)
@@ -898,6 +972,10 @@ func v3214RebuildGroup(chatName string, explicit bool, reason string) (string, e
 	if err != nil {
 		return fail(err)
 	}
+	priv, err := v3214Privacy(db) // before the result set holds a connection
+	if err != nil {
+		return fail(err)
+	}
 	rows, err := db.Query("SELECT id, sender_id, content, created_at FROM group_messages WHERE chat=? AND id>? ORDER BY id", chat, entry.CursorID)
 	if err != nil {
 		return fail(err)
@@ -920,11 +998,11 @@ func v3214RebuildGroup(chatName string, explicit bool, reason string) (string, e
 		if _v317_sender_wxid(sender) == "" {
 			continue
 		}
-		if v3214Hidden(_v317_sender_wxid(sender), content, created) {
+		if priv.Hidden(_v317_sender_wxid(sender), content, created) {
 			continue // opted out or asked to forget: never sent to the model
 		}
 		if v := mdLine(content); v != "" {
-			all = append(all, grow{v3214Line{ID: id, Chat: chat, Content: v, Created: created, Sender: sender}, sender})
+			all = append(all, grow{v3214Line{ID: id, Chat: chat, Content: v, Raw: content, Created: created, Sender: sender}, sender})
 		}
 	}
 	rows.Close()

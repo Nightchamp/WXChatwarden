@@ -274,6 +274,11 @@ func v3214SetOptoutLocked(wxid string, on bool) error {
 		if err := v3214DeleteSubject(tx, "member", wxid, "member_optout"); err != nil {
 			return err
 		}
+		// Group items resting on the member's lines go as well, with the
+		// documents they appear in.
+		if err := v3214ForgetGroupCopies(tx, wxid, nil, 0); err != nil {
+			return err
+		}
 		if _, err := tx.Exec("DELETE FROM v3172_memory_doc WHERE scope='member' AND subject=?", wxid); err != nil {
 			return err
 		}
@@ -379,7 +384,8 @@ func v3214SetOptout(wxid string, on bool) error {
 
 // v3214ForgetGroupCopies cleans group items that cite this member's own lines
 // (any of them, not just the first): an item saying the forgotten thing is
-// deleted, and its quote is blanked when that matches. Each group touched
+// deleted, and its quote is blanked when that matches. With no terms (an
+// opt-out) every group item resting on the member's lines is deleted. Each group touched
 // gets its stored document re-rendered without kept earlier versions, so
 // neither the prompt fallback nor a later legacy seed brings the fact back.
 func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error {
@@ -404,7 +410,7 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 			continue // does not rest on this member's lines
 		}
 		h := hit{id: id, subject: subject}
-		if v3214Hits(terms, text) >= need {
+		if terms == nil || v3214Hits(terms, text) >= need {
 			h.delete = true
 		} else if quote != "" && v3214Hits(terms, quote) >= need {
 			h.blank = true
