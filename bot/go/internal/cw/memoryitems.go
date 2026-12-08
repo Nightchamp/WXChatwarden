@@ -1091,19 +1091,24 @@ func v340MaybeTitleLine(title, text string) bool {
 }
 
 // EpisodeView filters a stored v3.40 group snapshot before it is shown to a
-// model: lines whose sender opted out or asked to forget them are dropped.
-// Snapshots keep no time per line, so the snapshot's own time stands in.
-// The second result reports that the title must not be shown: a withdrawal
-// marked it, its recorded author withdrew it, or (author not recorded) a
-// withdrawn line could be its source or no line clearly is (a quoting reply
-// whose line was filtered out, say), so its author cannot be checked.
+// model. Stored snapshots are never rewritten for a withdrawal (doing that
+// safely would need to know who wrote each title, which older snapshots do
+// not record), so this is where opt-outs and forget requests take effect.
+// A line is dropped when its sender opted out, sent it before opting back
+// in, or asked to forget it. Older snapshots keep no time per line; their
+// lines then count as sent at time 0, so a member who ever opted out has
+// none of them shown.
+//
+// The second result reports that the title must not be shown: a withdrawn
+// line could be its source; its recorded author withdrew it; or, with no
+// author recorded, no visible line is clearly its source; or it matches any
+// member's forget request (the title is kept longer than a line).
 func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 	var out []GroupMemoryMessage
-	titleHidden, titleFound := m.TitleHidden, false
+	titleHidden, titleFound := false, false
 	for _, x := range m.Messages {
-		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, m.At) {
-			// Any withdrawn line that could be the title's source hides it.
-			titleHidden = titleHidden || (m.AnchorSender == "" && v340MaybeTitleLine(m.Anchor, x.Text))
+		if st.Hidden(_v317_sender_wxid(x.Sender), x.Text, x.At) {
+			titleHidden = titleHidden || v340MaybeTitleLine(m.Anchor, x.Text)
 			continue
 		}
 		titleFound = titleFound || v340TitleLine(m.Anchor, x.Text)
@@ -1114,8 +1119,6 @@ func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 	} else if m.Anchor != "" && !titleFound {
 		titleHidden = true
 	}
-	// The title is kept longer than a line, so check it on its own too, and
-	// against any member's forget request (cautious; hiding loses nothing).
 	for _, list := range st.suppress {
 		for _, terms := range list {
 			if !titleHidden && m.Anchor != "" && v3214Hits(terms, m.Anchor) >= v3214Need(terms) {

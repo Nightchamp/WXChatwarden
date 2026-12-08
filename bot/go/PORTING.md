@@ -205,18 +205,18 @@ default, so with the defaults both bots still behave the same.
   sent, not when the queued job runs); the v3.172 rebuilds and the v3.40
   group snapshots (written and shown, titles included) skip them too, with
   the setting on or off. Opting out also deletes group items resting on
-  the member's lines; opting out or forgetting also removes the member's
-  own withdrawn lines from stored v3.40 snapshots in every group and never
-  deletes or rewrites what others said; a snapshot goes only when no line
-  is left (owner-set group settings stay). Snapshots now record who wrote
-  the title: a member's own withdrawn title is replaced by the first
-  remaining line, anyone else's is left alone. In older snapshots without
-  an author the title is replaced only when one of the member's lines is
-  clearly its source and no remaining line is; otherwise it is only marked
-  hidden (the member's words may then stay stored, never shown). A title is
-  shown only when its recorded author has not withdrawn it (or, without an
-  author, a visible line is clearly its source and no withdrawn line could
-  be), and never when it matches a forget request. A
+  the member's lines. Withdrawn lines are not deleted from stored v3.40
+  snapshots: rewriting
+  them safely would need to know who wrote each title, which older
+  snapshots do not record, and a wrong guess loses what someone else said.
+  The withdrawal takes effect when a snapshot is shown instead: withdrawn
+  lines are left out (older snapshots keep no time per line, so a member
+  who ever opted out has none of their lines in them shown), and the title
+  is left out when a withdrawn line could be its source, when its recorded
+  author (kept in new snapshots) withdrew it, when no author is recorded
+  and no visible line is clearly its source, or when it matches a forget
+  request. The withdrawn words then stay stored, as in the raw history,
+  but are never sent to a model. A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and

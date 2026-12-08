@@ -125,7 +125,8 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			if sender == "" || text == "" {
 				continue
 			}
-			clean = append(clean, GroupMemoryMessage{Sender: sender, Text: pystr.Head(text, _V340_MESSAGE_MAX_CHARS)})
+			at, _ := pyrt.PyFloatOf(mm["at"])
+			clean = append(clean, GroupMemoryMessage{Sender: sender, Text: pystr.Head(text, _V340_MESSAGE_MAX_CHARS), At: at})
 		}
 		if len(clean) == 0 {
 			continue
@@ -147,7 +148,6 @@ func _v340_parse_memories(raw string) []GroupMemory {
 			Manual:       get("manual") == true,
 			HasManual:    true,
 			AnchorSender: pystr.Strip(pyrt.PyStr(pyrt.OrAny(get("anchor_sender"), ""))),
-			TitleHidden:  get("title_hidden") == true,
 		})
 	}
 	return out
@@ -189,7 +189,7 @@ func _v340_item_from_messages(messages []GroupMemoryMessage, anchor string, time
 		if sender == "" || text == "" || _v317_is_sensitive_text(text) {
 			continue
 		}
-		clean = append(clean, GroupMemoryMessage{Sender: sender, Text: text})
+		clean = append(clean, GroupMemoryMessage{Sender: sender, Text: text, At: m.At})
 	}
 	if len(clean) == 0 {
 		return nil
@@ -232,7 +232,7 @@ func _v340_build_episode(q dbq, priv *v3214State, chat, anchor string, timestamp
 		if priv.Hidden(_v317_sender_wxid(s.String), c.String, cr.Float64) {
 			continue
 		}
-		msgs = append(msgs, GroupMemoryMessage{Sender: pyrt.OrStr(pystr.Strip(s.String), "unknown"), Text: c.String})
+		msgs = append(msgs, GroupMemoryMessage{Sender: pyrt.OrStr(pystr.Strip(s.String), "unknown"), Text: c.String, At: cr.Float64})
 	}
 	rows.Close()
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {

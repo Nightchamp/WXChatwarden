@@ -174,7 +174,7 @@ func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][
 			}
 			text := _v317_clean_text(r.content, _V340_MESSAGE_MAX_CHARS)
 			if text != "" && !_v317_is_sensitive_text(text) {
-				rolling = append(rolling, GroupMemoryMessage{Sender: pyrt.OrStr(sender, "unknown"), Text: text})
+				rolling = append(rolling, GroupMemoryMessage{Sender: pyrt.OrStr(sender, "unknown"), Text: text, At: r.created})
 				if len(rolling) > _V340_EPISODE_MESSAGES {
 					rolling = rolling[len(rolling)-_V340_EPISODE_MESSAGES:]
 				}
