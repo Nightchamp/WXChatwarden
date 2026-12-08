@@ -1066,8 +1066,16 @@ func (st *v3214State) OptedOut(wxid string) bool {
 }
 
 // v340TitleLine reports whether a snapshot line is where its title came from.
+// Both are cut from the same cleaned message: the title to 240 characters,
+// possibly ending before a quoted part, the line to 160. So the line either
+// starts with the whole title, or is the title's full 160-character head. A
+// short line that merely appears inside the title ("好") is not its source.
 func v340TitleLine(title, text string) bool {
-	return title != "" && text != "" && (strings.Contains(text, title) || strings.Contains(title, text))
+	if title == "" || text == "" {
+		return false
+	}
+	return strings.HasPrefix(text, title) ||
+		(strings.HasPrefix(title, text) && pystr.Len(text) >= _V340_MESSAGE_MAX_CHARS)
 }
 
 // EpisodeView filters a stored v3.40 group snapshot before it is shown to a

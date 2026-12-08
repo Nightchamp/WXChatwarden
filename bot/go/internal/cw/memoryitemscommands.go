@@ -498,9 +498,13 @@ func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
 			drop := false
 			var msgs []GroupMemoryMessage
 			for _, x := range m.Messages {
-				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need) {
+				// The member's title line is matched on the full title too, which
+				// is kept longer than the line.
+				isTitle := v340TitleLine(m.Anchor, x.Text)
+				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need ||
+					(isTitle && v3214Hits(terms, m.Anchor) >= need)) {
 					changed = true
-					if v340TitleLine(m.Anchor, x.Text) {
+					if isTitle {
 						drop = true
 					}
 					continue
