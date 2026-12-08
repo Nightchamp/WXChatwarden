@@ -356,12 +356,12 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 	if err != nil {
 		return "", 0, 0, err
 	}
-	var manual, episodes []GroupMemory
+	// v3.214: only the owner's settings are used; automatic snapshots are not
+	// (see groupMemoryContext).
+	var manual []GroupMemory
 	for _, m := range memories {
 		if m.HasManual && m.Manual {
 			manual = append(manual, m)
-		} else {
-			episodes = append(episodes, m)
 		}
 	}
 	if len(manual) > 0 {
@@ -370,21 +370,6 @@ func memoryDocBuildGroupPrompt(chatName string) (string, int64, int, error) {
 			ls = append(ls, "- "+m.Anchor)
 		}
 		parts = append(parts, "主人设定的群内设定（权威，单独保存；不要重复写入，也不要与之矛盾）：\n"+strings.Join(ls, "\n"))
-	}
-	if entry.Doc == "" && len(episodes) > 0 {
-		if len(episodes) > 12 {
-			episodes = episodes[len(episodes)-12:]
-		}
-		var ls []string
-		for _, m := range episodes {
-			if _, hidden := priv.EpisodeView(m); hidden {
-				continue // the title is a withdrawn line
-			}
-			if a := mdLine(m.Anchor); a != "" {
-				ls = append(ls, "- ["+localStamp(m.At, "01-02")+"] "+a)
-			}
-		}
-		parts = append(parts, "较早记录的群内片段标题（可能过时）：\n"+strings.Join(ls, "\n"))
 	}
 	newText := "（无新消息）"
 	if len(lines) > 0 {

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
-	"wxchatwarden/bot/internal/pystr"
 	"wxchatwarden/bot/internal/store"
 )
 
@@ -1374,37 +1373,33 @@ func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
 		t.Fatalf("op citing an opted-out member applied: %d", n)
 	}
 
-	// v3.40 snapshots: none triggered by an opted-out member, none holding
-	// their lines, and an old snapshot holding one shows without it.
+	// v3.40 automatic snapshots are no longer kept or shown; the owner's
+	// group settings still are.
 	db, _ := stateRead()
 	snapshots := func() string {
 		var raw sql.NullString
 		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", v3214B).Scan(&raw)
 		return raw.String
 	}
-	v3214Say(t, v3214B, carol, "以后就这么定了，周日打球", 0)
-	if strings.Contains(snapshots(), "周日打球") {
-		t.Fatalf("snapshot of an opted-out member: %s", snapshots())
-	}
-	v3214Say(t, v3214B, carol, "我住在杭州西湖边", 0)
 	v3214Say(t, v3214B, v3214Bob, "那就定了，下周一起聚餐", 0)
-	if s := snapshots(); !strings.Contains(s, "下周一起聚餐") || strings.Contains(s, "杭州") {
-		t.Fatalf("snapshot = %s", s)
+	if s := snapshots(); strings.Contains(s, "下周一起聚餐") {
+		t.Fatalf("automatic snapshot kept: %s", s)
 	}
-	old := GroupMemory{ID: "demo", At: pyrt.Now(), Anchor: "就这么定了，周日打球", Messages: []GroupMemoryMessage{
-		{Sender: "dbwxid:" + carol, Text: "就这么定了，周日打球"}, {Sender: "dbwxid:" + v3214Bob, Text: "周日见"}}}
+	old := []GroupMemory{
+		{ID: "demo", At: pyrt.Now(), Anchor: "就这么定了，周日打球", Messages: []GroupMemoryMessage{
+			{Sender: "dbwxid:" + carol, Text: "就这么定了，周日打球"}, {Sender: "dbwxid:" + v3214Bob, Text: "周日见"}}},
+		{ID: "manual-demo", At: pyrt.Now(), Anchor: "主人设定的群规", Manual: true, HasManual: true, Messages: []GroupMemoryMessage{
+			{Sender: _V3171_GROUP_SETTING_SENDER, Text: "主人设定的群规"}}},
+	}
 	if err := stateTx(func(tx dbq) error {
-		_, err := tx.Exec("UPDATE v340_group_memory SET memories_json=? WHERE chat=?", dumpsMemories([]GroupMemory{old}), v3214B)
+		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 2, ?)",
+			v3214B, dumpsMemories(old), pyrt.Now())
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if block := groupMemoryContext(v3214B, nil, "随便聊聊", true); strings.Contains(block, "周日打球") || !strings.Contains(block, "周日见") {
-		t.Fatalf("snapshot block = %s", block)
-	}
-	msgs, titleHidden := (&v3214State{since: map[string]float64{carol: 0}}).EpisodeView(old)
-	if len(msgs) != 1 || !titleHidden {
-		t.Fatalf("episode view = %+v %v", msgs, titleHidden)
+	if block := groupMemoryContext(v3214B, nil, "随便聊聊", true); strings.Contains(block, "周日") || !strings.Contains(block, "主人设定的群规") {
+		t.Fatalf("group memory block = %s", block)
 	}
 
 	// Recall decides on the whole message, not the shortened line.
@@ -1445,78 +1440,44 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
 
-	// Stored snapshots. s2: a title someone else wrote that matches Alice's
-	// later forget request; s4: a title with no source line left (its author
-	// cannot be checked); s5 (another group): Alice's own snapshot.
+	// Stored automatic snapshots (from before v3.214) are not used, by the
+	// legacy group prompt either; the owner's settings are. Withdrawals leave
+	// stored snapshots alone.
 	snaps := []GroupMemory{
 		{ID: "s1", At: pyrt.Now(), Anchor: "以后就这么定了，周日打球", Messages: []GroupMemoryMessage{
 			{Sender: "dbwxid:" + carol, Text: "我住在杭州西湖边"}, {Sender: "dbwxid:" + v3214Bob, Text: "以后就这么定了，周日打球"}}},
-		{ID: "s2", At: pyrt.Now(), Anchor: "就这么定了，爱丽丝喜欢猫", Messages: []GroupMemoryMessage{
-			{Sender: "dbwxid:" + v3214Bob, Text: "就这么定了，爱丽丝喜欢猫"}}},
-		{ID: "s4", At: pyrt.Now(), Anchor: "以后就这么定了，周六唱歌", Messages: []GroupMemoryMessage{
-			{Sender: "dbwxid:" + v3214Bob, Text: "好的，就这样"}}},
 		{ID: "s3", At: pyrt.Now(), Anchor: "主人设定", Manual: true, HasManual: true, Messages: []GroupMemoryMessage{
 			{Sender: _V3171_GROUP_SETTING_SENDER, Text: "主人设定"}}},
 	}
-	own := []GroupMemory{{ID: "s5", At: pyrt.Now(), Anchor: "那就定了，我喜欢猫", Messages: []GroupMemoryMessage{
-		{Sender: "dbwxid:" + v3214Alice, Text: "那就定了，我喜欢猫"}, {Sender: "dbwxid:" + v3214Bob, Text: "好"}}}}
 	if err := stateTx(func(tx dbq) error {
-		if _, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 4, ?)",
-			v3214B, dumpsMemories(snaps), pyrt.Now()); err != nil {
-			return err
-		}
-		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
-			v3214A, dumpsMemories(own), pyrt.Now())
+		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 2, ?)",
+			v3214B, dumpsMemories(snaps), pyrt.Now())
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	db, _ := stateRead()
-	storedIn := func(chat string) string {
+	stored := func() string {
 		var raw sql.NullString
-		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", v3214B).Scan(&raw)
 		return raw.String
 	}
-	stored := func() string { return storedIn(v3214B) }
-	// The legacy group prompt (no document yet) lists snapshot titles: one
-	// matching a forget request, or with no source line, is left out.
-	if err := stateTx(func(tx dbq) error {
-		if err := v3214EnsureSchema(tx); err != nil {
-			return err
-		}
-		_, err := tx.Exec("INSERT INTO v3214_memory_suppress (scope, subject, terms, created_at) VALUES ('member', ?, ?, ?)",
-			v3214Alice, strings.Join(v3214ForgetTerms("我喜欢猫"), " "), pyrt.Now())
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	v3214ResetOptoutCache()
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
 	v3214Say(t, v3214B, v3214Bob, "今天天气不错", 0)
 	prompt, _, _, err := memoryDocBuildGroupPrompt(v3214B)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(prompt, "喜欢猫") || strings.Contains(prompt, "周六唱歌") || !strings.Contains(prompt, "周日打球") {
+	if strings.Contains(prompt, "周日打球") || strings.Contains(prompt, "杭州") || !strings.Contains(prompt, "主人设定") {
 		t.Fatalf("legacy group prompt:\n%s", prompt)
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
+	snapsBefore := stored()
 	if err := v3214SetOptout(carol, true); err != nil {
 		t.Fatal(err)
 	}
-	if s := stored(); strings.Contains(s, "杭州") || !strings.Contains(s, "周日打球") || !strings.Contains(s, "主人设定") {
-		t.Fatalf("after opt-out: %s", s)
-	}
-	// Forgetting removes only Alice's own lines, in any group: her snapshot
-	// in group A goes; Bob's snapshots in group B stay stored.
-	if _, err := v3214Forget(v3214Alice, v3214B, v3214ForgetTerms("我喜欢猫")); err != nil {
-		t.Fatal(err)
-	}
-	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") {
-		t.Fatalf("own snapshot kept: %s", s)
-	}
-	if s := stored(); !strings.Contains(s, "爱丽丝喜欢猫") || !strings.Contains(s, "周六唱歌") || !strings.Contains(s, "主人设定") {
-		t.Fatalf("another member's snapshots deleted: %s", s)
+	if stored() != snapsBefore {
+		t.Fatalf("stored snapshots changed by an opt-out: %s", stored())
 	}
 
 	// A legacy group rebuild overtaken by an opt-out stores nothing and
@@ -1559,144 +1520,5 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	}
 	if v3214RawAllowed(db, v3214Alice, pyrt.Now(), "我在学吉他") {
 		t.Fatal("raw note allowed with an unreadable privacy state")
-	}
-}
-
-// Fifth review: a short line inside someone else's title is not its source,
-// so withdrawing that line never takes the other member's snapshot with it;
-// a member's own long title is matched in full when scrubbed.
-func TestV3214SnapshotTitleSource(t *testing.T) {
-	v3214Harness(t, true)
-	title := "那就定了，周六去好运公园"
-	long := strings.Repeat("周", 190) + "我喜欢猫" + strings.Repeat("周", 40)
-	for _, c := range []struct {
-		title, text string
-		want        bool
-	}{
-		{title, "好", false},
-		{title, title, true},
-		{title, title + " ↳ 回复 乙：在吗", true},
-		{long, pystr.Head(long, _V340_MESSAGE_MAX_CHARS), true},
-		{long, pystr.Head(long, 100), false},
-	} {
-		if got := v340TitleLine(c.title, c.text); got != c.want {
-			t.Errorf("v340TitleLine(%q, %q) = %v", pystr.Head(c.title, 12), pystr.Head(c.text, 12), got)
-		}
-	}
-	snaps := []GroupMemory{{ID: "b1", At: pyrt.Now(), Anchor: title, Messages: []GroupMemoryMessage{
-		{Sender: "dbwxid:" + v3214Alice, Text: "好"}, {Sender: "dbwxid:" + v3214Bob, Text: title}}}}
-	own := []GroupMemory{{ID: "a1", At: pyrt.Now(), Anchor: long, Messages: []GroupMemoryMessage{
-		{Sender: "dbwxid:" + v3214Alice, Text: pystr.Head(long, _V340_MESSAGE_MAX_CHARS)}, {Sender: "dbwxid:" + v3214Bob, Text: "好的"}}}}
-	if err := stateTx(func(tx dbq) error {
-		if _, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
-			v3214B, dumpsMemories(snaps), pyrt.Now()); err != nil {
-			return err
-		}
-		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
-			v3214A, dumpsMemories(own), pyrt.Now())
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	db, _ := stateRead()
-	storedIn := func(chat string) string {
-		var raw sql.NullString
-		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
-		return raw.String
-	}
-	// Alice's forget term appears only past the line cut of her own title.
-	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
-		t.Fatal(err)
-	}
-	// Her line goes; Bob's line stays and becomes the title, so none of her
-	// text is kept and nothing of his is lost.
-	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || strings.Contains(s, v3214Alice) || !strings.Contains(s, "好的") {
-		t.Fatalf("own long-title snapshot: %s", pystr.Head(s, 80))
-	}
-	// Opting out removes Alice's "好" but keeps Bob's snapshot and title.
-	if err := v3214SetOptout(v3214Alice, true); err != nil {
-		t.Fatal(err)
-	}
-	s := storedIn(v3214B)
-	if !strings.Contains(s, "b1") || !strings.Contains(s, title) || strings.Contains(s, v3214Alice) {
-		t.Fatalf("other member's snapshot after opt-out: %s", s)
-	}
-	// A title whose real source line is gone is not vouched for by a short
-	// line that happens to appear inside it.
-	st := &v3214State{since: map[string]float64{}, suppress: map[string][][]string{}}
-	if _, hidden := st.EpisodeView(GroupMemory{Anchor: title, Messages: []GroupMemoryMessage{
-		{Sender: "dbwxid:" + v3214Bob, Text: "好"}}}); !hidden {
-		t.Fatal("title shown on a short line inside it")
-	}
-}
-
-// Sixth review: through the real snapshot writer, a scrub never deletes or
-// rewrites what another member said, even when two messages share their
-// first 160 characters, and a withdrawn title whose 160th character was a
-// space is not kept.
-func TestV3214SnapshotScrubKeepsOthers(t *testing.T) {
-	v3214Harness(t, true)
-	db, _ := stateRead()
-	snapshots := func(chat string) []GroupMemory {
-		var raw sql.NullString
-		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
-		return _v340_parse_memories(raw.String)
-	}
-	common := strings.Repeat("周", 160)
-	v3214Say(t, v3214B, v3214Alice, common+"就这么定了，周日爬山", 0)
-	bobTitle := common + "就这么定了，周六去银杏公园"
-	v3214Say(t, v3214B, v3214Bob, bobTitle, 0)
-	var bobSnap *GroupMemory
-	for _, m := range snapshots(v3214B) {
-		if m.Anchor == bobTitle {
-			m := m
-			bobSnap = &m
-		}
-	}
-	if bobSnap == nil {
-		t.Fatalf("no snapshot for Bob's title: %+v", snapshots(v3214B))
-	}
-	// Alice's request matches only the tail of Bob's title.
-	if _, err := v3214Forget(v3214Alice, v3214B, v3214ForgetTerms("我说的银杏公园")); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, m := range snapshots(v3214B) {
-		if m.ID == bobSnap.ID {
-			found = true
-			if m.Anchor != bobTitle {
-				t.Fatalf("Bob's title changed: %q", m.Anchor)
-			}
-			hasBob := false
-			for _, x := range m.Messages {
-				hasBob = hasBob || _v317_sender_wxid(x.Sender) == v3214Bob
-			}
-			if !hasBob {
-				t.Fatalf("Bob's line lost: %+v", m.Messages)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("Bob's snapshot deleted by Alice's request")
-	}
-
-	// A title of Carol's whose 160th character is a space: stored lines lose
-	// that space, yet her opting out still clears her text from the title.
-	const carol = "wxid_demo_carol"
-	v3214Say(t, v3214A, v3214Bob, "好", 0)
-	carolTitle := strings.Repeat("周", 159) + " 就这么定了，周六去西湖"
-	v3214Say(t, v3214A, carol, carolTitle, 0)
-	if err := v3214SetOptout(carol, true); err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range snapshots(v3214A) {
-		if strings.Contains(m.Anchor, "西湖") {
-			t.Fatalf("withdrawn title kept: %q", pystr.Head(m.Anchor, 20))
-		}
-		for _, x := range m.Messages {
-			if _v317_sender_wxid(x.Sender) == carol {
-				t.Fatalf("withdrawn line kept: %+v", x)
-			}
-		}
 	}
 }

@@ -202,17 +202,14 @@ default, so with the defaults both bots still behave the same.
   Lines a member asked to forget, and every line of a member who opted
   out or sent before opting back in, never reach the extraction model or
   group recall, explicit "记住…" text included (judged by when it was
-  sent, not when the queued job runs); the v3.172 rebuilds and the v3.40
-  group snapshots (written and shown, titles included) skip them too, with
-  the setting on or off. Opting out also deletes group items resting on
-  the member's lines; opting out or forgetting also removes the member's
-  own withdrawn lines from stored v3.40 snapshots in every group and never
-  deletes what others said: a snapshot goes only when no line is left, and
-  a title one of the removed lines could have produced is replaced by the
-  first remaining line unless a remaining line is clearly its source
-  (owner-set group settings stay). A snapshot title is shown only when one
-  of its lines is clearly its source and no withdrawn line could be, and
-  never when it matches a forget request. A
+  sent, not when the queued job runs); the v3.172 rebuilds skip them too,
+  with the setting on or off. Opting out also deletes group items resting
+  on the member's lines. The v3.40 automatic group snapshots (the last
+  lines kept around a message such as "就这么定了") are no longer written or
+  shown: withdrawals could not be applied to them reliably, since they do
+  not record who wrote each title, and group items and documents cover
+  what they were for. Snapshots stored before stay in the table unused;
+  the owner's group settings, kept in the same table, work as before. A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and

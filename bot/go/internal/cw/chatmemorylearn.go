@@ -211,107 +211,14 @@ func _v340_item_from_messages(messages []GroupMemoryMessage, anchor string, time
 	}
 }
 
-// _v340_build_episode snapshots the latest lines of a group. v3.214: lines of
-// members who opted out or asked to forget them are left out; priv is loaded
-// by the caller before this result set takes a connection.
-func _v340_build_episode(q dbq, priv *v3214State, chat, anchor string, timestamp float64) (*GroupMemory, error) {
-	rows, err := q.Query("SELECT sender_id, content, created_at FROM group_messages WHERE chat=? ORDER BY id DESC LIMIT ?", chat, _V340_EPISODE_MESSAGES)
-	if err != nil {
-		return nil, err
-	}
-	var msgs []GroupMemoryMessage
-	for rows.Next() {
-		var s, c sql.NullString
-		var cr sql.NullFloat64
-		if err := rows.Scan(&s, &c, &cr); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if priv.Hidden(_v317_sender_wxid(s.String), c.String, cr.Float64) {
-			continue
-		}
-		msgs = append(msgs, GroupMemoryMessage{Sender: pyrt.OrStr(pystr.Strip(s.String), "unknown"), Text: c.String})
-	}
-	rows.Close()
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
-	return _v340_item_from_messages(msgs, anchor, timestamp), nil
-}
-
+// _v340_remember_group_in_conn kept an automatic snapshot (the latest lines)
+// when a group message read like a decision. v3.214: no longer kept. A
+// member's opt-out or forget request could not be applied to such snapshots
+// reliably (they do not record who wrote each line's source), and group
+// memory items and documents cover what they were for. The owner's group
+// settings are stored elsewhere (chatmemory.go) and are unaffected.
 func _v340_remember_group_in_conn(q dbq, chatName, senderID, content string, timestamp float64) (bool, error) {
-	chat := pystr.Strip(chatName)
-	if chat == "" || strings.HasPrefix(chat, "private:") {
-		return false, nil
-	}
-	if _v317_sender_wxid(senderID) == "" {
-		return false, nil
-	}
-	// v3.214, whatever the setting: no snapshot triggered by a member who
-	// opted out or by a line they asked to forget; an unreadable state stores
-	// nothing.
-	priv, err := v3214Privacy(q)
-	if err != nil {
-		return false, nil
-	}
-	anchor := _v317_clean_text(content, _V340_ANCHOR_MAX_CHARS)
-	if strings.Contains(anchor, "↳ 回复") {
-		anchor = pystr.Strip(strings.SplitN(anchor, "↳ 回复", 2)[0])
-	}
-	if anchor == "" || !_v340_group_memory_candidate(anchor) {
-		return false, nil
-	}
-	t := timestamp
-	if t == 0 {
-		t = pyrt.Now()
-	}
-	if priv.Hidden(_v317_sender_wxid(senderID), content, t) {
-		return false, nil
-	}
-	item, err := _v340_build_episode(q, priv, chat, anchor, t)
-	if err != nil || item == nil {
-		return false, err
-	}
-	var raw sql.NullString
-	var cnt sql.NullInt64
-	err = q.QueryRow("SELECT memories_json, memory_count FROM v340_group_memory WHERE chat=?", chat).Scan(&raw, &cnt)
-	var memories []GroupMemory
-	count := int64(0)
-	if err == nil {
-		memories = _v340_parse_memories(raw.String)
-		count = cnt.Int64
-		if count < 0 {
-			count = 0
-		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	var kept []GroupMemory
-	for _, m := range memories {
-		if m.ID != item.ID {
-			kept = append(kept, m)
-		}
-	}
-	kept = append(kept, *item)
-	var manual, automatic []GroupMemory
-	for _, m := range kept {
-		if m.Manual {
-			manual = append(manual, m)
-		} else {
-			automatic = append(automatic, m)
-		}
-	}
-	if len(manual) > _V3171_MANUAL_GROUP_MAX {
-		manual = manual[len(manual)-_V3171_MANUAL_GROUP_MAX:]
-	}
-	if len(automatic) > _V340_MEMORY_MAX {
-		automatic = automatic[len(automatic)-_V340_MEMORY_MAX:]
-	}
-	final := append(manual, automatic...)
-	_, err = q.Exec("INSERT INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, ?, ?) "+
-		"ON CONFLICT(chat) DO UPDATE SET memories_json=excluded.memories_json,memory_count=excluded.memory_count,updated_at=excluded.updated_at",
-		chat, dumpsMemories(final), count+1, t)
-	return err == nil, err
+	return false, nil
 }
 
 func _v317_remember_in_conn(q dbq, chatName, senderID, content string, timestamp float64) (bool, error) {

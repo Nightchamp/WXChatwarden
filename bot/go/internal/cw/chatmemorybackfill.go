@@ -138,82 +138,16 @@ func _v340_backfill_if_needed(q dbq, groups []pyrt.GroupCfg) (bool, map[string][
 	}
 	stats := map[string][3]int{}
 	statsObj := pyjson.NewObject()
-	// v3.214, whatever the setting: lines of members who opted out or asked to
-	// forget them are not snapshotted (loaded before any result set).
-	priv, err := v3214Privacy(q)
-	if err != nil {
-		return false, nil, err
-	}
+	// v3.214: automatic snapshots are no longer kept (see
+	// _v340_remember_group_in_conn), so the one-time backfill only counts the
+	// scanned messages and records that it ran.
 	for _, chat := range names {
-		rows, err := q.Query("SELECT sender_id, content, created_at FROM group_messages WHERE chat=? ORDER BY id", chat)
-		if err != nil {
+		var scanned int
+		if err := q.QueryRow("SELECT COUNT(*) FROM group_messages WHERE chat=?", chat).Scan(&scanned); err != nil {
 			return false, nil, err
 		}
-		type row struct {
-			sender, content string
-			created         float64
-		}
-		var all []row
-		for rows.Next() {
-			var s, c sql.NullString
-			var cr sql.NullFloat64
-			if err := rows.Scan(&s, &c, &cr); err != nil {
-				rows.Close()
-				return false, nil, err
-			}
-			all = append(all, row{s.String, c.String, cr.Float64})
-		}
-		rows.Close()
-		var rolling []GroupMemoryMessage
-		var memories []GroupMemory
-		candidates := 0
-		for _, r := range all {
-			sender := pystr.Strip(r.sender)
-			if priv.Hidden(_v317_sender_wxid(sender), r.content, r.created) {
-				continue
-			}
-			text := _v317_clean_text(r.content, _V340_MESSAGE_MAX_CHARS)
-			if text != "" && !_v317_is_sensitive_text(text) {
-				rolling = append(rolling, GroupMemoryMessage{Sender: pyrt.OrStr(sender, "unknown"), Text: text})
-				if len(rolling) > _V340_EPISODE_MESSAGES {
-					rolling = rolling[len(rolling)-_V340_EPISODE_MESSAGES:]
-				}
-			}
-			if _v317_sender_wxid(sender) != "" && _v340_group_memory_candidate(r.content) {
-				anchor := _v317_clean_text(r.content, _V340_ANCHOR_MAX_CHARS)
-				if strings.Contains(anchor, "↳ 回复") {
-					anchor = pystr.Strip(strings.SplitN(anchor, "↳ 回复", 2)[0])
-				}
-				created := r.created
-				item := _v340_item_from_messages(rolling, anchor, created)
-				if created == 0 && item != nil {
-					// float(created_at or 0.0) -> 0.0 -> "time.time()" inside
-					// _v340_item_from_messages, matching Python.
-				}
-				if item != nil {
-					var kept []GroupMemory
-					for _, m := range memories {
-						if m.ID != item.ID {
-							kept = append(kept, m)
-						}
-					}
-					memories = append(kept, *item)
-					if len(memories) > _V340_MEMORY_MAX {
-						memories = memories[len(memories)-_V340_MEMORY_MAX:]
-					}
-					candidates++
-				}
-			}
-		}
-		if len(memories) > 0 {
-			if _, err := q.Exec("INSERT INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, ?, ?) "+
-				"ON CONFLICT(chat) DO UPDATE SET memories_json=excluded.memories_json,memory_count=excluded.memory_count,updated_at=excluded.updated_at",
-				chat, dumpsMemories(memories), candidates, pyrt.Now()); err != nil {
-				return false, nil, err
-			}
-		}
-		stats[chat] = [3]int{len(all), len(memories), candidates}
-		statsObj.Set(chat, pyjson.NewObject().Set("scanned", len(all)).Set("memories", len(memories)).Set("candidates", candidates))
+		stats[chat] = [3]int{scanned, 0, 0}
+		statsObj.Set(chat, pyjson.NewObject().Set("scanned", scanned).Set("memories", 0).Set("candidates", 0))
 	}
 	value := pyjson.MustDumps(statsObj, pyjson.Options{SortKeys: true})
 	_, err = q.Exec("INSERT OR REPLACE INTO v340_group_memory_meta (key, value, updated_at) VALUES (?, ?, ?)", "local-group-backfill-v1", value, pyrt.Now())

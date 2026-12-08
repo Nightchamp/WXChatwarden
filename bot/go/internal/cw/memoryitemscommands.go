@@ -175,9 +175,6 @@ func v3214ForgetLocked(wxid, chat string, terms []string) ([]string, error) {
 		if err := v3214ForgetRaw(tx, wxid, terms, need); err != nil {
 			return err
 		}
-		if err := v3214ScrubSnapshots(tx, wxid, terms, need); err != nil {
-			return err
-		}
 		if _, err := tx.Exec("INSERT INTO v3214_memory_suppress (scope, subject, terms, created_at) VALUES ('member', ?, ?, ?)",
 			wxid, strings.Join(terms, " "), now); err != nil {
 			return err
@@ -280,9 +277,6 @@ func v3214SetOptoutLocked(wxid string, on bool) error {
 		// Group items resting on the member's lines go as well, with the
 		// documents they appear in.
 		if err := v3214ForgetGroupCopies(tx, wxid, nil, 0); err != nil {
-			return err
-		}
-		if err := v3214ScrubSnapshots(tx, wxid, nil, 0); err != nil {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM v3172_memory_doc WHERE scope='member' AND subject=?", wxid); err != nil {
@@ -459,84 +453,3 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 	return nil
 }
 
-// v3214ScrubSnapshots removes a member's withdrawn lines from the stored
-// v3.40 group snapshots: all their lines on opting out (terms nil), or the
-// lines matching a forget request. Only the member's own lines are touched,
-// in any group, and what others said is never deleted: a snapshot goes only
-// when no line is left; a title that one of the removed lines could have
-// produced is replaced by the first remaining line unless a remaining line is
-// clearly its source. A title that merely matches the request stays stored
-// (it is hidden when shown, see EpisodeView). Owner-set group settings are
-// kept.
-func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
-	rows, err := tx.Query("SELECT chat, memories_json FROM v340_group_memory")
-	if err != nil {
-		return err
-	}
-	type snap struct{ chat, raw string }
-	var all []snap
-	for rows.Next() {
-		var chat, raw sql.NullString
-		if err := rows.Scan(&chat, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, snap{chat.String, raw.String})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	for _, s := range all {
-		changed := false
-		var kept []GroupMemory
-		for _, m := range _v340_parse_memories(s.raw) {
-			if m.Manual {
-				kept = append(kept, m)
-				continue
-			}
-			retitle := false
-			var msgs []GroupMemoryMessage
-			for _, x := range m.Messages {
-				// The member's line that could be the title's source is matched
-				// on the full title too, which is kept longer than the line.
-				maybeTitle := v340MaybeTitleLine(m.Anchor, x.Text)
-				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need ||
-					(maybeTitle && v3214Hits(terms, m.Anchor) >= need)) {
-					changed = true
-					retitle = retitle || maybeTitle
-					continue
-				}
-				msgs = append(msgs, x)
-			}
-			if len(msgs) == 0 {
-				changed = true
-				continue
-			}
-			// Never delete what others said. If the removed line could have
-			// been the title's source, keep the title only when a remaining
-			// line is clearly its source (then it is that member's);
-			// otherwise retitle the snapshot with its first remaining line.
-			if retitle {
-				own := false
-				for _, x := range msgs {
-					own = own || v340TitleLine(m.Anchor, x.Text)
-				}
-				if !own {
-					m.Anchor = pystr.Head(msgs[0].Text, _V340_ANCHOR_MAX_CHARS)
-				}
-			}
-			m.Messages = msgs
-			kept = append(kept, m)
-		}
-		if !changed {
-			continue
-		}
-		if _, err := tx.Exec("UPDATE v340_group_memory SET memories_json=?, updated_at=? WHERE chat=?",
-			dumpsMemories(kept), pyrt.Now(), s.chat); err != nil {
-			return err
-		}
-	}
-	return nil
-}

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
 
@@ -208,13 +207,6 @@ func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, 
 	if db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw) == nil {
 		memories = _v340_parse_memories(raw.String)
 	}
-	// v3.214, whatever the setting: snapshot lines of members who opted out or
-	// asked to forget them are not shown; an unreadable state shows nothing.
-	priv, err := v3214Privacy(db)
-	if err != nil {
-		return ""
-	}
-	currentAnchor := _v317_clean_text(currentText, _V340_ANCHOR_MAX_CHARS)
 	var manual []GroupMemory
 	for _, m := range memories {
 		if m.Manual {
@@ -227,21 +219,11 @@ func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, 
 	if docBlock := _v3172_group_doc_block(chat); docBlock != "" {
 		return _v3172_group_block(chat, manual, docBlock)
 	}
-	var selected []GroupMemory
-	for i := len(memories) - 1; i >= 0; i-- {
-		item := memories[i]
-		if item.Manual {
-			continue
-		}
-		if currentAnchor != "" && item.Anchor == currentAnchor {
-			continue
-		}
-		selected = append(selected, item)
-		if len(selected) >= _V340_INJECT_MAX {
-			break
-		}
-	}
-	if len(selected) == 0 && len(manual) == 0 {
+	// v3.214: automatic snapshots (the last lines around a "就这么定了") are no
+	// longer shown; only the owner's group settings are. Withdrawals (opt-out,
+	// forget) could not be applied to them reliably, and group memory items
+	// and documents cover what they were for.
+	if len(manual) == 0 {
 		return ""
 	}
 	lines := []string{
@@ -256,36 +238,11 @@ func groupMemoryContext(chatName string, cfg pyrt.GroupCfg, currentText string, 
 			lines = append(lines, "- "+m.Anchor)
 		}
 	}
-	for _, item := range selected {
-		dateText := "历史"
-		if item.At > 0 {
-			dateText = time.Unix(int64(item.At), 0).Local().Format("2006-01-02")
-		}
-		msgs, _ := priv.EpisodeView(item)
-		if len(msgs) == 0 {
-			continue
-		}
-		lines = append(lines, "["+dateText+"] 群内片段：")
-		for _, m := range msgs {
-			sender := pystr.Strip(m.Sender)
-			text := pystr.Strip(m.Text)
-			if sender == "" || text == "" {
-				continue
-			}
-			var label string
-			if naturalLabels {
-				label = groupHistorySenderLabel(sender, cfg)
-			} else {
-				label = _v340_prompt_sender_label(sender, cfg)
-			}
-			lines = append(lines, "- ["+label+"] "+text)
-		}
-	}
 	block := strings.Join(lines, "\n")
 	if pystr.Len(block) > 2400 {
 		block = pystr.Head(block, 2399) + "…"
 	}
 	pyrt.Log("[v3.40-group-memory] " +
-		"group=" + pyrt.Repr(chat) + fmt.Sprintf(" memories=%d chars=%d", len(selected), pystr.Len(block)))
+		"group=" + pyrt.Repr(chat) + fmt.Sprintf(" memories=%d chars=%d", 0, pystr.Len(block)))
 	return block
 }
