@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
+	"wxchatwarden/bot/internal/pystr"
 	"wxchatwarden/bot/internal/store"
 )
 
@@ -1558,5 +1559,71 @@ func TestV3214WithdrawalEdges(t *testing.T) {
 	}
 	if v3214RawAllowed(db, v3214Alice, pyrt.Now(), "我在学吉他") {
 		t.Fatal("raw note allowed with an unreadable privacy state")
+	}
+}
+
+// Fifth review: a short line inside someone else's title is not its source,
+// so withdrawing that line never takes the other member's snapshot with it;
+// a member's own long title is matched in full when scrubbed.
+func TestV3214SnapshotTitleSource(t *testing.T) {
+	v3214Harness(t, true)
+	title := "那就定了，周六去好运公园"
+	long := strings.Repeat("周", 190) + "我喜欢猫" + strings.Repeat("周", 40)
+	for _, c := range []struct {
+		title, text string
+		want        bool
+	}{
+		{title, "好", false},
+		{title, title, true},
+		{title, title + " ↳ 回复 乙：在吗", true},
+		{long, pystr.Head(long, _V340_MESSAGE_MAX_CHARS), true},
+		{long, pystr.Head(long, 100), false},
+	} {
+		if got := v340TitleLine(c.title, c.text); got != c.want {
+			t.Errorf("v340TitleLine(%q, %q) = %v", pystr.Head(c.title, 12), pystr.Head(c.text, 12), got)
+		}
+	}
+	snaps := []GroupMemory{{ID: "b1", At: pyrt.Now(), Anchor: title, Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + v3214Alice, Text: "好"}, {Sender: "dbwxid:" + v3214Bob, Text: title}}}}
+	own := []GroupMemory{{ID: "a1", At: pyrt.Now(), Anchor: long, Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + v3214Alice, Text: pystr.Head(long, _V340_MESSAGE_MAX_CHARS)}, {Sender: "dbwxid:" + v3214Bob, Text: "好的"}}}}
+	if err := stateTx(func(tx dbq) error {
+		if _, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
+			v3214B, dumpsMemories(snaps), pyrt.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 1, ?)",
+			v3214A, dumpsMemories(own), pyrt.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := stateRead()
+	storedIn := func(chat string) string {
+		var raw sql.NullString
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", chat).Scan(&raw)
+		return raw.String
+	}
+	// Alice's forget term appears only past the line cut of her own title.
+	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+		t.Fatal(err)
+	}
+	if s := storedIn(v3214A); strings.Contains(s, "喜欢猫") || strings.Contains(s, "a1") {
+		t.Fatalf("own long-title snapshot kept: %s", pystr.Head(s, 80))
+	}
+	// Opting out removes Alice's "好" but keeps Bob's snapshot and title.
+	if err := v3214SetOptout(v3214Alice, true); err != nil {
+		t.Fatal(err)
+	}
+	s := storedIn(v3214B)
+	if !strings.Contains(s, "b1") || !strings.Contains(s, title) || strings.Contains(s, v3214Alice) {
+		t.Fatalf("other member's snapshot after opt-out: %s", s)
+	}
+	// A title whose real source line is gone is not vouched for by a short
+	// line that happens to appear inside it.
+	st := &v3214State{since: map[string]float64{}, suppress: map[string][][]string{}}
+	if _, hidden := st.EpisodeView(GroupMemory{Anchor: title, Messages: []GroupMemoryMessage{
+		{Sender: "dbwxid:" + v3214Bob, Text: "好"}}}); !hidden {
+		t.Fatal("title shown on a short line inside it")
 	}
 }
