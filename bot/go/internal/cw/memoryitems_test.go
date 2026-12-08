@@ -1087,7 +1087,7 @@ func TestV3214SixthReviewFixes(t *testing.T) {
 	v3214Backfill(t, v3214A, v3214Alice, "我住在杭州", pyrt.Now()-3600)
 	v3214Say(t, v3214A, v3214Alice, "我在学吉他", 0)
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
-	mp, err := memoryDocBuildMemberPrompt(v3214Alice, "", "", false)
+	mp, err := memoryDocBuildMemberPrompt(v3214Alice, "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1172,7 +1172,7 @@ func TestV3214SeventhReviewFixes(t *testing.T) {
 	// With the setting off, the legacy prompt skips forgotten facts too.
 	v3214Backfill(t, v3214A, v3214Alice, "我爱去猫咖", pyrt.Now()) // late, newer id
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
-	mp, err := memoryDocBuildMemberPrompt(v3214Alice, "", "", false)
+	mp, err := memoryDocBuildMemberPrompt(v3214Alice, "", "", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1314,8 +1314,8 @@ func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
 	// Explicit text repeating a forgotten fact, or sent in the grace window
 	// after opting back in, is never sent (nothing else is new: no call).
 	calls := len(stub.prompts)
-	if _, _, err := memoryDocRebuildMember(v3214Alice, v3214A, "记住我喜欢猫", false, true, "explicit"); err == nil &&
-		len(stub.prompts) != calls {
+	memoryDocRebuildMember(v3214Alice, v3214A, "记住我喜欢猫", false, true, "explicit")
+	if len(stub.prompts) != calls {
 		t.Fatalf("forgotten explicit text sent:\n%s", stub.prompts[len(stub.prompts)-1])
 	}
 	if err := v3214SetOptout(v3214Bob, true); err != nil {
@@ -1324,12 +1324,12 @@ func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
 	if err := v3214SetOptout(v3214Bob, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := memoryDocRebuildMember(v3214Bob, v3214A, "记住我在学吉他", false, true, "explicit"); err == nil &&
-		len(stub.prompts) != calls {
+	memoryDocRebuildMember(v3214Bob, v3214A, "记住我在学吉他", false, true, "explicit")
+	if len(stub.prompts) != calls {
 		t.Fatalf("grace-window explicit text sent:\n%s", stub.prompts[len(stub.prompts)-1])
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
-	if mp, err := memoryDocBuildMemberPrompt(v3214Alice, v3214A, "记住我喜欢猫", false); err != nil || strings.Contains(mp.Prompt, "喜欢猫") {
+	if mp, err := memoryDocBuildMemberPrompt(v3214Alice, v3214A, "记住我喜欢猫", 0, false); err != nil || strings.Contains(mp.Prompt, "喜欢猫") {
 		t.Fatalf("legacy explicit text: err=%v", err)
 	}
 	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
@@ -1414,5 +1414,136 @@ func TestV3214WithdrawnLinesEverywhere(t *testing.T) {
 	}
 	if got := v3214GroupRecallBlock(v3214A, nil, "dbwxid:"+v3214Bob, "上次说周末露营的是谁来着"); strings.Contains(got, "露营") {
 		t.Fatalf("recall = %s", got)
+	}
+}
+
+// Third deployment review: queued explicit text judged by its send time,
+// stored v3.40 snapshots scrubbed on opt-out and forget (titles included),
+// a legacy group rebuild voided by a request during its model call, and a
+// partial or unreadable privacy state failing closed.
+func TestV3214WithdrawalEdges(t *testing.T) {
+	stub := v3214Harness(t, true)
+	const carol = "wxid_demo_carol"
+
+	// "记住…" sent inside the grace window but run after it ends.
+	if err := v3214SetOptout(v3214Bob, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := v3214SetOptout(v3214Bob, false); err != nil {
+		t.Fatal(err)
+	}
+	sentInGrace := pyrt.Now()
+	v3214PassGrace(t, v3214Bob) // the job runs after the window
+	memoryDocRebuildMemberAt(v3214Bob, v3214A, "记住我在学吉他", sentInGrace-5, false, true, "member_request")
+	if len(stub.prompts) != 0 {
+		t.Fatalf("queued grace-window text sent:\n%s", stub.prompts[0])
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	if mp, err := memoryDocBuildMemberPrompt(v3214Bob, v3214A, "记住我在学吉他", sentInGrace-5, false); err != nil || strings.Contains(mp.Prompt, "吉他") {
+		t.Fatalf("legacy queued grace-window text: err=%v", err)
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
+
+	// Stored snapshots: opting out removes the member's lines; forgetting
+	// removes a snapshot whose title holds the fact.
+	// s2: an old snapshot whose title holds the fact while its kept lines do not.
+	title := "就这么定了，我喜欢猫"
+	snaps := []GroupMemory{
+		{ID: "s1", At: pyrt.Now(), Anchor: "以后就这么定了，周日打球", Messages: []GroupMemoryMessage{
+			{Sender: "dbwxid:" + carol, Text: "我住在杭州西湖边"}, {Sender: "dbwxid:" + v3214Bob, Text: "以后就这么定了，周日打球"}}},
+		{ID: "s2", At: pyrt.Now(), Anchor: title, Messages: []GroupMemoryMessage{
+			{Sender: "dbwxid:" + v3214Bob, Text: "好的，就这样"}}},
+		{ID: "s3", At: pyrt.Now(), Anchor: "主人设定", Manual: true, HasManual: true, Messages: []GroupMemoryMessage{
+			{Sender: _V3171_GROUP_SETTING_SENDER, Text: "主人设定"}}},
+	}
+	if err := stateTx(func(tx dbq) error {
+		_, err := tx.Exec("INSERT OR REPLACE INTO v340_group_memory (chat, memories_json, memory_count, updated_at) VALUES (?, ?, 3, ?)",
+			v3214B, dumpsMemories(snaps), pyrt.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db, _ := stateRead()
+	stored := func() string {
+		var raw sql.NullString
+		db.QueryRow("SELECT memories_json FROM v340_group_memory WHERE chat=?", v3214B).Scan(&raw)
+		return raw.String
+	}
+	// The legacy group prompt (no document yet) lists snapshot titles; a
+	// title matching a forget request is left out even before any scrub.
+	if err := stateTx(func(tx dbq) error {
+		if err := v3214EnsureSchema(tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT INTO v3214_memory_suppress (scope, subject, terms, created_at) VALUES ('member', ?, ?, ?)",
+			v3214Alice, strings.Join(v3214ForgetTerms("我喜欢猫"), " "), pyrt.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3214ResetOptoutCache()
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	v3214Say(t, v3214B, v3214Bob, "今天天气不错", 0)
+	prompt, _, _, err := memoryDocBuildGroupPrompt(v3214B)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prompt, "喜欢猫") || !strings.Contains(prompt, "周日打球") {
+		t.Fatalf("legacy group prompt:\n%s", prompt)
+	}
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
+	if err := v3214SetOptout(carol, true); err != nil {
+		t.Fatal(err)
+	}
+	if s := stored(); strings.Contains(s, "杭州") || !strings.Contains(s, "周日打球") || !strings.Contains(s, "主人设定") {
+		t.Fatalf("after opt-out: %s", s)
+	}
+	if _, err := v3214Forget(v3214Alice, v3214A, v3214ForgetTerms("我喜欢猫")); err != nil {
+		t.Fatal(err)
+	}
+	if s := stored(); strings.Contains(s, "喜欢猫") || !strings.Contains(s, "主人设定") {
+		t.Fatalf("after forget: %s", s)
+	}
+
+	// A legacy group rebuild overtaken by an opt-out stores nothing and
+	// keeps its cursor.
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "0")
+	v3214Say(t, v3214A, v3214Bob, "周五一起爬山吧", 0)
+	before, _ := memoryDocGet("group", v3214A)
+	oldMd := mdCallModel
+	mdCallModel = func(string, bool) (string, error) {
+		if err := v3214SetOptout(v3214Bob, true); err != nil {
+			t.Fatal(err)
+		}
+		return "## 群概况\n## 常聊话题\n- 爬山\n## 群梗和黑话\n## 约定和近期大事\n- 周五一起爬山", nil
+	}
+	defer func() { mdCallModel = oldMd }()
+	if _, err := memoryDocRebuildGroup(v3214A, false, ""); err == nil {
+		t.Fatal("legacy group result stored after an opt-out during the call")
+	}
+	after, _ := memoryDocGet("group", v3214A)
+	if after != nil && (strings.Contains(after.Doc, "爬山") || (before != nil && after.CursorID != before.CursorID)) {
+		t.Fatalf("group document changed: %+v", after)
+	}
+	mdCallModel = oldMd
+	t.Setenv("CW_V3214_MEMORY_ITEMS", "1")
+
+	// A partial privacy schema is an error, not "never used", and the raw
+	// notes then store nothing.
+	if err := stateTx(func(tx dbq) error {
+		_, err := tx.Exec("DROP TABLE v3214_memory_suppress")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3214SchemaMu.Lock()
+	v3214SchemaReady = ""
+	v3214SchemaMu.Unlock()
+	v3214ResetOptoutCache()
+	if _, err := v3214Privacy(nil); err == nil {
+		t.Fatal("partial privacy tables read as empty")
+	}
+	if v3214RawAllowed(db, v3214Alice, pyrt.Now(), "我在学吉他") {
+		t.Fatal("raw note allowed with an unreadable privacy state")
 	}
 }

@@ -237,12 +237,17 @@ func v3214TablesExistErr(q dbq) (bool, error) {
 	if ready {
 		return true, nil
 	}
-	var name sql.NullString
-	err := q.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name='v3214_memory_optout'").Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	var n int
+	if err := q.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('v3214_memory_optout', 'v3214_memory_suppress')").Scan(&n); err != nil {
+		return false, err
 	}
-	return err == nil, err
+	switch n {
+	case 0:
+		return false, nil // never used
+	case 2:
+		return true, nil
+	}
+	return false, mdErr("privacy_tables_partial") // one of the two: not "never used"
 }
 
 // --------------------------------------------------------------------- text
@@ -578,6 +583,22 @@ func v3214StateWrite(fn func() error) error {
 	return fn()
 }
 
+// v3214PrivacyMark returns the state generation, which every opt-out and
+// forget write bumps when it starts and when it ends.
+func v3214PrivacyMark() uint64 {
+	v3214StateMu.Lock()
+	defer v3214StateMu.Unlock()
+	return v3214StateGen
+}
+
+// v3214PrivacyUnchanged reports that no opt-out or forget write started or
+// ran since mark was taken.
+func v3214PrivacyUnchanged(mark uint64) bool {
+	v3214StateMu.Lock()
+	defer v3214StateMu.Unlock()
+	return v3214StatePending == 0 && v3214StateGen == mark
+}
+
 // v3214LoadState returns the cached state, or reads it through q. The mutex
 // is never held across a query, so a reader waiting on SQLite cannot block a
 // writer that only needs the cache; a load is cached only if no write ran or
@@ -597,31 +618,9 @@ func v3214LoadState(q dbq) (*v3214State, bool) {
 		return nil, false // not cached; the caller decides
 	}
 	if exists {
-		rows, err := q.Query("SELECT wxid, since FROM v3214_memory_optout")
-		if err != nil {
-			return nil, false // not cached; the caller fails open for this call
+		if err := v3214ReadState(q, st); err != nil {
+			return nil, false // nothing partial is used or cached
 		}
-		for rows.Next() {
-			var w string
-			var s float64
-			if rows.Scan(&w, &s) == nil {
-				st.since[w] = s
-			}
-		}
-		rows.Close()
-		rows, err = q.Query("SELECT subject, terms FROM v3214_memory_suppress WHERE scope='member'")
-		if err != nil {
-			return nil, false
-		}
-		for rows.Next() {
-			var w, raw string
-			if rows.Scan(&w, &raw) == nil {
-				if terms := strings.Fields(raw); len(terms) > 0 {
-					st.suppress[w] = append(st.suppress[w], terms)
-				}
-			}
-		}
-		rows.Close()
 	}
 	v3214StateMu.Lock()
 	if v3214StatePending == 0 && v3214StateGen == gen && DB_FILE == db {
@@ -629,6 +628,44 @@ func v3214LoadState(q dbq) (*v3214State, bool) {
 	}
 	v3214StateMu.Unlock()
 	return st, true
+}
+
+// v3214ReadState fills st from the opt-out and forget tables; any query,
+// scan or iteration error fails the whole read.
+func v3214ReadState(q dbq, st *v3214State) error {
+	rows, err := q.Query("SELECT wxid, since FROM v3214_memory_optout")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var w string
+		var s float64
+		if err := rows.Scan(&w, &s); err != nil {
+			rows.Close()
+			return err
+		}
+		st.since[w] = s
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	rows, err = q.Query("SELECT subject, terms FROM v3214_memory_suppress WHERE scope='member'")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var w, raw string
+		if err := rows.Scan(&w, &raw); err != nil {
+			return err
+		}
+		if terms := strings.Fields(raw); len(terms) > 0 {
+			st.suppress[w] = append(st.suppress[w], terms)
+		}
+	}
+	return rows.Err()
 }
 
 // v3214ResetOptoutCache drops the cached state; the next use reloads it.
@@ -1014,6 +1051,14 @@ func v3214Privacy(q dbq) (*v3214State, error) {
 	return st, nil
 }
 
+// v3214SentAt is when a message was sent, or now when that is unknown.
+func v3214SentAt(sent float64) float64 {
+	if sent > 0 {
+		return sent
+	}
+	return pyrt.Now()
+}
+
 // OptedOut reports whether the member has opted out (and not back in).
 func (st *v3214State) OptedOut(wxid string) bool {
 	since, has := st.since[wxid]
@@ -1035,6 +1080,15 @@ func (st *v3214State) EpisodeView(m GroupMemory) ([]GroupMemoryMessage, bool) {
 			continue
 		}
 		out = append(out, x)
+	}
+	// The title is kept longer than a line, so check it on its own too; its
+	// sender is not stored, so any member's forget request counts.
+	for _, list := range st.suppress {
+		for _, terms := range list {
+			if !titleHidden && m.Anchor != "" && v3214Hits(terms, m.Anchor) >= v3214Need(terms) {
+				titleHidden = true
+			}
+		}
 	}
 	return out, titleHidden
 }

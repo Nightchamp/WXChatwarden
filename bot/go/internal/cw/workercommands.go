@@ -453,7 +453,7 @@ func (w *GroupWorker) v3172HandleProfileRequest(ev *store.Event, explicit bool, 
 			pyrt.Log(fmt.Sprintf("[v3.172-profile-request] group=%s local_id=%d member_hash=%s cooldown=yes changed=no", name, localID, memberHash))
 			return nil
 		}
-		_, summary, err := memoryDocRebuildMember(wxid, w.chatName, extra, true, true, "member_request")
+		_, summary, err := memoryDocRebuildMemberAt(wxid, w.chatName, extra, float64(ev.Timestamp), true, true, "member_request")
 		if err != nil {
 			var mde *MemoryDocError
 			if !errors.As(err, &mde) {

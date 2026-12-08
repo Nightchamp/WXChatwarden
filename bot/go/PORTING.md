@@ -201,14 +201,21 @@ default, so with the defaults both bots still behave the same.
   nothing new is learned (a queue may still hold an opted-out message).
   Lines a member asked to forget, and every line of a member who opted
   out or sent before opting back in, never reach the extraction model or
-  group recall, explicit "记住…" text included; the v3.172 rebuilds and
-  the v3.40 group snapshots (written and shown) skip them too, with the
-  setting on or off. Opting out also deletes group items resting on the
-  member's lines, and a group rebuild re-reads the state when it commits,
-  dropping operations that cite a line withdrawn while the model ran. The
-  state is read once before a scan (never per row while a result set holds
-  a pooled connection), matching uses the whole message, and when it
-  cannot be read nothing is sent or stored. Explicit history lookups
+  group recall, explicit "记住…" text included (judged by when it was
+  sent, not when the queued job runs); the v3.172 rebuilds and the v3.40
+  group snapshots (written and shown, titles included) skip them too, with
+  the setting on or off. Opting out also deletes group items resting on
+  the member's lines; opting out or forgetting also removes the withdrawn
+  lines from stored v3.40 snapshots (owner-set group settings stay). A
+  v3.214 group rebuild re-reads the state when it commits, dropping
+  operations that cite a line withdrawn while the model ran; a v3.172
+  group rebuild overtaken by any opt-out or forget stores nothing and
+  keeps its cursor. The state is read once before a scan (never per row
+  while a result set holds a pooled connection), matching uses the whole
+  message, and when it cannot be read (including only one of its two
+  tables existing) nothing is sent or stored. Group items seeded from a
+  v3.172 document carry no senders, so an opt-out cannot find them; they
+  fade or are superseded like other items. Explicit history lookups
   ("昨天聊了什么"), the recent context window and image notes are chat
   history, not memory, and are not filtered. The tables are created on
   first use, so with the setting off the state database is unchanged.

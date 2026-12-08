@@ -175,6 +175,9 @@ func v3214ForgetLocked(wxid, chat string, terms []string) ([]string, error) {
 		if err := v3214ForgetRaw(tx, wxid, terms, need); err != nil {
 			return err
 		}
+		if err := v3214ScrubSnapshots(tx, wxid, terms, need); err != nil {
+			return err
+		}
 		if _, err := tx.Exec("INSERT INTO v3214_memory_suppress (scope, subject, terms, created_at) VALUES ('member', ?, ?, ?)",
 			wxid, strings.Join(terms, " "), now); err != nil {
 			return err
@@ -277,6 +280,9 @@ func v3214SetOptoutLocked(wxid string, on bool) error {
 		// Group items resting on the member's lines go as well, with the
 		// documents they appear in.
 		if err := v3214ForgetGroupCopies(tx, wxid, nil, 0); err != nil {
+			return err
+		}
+		if err := v3214ScrubSnapshots(tx, wxid, nil, 0); err != nil {
 			return err
 		}
 		if _, err := tx.Exec("DELETE FROM v3172_memory_doc WHERE scope='member' AND subject=?", wxid); err != nil {
@@ -447,6 +453,69 @@ func v3214ForgetGroupCopies(tx dbq, wxid string, terms []string, need int) error
 		}
 		if _, err := tx.Exec("UPDATE v3172_memory_doc SET doc=?, history_json='[]', updated_at=? WHERE scope='group' AND subject=?",
 			v3214RenderGroup(active, now), now, group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// v3214ScrubSnapshots removes a member's withdrawn lines from the stored
+// v3.40 group snapshots: all their lines on opting out (terms nil), or the
+// lines matching a forget request. A snapshot whose title matches the
+// request, whose title was one of the removed lines, or that is left empty
+// goes entirely. Owner-set group settings are kept.
+func v3214ScrubSnapshots(tx dbq, wxid string, terms []string, need int) error {
+	rows, err := tx.Query("SELECT chat, memories_json FROM v340_group_memory")
+	if err != nil {
+		return err
+	}
+	type snap struct{ chat, raw string }
+	var all []snap
+	for rows.Next() {
+		var chat, raw sql.NullString
+		if err := rows.Scan(&chat, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, snap{chat.String, raw.String})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, s := range all {
+		changed := false
+		var kept []GroupMemory
+		for _, m := range _v340_parse_memories(s.raw) {
+			if m.Manual {
+				kept = append(kept, m)
+				continue
+			}
+			drop := terms != nil && m.Anchor != "" && v3214Hits(terms, m.Anchor) >= need
+			var msgs []GroupMemoryMessage
+			for _, x := range m.Messages {
+				if _v317_sender_wxid(x.Sender) == wxid && (terms == nil || v3214Hits(terms, x.Text) >= need) {
+					changed = true
+					if m.Anchor != "" && x.Text != "" && (strings.Contains(x.Text, m.Anchor) || strings.Contains(m.Anchor, x.Text)) {
+						drop = true
+					}
+					continue
+				}
+				msgs = append(msgs, x)
+			}
+			if drop || len(msgs) == 0 {
+				changed = true
+				continue
+			}
+			m.Messages = msgs
+			kept = append(kept, m)
+		}
+		if !changed {
+			continue
+		}
+		if _, err := tx.Exec("UPDATE v340_group_memory SET memories_json=?, updated_at=? WHERE chat=?",
+			dumpsMemories(kept), pyrt.Now(), s.chat); err != nil {
 			return err
 		}
 	}

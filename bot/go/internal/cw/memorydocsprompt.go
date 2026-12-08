@@ -148,7 +148,7 @@ type MemberPrompt struct {
 	NGroups int
 }
 
-func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary bool) (*MemberPrompt, error) {
+func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, extraSent float64, wantSummary bool) (*MemberPrompt, error) {
 	groups := mdEnabledGroups()
 	chats := make([]string, len(groups))
 	cfgByName := map[string]pyrt.GroupCfg{}
@@ -189,7 +189,7 @@ func memoryDocBuildMemberPrompt(wxid, currentChat, extraText string, wantSummary
 	if err != nil {
 		return nil, err
 	}
-	if extraText != "" && priv.Hidden(wxid, extraText, pyrt.Now()) {
+	if extraText != "" && priv.Hidden(wxid, extraText, v3214SentAt(extraSent)) {
 		extraText = ""
 	}
 	for _, r := range rows {
