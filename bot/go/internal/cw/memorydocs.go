@@ -198,6 +198,25 @@ func mdStoreSuccess(scope, subject, doc string, cursorID int64) error {
 	return stateTx(func(tx dbq) error { return mdStoreSuccessTx(tx, scope, subject, doc, cursorID, t) })
 }
 
+// mdStoreSuccessIf is mdStoreSuccess that refuses (privacy_changed) when the
+// v3.214 opt-out or forget state changed since mark: the result may rest on
+// lines withdrawn while the model ran. Checked inside the write transaction,
+// which opt-out and forget writes are serialised with.
+func mdStoreSuccessIf(scope, subject, doc string, cursorID int64, mark uint64) error {
+	if _, err := mdDB(); err != nil {
+		return err
+	}
+	t := pyrt.Now()
+	mdDocLock.Lock()
+	defer mdDocLock.Unlock()
+	return stateTx(func(tx dbq) error {
+		if !v3214PrivacyUnchanged(mark) {
+			return mdErr("privacy_changed")
+		}
+		return mdStoreSuccessTx(tx, scope, subject, doc, cursorID, t)
+	})
+}
+
 // mdStoreSuccessTx is mdStoreSuccess inside the caller's transaction; the
 // caller holds mdDocLock and has ensured the schema.
 func mdStoreSuccessTx(tx dbq, scope, subject, doc string, cursorID int64, t float64) error {
@@ -302,8 +321,15 @@ func mdKind(err error) (string, bool) {
 
 // memoryDocRebuildMember is memory_docs.rebuild_member; it returns (doc, summary).
 func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, explicit bool, reason string) (string, string, error) {
+	return memoryDocRebuildMemberAt(wxid, currentChat, extraText, 0, wantSummary, explicit, reason)
+}
+
+// memoryDocRebuildMemberAt is memoryDocRebuildMember with the time the
+// explicit text was sent (0: now). v3.214 judges the grace window after
+// opting back in by that time, not by when the queued job runs.
+func memoryDocRebuildMemberAt(wxid, currentChat, extraText string, extraSent float64, wantSummary, explicit bool, reason string) (string, string, error) {
 	if v3214Enabled() {
-		return v3214RebuildMember(wxid, currentChat, extraText, wantSummary, explicit, reason)
+		return v3214RebuildMember(wxid, currentChat, extraText, extraSent, wantSummary, explicit, reason)
 	}
 	if reason == "" {
 		reason = "scheduled"
@@ -338,7 +364,7 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 	var maxID int64
 	var nNew int
 	err := func() error {
-		mp, err := memoryDocBuildMemberPrompt(wxid, currentChat, extraText, wantSummary)
+		mp, err := memoryDocBuildMemberPrompt(wxid, currentChat, extraText, extraSent, wantSummary)
 		if err != nil {
 			return err
 		}
@@ -404,6 +430,9 @@ func memoryDocRebuildGroup(chatName string, explicit bool, reason string) (strin
 	var doc string
 	var maxID int64
 	var nNew int
+	// v3.214, whatever the setting: an opt-out or forget that lands while the
+	// model runs voids this result (the cursor stays, so it is retried).
+	mark := v3214PrivacyMark()
 	err := func() error {
 		prompt, mid, n, err := memoryDocBuildGroupPrompt(chat)
 		if err != nil {
@@ -427,9 +456,13 @@ func memoryDocRebuildGroup(chatName string, explicit bool, reason string) (strin
 		mdLog("group", chat, reason, false, started, pyrt.ErrName(err), 0, 0)
 		return "", mdErr("internal")
 	}
-	serr := mdStoreSuccess("group", chat, doc, maxID)
+	serr := mdStoreSuccessIf("group", chat, doc, maxID, mark)
 	unlock()
 	if serr != nil {
+		if kind, ok := mdKind(serr); ok {
+			mdStoreFailure("group", chat)
+			mdLog("group", chat, reason, false, started, kind, 0, 0)
+		}
 		return "", serr
 	}
 	mdLog("group", chat, reason, true, started, "", nNew, pystr.Len(doc))

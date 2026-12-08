@@ -696,7 +696,7 @@ func v3214SharedKind(it v3214Item) bool {
 
 // ------------------------------------------------------------------ member
 
-func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explicit bool, reason string) (string, string, error) {
+func v3214RebuildMember(wxid, currentChat, extraText string, extraSent float64, wantSummary, explicit bool, reason string) (string, string, error) {
 	if reason == "" {
 		reason = "scheduled"
 	}
@@ -776,7 +776,7 @@ func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explic
 	}
 	// "记住…" text is checked like any other line: inside the grace window
 	// after opting back in, or repeating a forgotten fact, it is not sent.
-	if extraText != "" && currentChat != "" && !priv.Hidden(wxid, extraText, pyrt.Now()) {
+	if extraText != "" && currentChat != "" && !priv.Hidden(wxid, extraText, v3214SentAt(extraSent)) {
 		if v := mdLine(extraText); v != "" {
 			lines[0] = v3214Line{N: 0, Chat: currentChat, Content: v, Created: pyrt.Now()}
 			textLines = append([]string{"#0 [" + tagOf[currentChat] + " 此人刚刚明确要求机器人记住] " + v}, textLines...)
