@@ -308,6 +308,13 @@ func _v317_remember_in_conn(q dbq, chatName, senderID, content string, timestamp
 	if t == 0 {
 		t = pyrt.Now()
 	}
+	// v3.214: no raw memory while opted out, from before opting back in, or
+	// of something the member asked to forget. Checked even with the setting
+	// off, so turning it off never undoes a member's request; a database
+	// that never had the feature has no such rows (one cached schema read).
+	if !v3214RawAllowed(q, wxid, text, t) {
+		return false, nil
+	}
 	var r0, r1 sql.NullString
 	var cnt sql.NullInt64
 	var first sql.NullFloat64

@@ -195,7 +195,13 @@ func mdStoreSuccess(scope, subject, doc string, cursorID int64) error {
 	t := pyrt.Now()
 	mdDocLock.Lock()
 	defer mdDocLock.Unlock()
-	return stateTx(func(tx dbq) error {
+	return stateTx(func(tx dbq) error { return mdStoreSuccessTx(tx, scope, subject, doc, cursorID, t) })
+}
+
+// mdStoreSuccessTx is mdStoreSuccess inside the caller's transaction; the
+// caller holds mdDocLock and has ensured the schema.
+func mdStoreSuccessTx(tx dbq, scope, subject, doc string, cursorID int64, t float64) error {
+	{
 		var prev, hist sql.NullString
 		err := tx.QueryRow("SELECT doc, history_json FROM v3172_memory_doc WHERE scope=? AND subject=?", scope, subject).Scan(&prev, &hist)
 		history := []any{}
@@ -231,7 +237,7 @@ func mdStoreSuccess(scope, subject, doc string, cursorID int64) error {
 			"history_json=excluded.history_json",
 			scope, subject, doc, cursorID, t, t, pyjson.MustDumps(history, pyjson.Options{}))
 		return err
-	})
+	}
 }
 
 func mdStoreFailure(scope, subject string) error {
@@ -253,11 +259,19 @@ func memoryDocDelete(scope, subject string) error {
 	if _, err := mdDB(); err != nil {
 		return err
 	}
+	// The subject lock first (as a rebuild takes it), so an in-flight
+	// rebuild cannot write the cleared profile back.
+	lock := mdSubjectLock(scope, subject)
+	lock.Lock()
+	defer lock.Unlock()
 	mdDocLock.Lock()
 	defer mdDocLock.Unlock()
 	return stateTx(func(tx dbq) error {
-		_, err := tx.Exec("DELETE FROM v3172_memory_doc WHERE scope=? AND subject=?", scope, subject)
-		return err
+		if _, err := tx.Exec("DELETE FROM v3172_memory_doc WHERE scope=? AND subject=?", scope, subject); err != nil {
+			return err
+		}
+		// v3.214: clearing a profile also drops its items, if any exist.
+		return v3214DeleteSubject(tx, scope, subject, "owner_clear")
 	})
 }
 
@@ -288,6 +302,13 @@ func mdKind(err error) (string, bool) {
 
 // memoryDocRebuildMember is memory_docs.rebuild_member; it returns (doc, summary).
 func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, explicit bool, reason string) (string, string, error) {
+	if v3214Enabled() {
+		return v3214RebuildMember(wxid, currentChat, extraText, wantSummary, explicit, reason)
+	}
+	// A v3.214 opt-out also holds with the setting off.
+	if v3214OptedOutRead(_v317_sender_wxid("dbwxid:" + wxid)) {
+		return "", "", mdErr("opted_out")
+	}
 	if reason == "" {
 		reason = "scheduled"
 	}
@@ -356,6 +377,9 @@ func memoryDocRebuildMember(wxid, currentChat, extraText string, wantSummary, ex
 }
 
 func memoryDocRebuildGroup(chatName string, explicit bool, reason string) (string, error) {
+	if v3214Enabled() {
+		return v3214RebuildGroup(chatName, explicit, reason)
+	}
 	if reason == "" {
 		reason = "scheduled"
 	}

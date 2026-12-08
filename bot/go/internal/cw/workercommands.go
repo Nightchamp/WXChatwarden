@@ -418,6 +418,11 @@ func (w *GroupWorker) v3172HandleProfileRequest(ev *store.Event, explicit bool, 
 	if !ok {
 		return false, nil
 	}
+	// v3.214: "记住我…" writes the sender's own items, so the sender must be
+	// proven by the database, not parsed from the message content.
+	if v3214Enabled() && (pystr.Strip(ev.DBSenderWxid) == "" || pystr.Strip(ev.DBSenderWxid) != pystr.Strip(ev.SenderUsername)) {
+		return false, nil
+	}
 	name := pyrt.Repr(w.chatName)
 	sender := pystr.Strip(ev.SenderUsername)
 	localID := ev.LocalID
@@ -426,6 +431,13 @@ func (w *GroupWorker) v3172HandleProfileRequest(ev *store.Event, explicit bool, 
 	run := runJob(func(isCurrent func() bool) error {
 		if wxid == "" {
 			return w.sendFixed("暂时没法为你整理画像")
+		}
+		if v3214OptedOutRead(wxid) {
+			if err := w.sendFixed("你之前让我别记你，所以没有更新。想恢复就说“可以记我了”"); err != nil {
+				return err
+			}
+			pyrt.Log(fmt.Sprintf("[v3.172-profile-request] group=%s local_id=%d member_hash=%s opted_out=yes changed=no", name, localID, memberHash))
+			return nil
 		}
 		if extra != "" && _v317_is_sensitive_text(extra) {
 			if err := w.sendFixed("这类敏感信息我不会记录"); err != nil {

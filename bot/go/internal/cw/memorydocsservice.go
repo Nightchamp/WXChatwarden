@@ -147,6 +147,10 @@ func memoryDocDueJobs(nowT float64) ([]MemoryDocJob, error) {
 		if count < MD_MEMBER_MIN_NEW {
 			continue
 		}
+		// v3.214 opt-out holds whatever the setting (no rows: never true).
+		if v3214OptedOut(db, wxid) {
+			continue
+		}
 		if entry != nil && entry.Doc != "" && nowT-entry.UpdatedAt < MD_MEMBER_MIN_INTERVAL {
 			continue
 		}

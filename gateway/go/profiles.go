@@ -86,6 +86,10 @@ var profiles = map[string]profile{
 	"history_summary": {system: structuredPrompt, timeout: 90 * time.Second, tier: "default", fields: []field{
 		{name: "summary", max: 60000, nonempty: true},
 	}},
+	"memory_extract": {system: structuredPrompt, timeout: 90 * time.Second, tier: "default", fields: []field{
+		{name: "items", max: 12000},
+		{name: "summary", max: 300},
+	}},
 	"settings_intent": {system: structuredPrompt, timeout: 45 * time.Second, tier: "default", fields: []field{
 		{name: "commands", max: 3000},
 		{name: "reply", max: 600, nonempty: true},

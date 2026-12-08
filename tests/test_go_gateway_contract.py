@@ -32,6 +32,7 @@ STRUCTURED = {
     "welcome": {"text": "欢迎"},
     "history_summary": {"summary": "示例"},
     "settings_intent": {"commands": "", "reply": "示例"},
+    "memory_extract": {"items": "新增|偏好|#1|示例", "summary": ""},
     "voice_transcript": {"speech_detected": True, "transcript": "示例"},
 }
 

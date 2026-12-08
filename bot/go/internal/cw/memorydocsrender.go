@@ -153,6 +153,16 @@ func memoryDocRenderGroup(doc string) string {
 // memoryDocsMemberContextBlock is memory_docs.member_context_block; lookup
 // errors degrade to "" exactly like the Python try/except.
 func memoryDocsMemberContextBlock(wxid, chatName string) (string, error) {
+	if v3214Enabled() {
+		if v3214OptedOutRead(wxid) {
+			return "", nil
+		}
+		// v3.214: render from the live items, so expired plans and
+		// forgotten items drop out without waiting for a rebuild.
+		if doc, ok, err := v3214MemberDocFor(wxid, chatName); err != nil || ok {
+			return memoryDocRenderMemberForChat(doc, chatName), err
+		}
+	}
 	entry, err := memoryDocGet("member", wxid)
 	if err != nil || entry == nil || entry.Doc == "" {
 		return "", nil
@@ -161,6 +171,11 @@ func memoryDocsMemberContextBlock(wxid, chatName string) (string, error) {
 }
 
 func memoryDocsGroupContextBlock(chatName string) (string, error) {
+	if v3214Enabled() {
+		if doc, ok, err := v3214GroupDocFor(chatName); err != nil || ok {
+			return memoryDocRenderGroup(doc), err
+		}
+	}
 	entry, err := memoryDocGet("group", chatName)
 	if err != nil || entry == nil || entry.Doc == "" {
 		return "", nil
