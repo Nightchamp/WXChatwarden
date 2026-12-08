@@ -991,3 +991,29 @@ func v3214Forgotten(wxid, text string) bool {
 	}
 	return false
 }
+
+// v3214Hidden reports whether one group line must stay out of memory input
+// and recall, whatever the setting: its sender opted out, said it before
+// opting back in, or asked to forget it.
+func v3214Hidden(wxid, text string, created float64) bool {
+	if wxid == "" {
+		return false
+	}
+	db, err := stateRead()
+	if err != nil {
+		return false
+	}
+	st, ok := v3214LoadState(db)
+	if !ok {
+		return false
+	}
+	if since, has := st.since[wxid]; has && (since == 0 || created < since) {
+		return true
+	}
+	for _, terms := range st.suppress[wxid] {
+		if v3214Hits(terms, text) >= v3214Need(terms) {
+			return true
+		}
+	}
+	return false
+}

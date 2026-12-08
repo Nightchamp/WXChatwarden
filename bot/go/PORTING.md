@@ -197,9 +197,13 @@ default, so with the defaults both bots still behave the same.
   never repeat the forgotten text, and owner-pinned facts stay. "记住我…"
   also needs a database-proven sender when the setting is on. Opt-outs
   and forget terms keep applying to the raw v3.17 notes even after the
-  setting is turned off again, and for two minutes after "可以记我了"
-  nothing new is learned (a queue may still hold an opted-out message). The tables are created on first use, so with
-  the setting off the state database is unchanged.
+  setting is turned off again, and for ten minutes after "可以记我了"
+  nothing new is learned (a queue may still hold an opted-out message).
+  Lines a member asked to forget, and every line of a member who opted
+  out or sent before opting back in, never reach the extraction model or
+  group recall; the v3.172 group rebuild skips them too, with the setting
+  on or off. The tables are created on first use, so with the setting off
+  the state database is unchanged.
 
 ## Module map
 

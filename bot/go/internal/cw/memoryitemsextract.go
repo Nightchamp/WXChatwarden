@@ -685,6 +685,9 @@ func v3214RebuildMember(wxid, currentChat, extraText string, wantSummary, explic
 		if since > 0 && row.Created < since {
 			continue // said before "可以记我了", e.g. a late history backfill
 		}
+		if v3214Forgotten(wxid, row.Content) {
+			continue // asked to forget: never sent to the model
+		}
 		if v := mdLine(row.Content); v != "" {
 			all = append(all, v3214Line{ID: row.ID, Chat: row.Chat, Content: v, Created: row.Created})
 		}
@@ -916,6 +919,9 @@ func v3214RebuildGroup(chatName string, explicit bool, reason string) (string, e
 		maxID = max(maxID, id)
 		if _v317_sender_wxid(sender) == "" {
 			continue
+		}
+		if v3214Hidden(_v317_sender_wxid(sender), content, created) {
+			continue // opted out or asked to forget: never sent to the model
 		}
 		if v := mdLine(content); v != "" {
 			all = append(all, grow{v3214Line{ID: id, Chat: chat, Content: v, Created: created, Sender: sender}, sender})
