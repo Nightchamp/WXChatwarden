@@ -39,6 +39,13 @@ func callVisionReplyViewed(cfg pyrt.GroupCfg, question, senderIdentity, imagePat
 		"线索不足时说明缺什么信息，不猜实体、不输出调查标记。" +
 		"纯视觉描述、美感或普通图片问题直接回答；普通事实可自行判断是否需要公开网页核验。" +
 		"\n只输出最后回复，不输出过程、服务器路径、uid或内部权限标记。"
+	current := question
+	if rawQuestion != nil {
+		current = *rawQuestion
+	}
+	if hint := imageGenHowToHint(current); hint != "" {
+		guidance += "\n\n" + hint
+	}
 	result, err := executeVision(prompt+guidance, imagePath)
 	if err != nil {
 		if e, ok := asLLMError(err); ok {
@@ -319,6 +326,8 @@ func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string
 	routed := []string{prompt}
 	if imageGenEnabled() && allowImagegen {
 		routed = append(routed, _IMAGE_GEN_GATE_GUIDANCE)
+	} else if hint := imageGenHowToHint(current); hint != "" {
+		routed = append(routed, hint)
 	}
 	routed = append(routed, "[本轮后端规则]\n"+
 		"是否需要普通联网搜索由你根据当前问题判断。非时效闲聊不要无谓搜索；"+
