@@ -203,6 +203,13 @@ func (w *GroupWorker) replyJobCheckReply(j *replyJob) (bool, error) {
 			pyrt.Log(fmt.Sprintf("[v3.22-imagegen] group=%s local_id=%d marker_suppressed=yes reason=runtime-disabled", name, ev.LocalID))
 		}
 	}
+	if isImageGenMarker(j.reply) {
+		// A text or Vision route chosen by the decision service never starts
+		// generation; say how to ask instead of sending the marker.
+		pyrt.Log(fmt.Sprintf("[v3.215-imagegen-howto] group=%s local_id=%d marker_suppressed=yes route=%s", name, ev.LocalID, pyrt.OrStr(j.mediaRoute, "none")))
+		j.reply = imageGenRouteNotice()
+		j.imageViewed = false
+	}
 	if isInternalImageGenMarkerLike(j.reply) {
 		pyrt.Log(fmt.Sprintf("[v3.74-imagegen-marker-guard] group=%s local_id=%d invalid_marker_suppressed=yes route=imagegen-no", name, ev.LocalID))
 		_, err := w.replySendFixedGuarded(j.generation, ev, "刚才生图路由没拿到有效描述。你再说一次想画什么，我继续。")
