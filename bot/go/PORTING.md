@@ -271,4 +271,4 @@ chain. Paths below are under `internal/cw` unless they name a package.
 | decision_client.py | decision.go |
 | sinks.py | uisend.go (console, jsonl); other sinks via the bridge |
 | a11y_dump.py | Python only (desktop diagnostics) |
-| rust_accel.py | not needed |
+| rust_accel.py | Python only: the helper loads it for the optional Rust `emoticon` feature |

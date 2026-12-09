@@ -129,15 +129,15 @@ sleep 10 && cat data/outbox.jsonl      # 机器人的回复（演示用的假模
 
 ### 关于 Go 版与 Python 版
 
-机器人只有 Go 实现。早期的 Python 版机器人已在 v3.214 之后移除，不再提供切换。仓库里仍保留两部分 Python：
+机器人只有 Go 实现。早期的 Python 版机器人已在 v3.214 之后移除，不再提供切换；原来用 `-f docker-compose.go-bot.yml` 启动的，去掉这个参数即可。仓库里仍保留两部分 Python：
 
-- `gateway/server.py`：默认的模型网关。也可以用 `-f docker-compose.go.yml` 改用 Go 网关。
+- `gateway/server.py`：默认的模型网关。要改用 Go 网关，运行 `docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d`。
 - `bot/pybridge.py` 及其依赖的 `bot/chatwarden/` 模块：Go 版通过它完成 SILK 语音解码、桌面（AT-SPI）发送端和部分图片解码。
 
 以下功能从一开始就只有 Go 版：
 
 - 图片记忆（`CW_V3213_IMAGE_MEMORY=1`）：记住机器人在群图片里看到的内容。
-- 带引用的记忆条目（`CW_V3214_MEMORY_ITEMS=1`）：长期记忆以条目形式保存并附原话出处，支持过期、成员「忘掉 / 别记我」。撤回或已删除的消息不会进入记忆。
+- 带引用的记忆条目（`CW_V3214_MEMORY_ITEMS=1`）：长期记忆以条目形式保存并附原话出处，支持过期。成员可以说「忘掉我…」「别记我」「可以记我了」：要求忘掉的原话，以及选择不被记住的成员的发言，都不会再送去提炼或被回忆。
 
 移植与测试细节见 [bot/go/PORTING.md](bot/go/PORTING.md)。
 

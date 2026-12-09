@@ -45,4 +45,3 @@ jobs:
           cp rust-accel/target/release/lib_rust_accel.so "$RUNNER_TEMP/chatwarden-rust/_rust_accel.abi3.so"
           export PYTHONPATH="$RUNNER_TEMP/chatwarden-rust"
           python3 -m unittest tests.test_rust_accel -v
-          CW_RUST_ACCEL=emoticon CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_demo.sh

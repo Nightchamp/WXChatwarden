@@ -132,15 +132,15 @@ sleep 10 && cat data/outbox.jsonl      # the bot's reply (from the demo fake mod
 
 ### Go bot and the remaining Python
 
-The bot has only the Go implementation. The earlier Python bot was removed after v3.214, so there is no switch back. Two Python parts remain in the repository:
+The bot has only the Go implementation. The earlier Python bot was removed after v3.214, so there is no switch back; if you started it with `-f docker-compose.go-bot.yml`, drop that file. Two Python parts remain in the repository:
 
-- `gateway/server.py`: the default model gateway. Add `-f docker-compose.go.yml` to use the Go gateway instead.
+- `gateway/server.py`: the default model gateway. To use the Go gateway instead, run `docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d`.
 - `bot/pybridge.py` and the `bot/chatwarden/` modules it needs: the Go bot calls it for SILK voice decoding, the desktop (AT-SPI) sinks and some image decoding.
 
 These features have always been Go-only:
 
 - Image memory (`CW_V3213_IMAGE_MEMORY=1`): remembers what the bot saw in group images.
-- Cited memory items (`CW_V3214_MEMORY_ITEMS=1`): long-term memory is kept as items that quote their source lines, with expiry and member "forget / don't remember me" commands. Withdrawn or deleted messages never enter memory.
+- Cited memory items (`CW_V3214_MEMORY_ITEMS=1`): long-term memory is kept as items that quote their source lines, with expiry. Members can say 忘掉我… (forget), 别记我 (stop remembering me) and 可以记我了 (resume): lines a member asked to forget, and everything said by a member who opted out, are no longer sent for extraction or recalled.
 
 See [bot/go/PORTING.md](bot/go/PORTING.md) for porting and test details.
 
