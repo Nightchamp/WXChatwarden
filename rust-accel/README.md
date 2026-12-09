@@ -13,10 +13,12 @@ python3 -m unittest tests.test_rust_accel -v
 python3 -m tools.bench_rust_accel
 ```
 
-To try the paths in the Bot, start an offline demo or a test instance with the
-extension on its `PYTHONPATH` and set `CW_RUST_ACCEL` to a comma-separated
-subset of `type49,emoticon,sqlite,wal`. An empty setting uses the existing
-Python paths.
+The Go bot uses only the `emoticon` feature, through its Python helper: put
+the extension on the helper's `PYTHONPATH` (or in `bot/`) and set
+`CW_RUST_ACCEL=emoticon`. The other features accelerated paths of the earlier
+Python bot, which now run in Go; their Rust code and tests stay only as
+reference. The `wal` feature has no Python caller left and no test. An empty
+setting uses the existing Python paths.
 
 | Feature | Trial scope |
 | --- | --- |
@@ -25,7 +27,7 @@ Python paths.
 | `sqlite` | Fetch group and private cursor deltas only for the built-in plain SQLite backend. Use a read-only connection and the same shared SQLite library instance as Python. Other backends and Python installations with a different or statically linked SQLite use the existing reader. |
 | `wal` | Own the Linux inotify descriptor and read its event batches. Python still maps filenames to shards, settles the wake-up, and performs the full-scan fallback. |
 
-The tests use invented message bodies, a synthetic SQLite WAL, generated
+The tests use invented message bodies, a synthetic SQLite database, generated
 animations and temporary directories. The benchmark reports component
 medians; it does not simulate networking, media arrival, model execution or
 chat sending.

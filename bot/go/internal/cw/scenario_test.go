@@ -24,7 +24,8 @@ import (
 )
 
 // The scenario harness replays testdata/scenarios.json and compares the
-// result with what tools/golden/gen_scenarios.py recorded from Python.
+// result with what the retired Python bot produced (generator:
+// bot/go/tools/golden/gen_scenarios.py, removed after v3.214; see git history).
 
 const (
 	scenarioFrozenTime = 1796200000.0
@@ -55,7 +56,7 @@ type scenarioResult struct {
 	DB         map[string][]map[string]any `json:"db"`
 }
 
-// fakeGateway mirrors FakeGateway in gen_scenarios.py.
+// fakeGateway mirrors FakeGateway in the retired gen_scenarios.py.
 type fakeGateway struct {
 	mu       sync.Mutex
 	llm      map[string][]any
@@ -408,7 +409,7 @@ func TestScenarios(t *testing.T) {
 		t.Run(sc.Name, func(t *testing.T) {
 			want, ok := golden[sc.Name]
 			if !ok {
-				t.Fatalf("no golden result; run tools/golden/gen_scenarios.py")
+				t.Fatalf("no golden result; the recordings are frozen, so test new behaviour in its own Go test")
 			}
 			got := runScenario(t, sc)
 			for i := range want.Steps {

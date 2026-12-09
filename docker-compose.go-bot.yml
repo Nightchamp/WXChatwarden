@@ -1,9 +1,0 @@
-# Run the Go bot instead of the Python bot:
-#   docker compose -f docker-compose.yml -f docker-compose.go-bot.yml up -d
-# It reads the same .env, groups.json, state database and message store, so
-# dropping this file switches back to the Python bot with no migration.
-services:
-  bot:
-    build:
-      context: .
-      dockerfile: bot/go/Dockerfile

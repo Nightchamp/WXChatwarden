@@ -8,7 +8,7 @@ import (
 	"wxchatwarden/bot/internal/pyjson"
 )
 
-// TestReferenceURLs mirrors bot/v3_v3210_link_reader_smoke.py.
+// TestReferenceURLs mirrors the retired Python link reader smoke test.
 func TestReferenceURLs(t *testing.T) {
 	saved := REFERENCE_URLS
 	REFERENCE_URLS = true

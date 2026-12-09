@@ -12,7 +12,6 @@ from bot.chatwarden import rust_accel
 from bot.chatwarden.db_backend import PlainBackend
 from bot.chatwarden.db_reader import MessageDb
 from bot.chatwarden.emoticon_pipeline import EmoticonPipeline
-from bot.chatwarden.wal_watcher import WalChangeWatcher
 from tests.test_rust_accel import TABLE, animation_fixture, app_record, enabled, init_db
 
 
@@ -70,35 +69,7 @@ def main():
             for count in (200, 3000):
                 compare(f"SQLite ({count:,} rows)", "sqlite",
                         lambda: db._read_delta_rows(path, TABLE, 0, count, group=True), 100)
-        msg = root / "message"
-        msg.mkdir()
-
-        with enabled():
-            python_watch = WalChangeWatcher(root, settle_seconds=0)
-        with enabled("wal"):
-            rust_watch = WalChangeWatcher(root, settle_seconds=0)
-
-        def prepare():
-            for i in range(500):
-                (msg / f"message_{i}.db").write_bytes(b"synthetic")
-
-        def read_batch(watcher):
-            changed = watcher._drain()
-            if len(changed) != 500:
-                raise RuntimeError("unexpected inotify benchmark event count")
-
-        try:
-            if python_watch.available and rust_watch._native is not None:
-                baseline, native = paired(
-                    lambda: elapsed(lambda: read_batch(python_watch)),
-                    lambda: elapsed(lambda: read_batch(rust_watch)),
-                    30, prepare,
-                )
-                print(f"WAL event drain (500 changed files): Python {baseline:.3f} ms | Rust {native:.3f} ms")
-        finally:
-            python_watch.close()
-            rust_watch.close()
-    print("Medians on generated inputs. WAL timing excludes intentional debounce; media excludes file retrieval and model calls.")
+    print("Medians on generated inputs; media excludes file retrieval and model calls.")
 
 
 if __name__ == "__main__":

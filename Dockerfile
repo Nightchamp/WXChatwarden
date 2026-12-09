@@ -1,3 +1,13 @@
+# One image for both services. The bot runs the Go binary; Python stays in the
+# image for the gateway (gateway/server.py) and for bot/pybridge.py, which the
+# Go bot calls for SILK voice, the desktop (AT-SPI) sinks and media decoding.
+FROM golang:1.26-bookworm AS build
+WORKDIR /src
+COPY bot/go/go.mod bot/go/go.sum ./
+RUN go mod download
+COPY bot/go ./
+RUN CGO_ENABLED=0 go build -trimpath -o /chatwarden-bot ./cmd/chatwarden-bot
+
 FROM python:3.12-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
@@ -8,6 +18,7 @@ COPY gateway /opt/chatwarden/gateway
 COPY tools /opt/chatwarden/tools
 COPY examples /opt/chatwarden/examples
 COPY tests /opt/chatwarden/tests
+COPY --from=build /chatwarden-bot /opt/chatwarden/bin/chatwarden-bot
 WORKDIR /opt/chatwarden
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-CMD ["python3", "bot/bot.py"]
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 CW_BOT_DIR=/opt/chatwarden/bot
+CMD ["/opt/chatwarden/bin/chatwarden-bot"]

@@ -5,7 +5,7 @@
 ## Checklist
 
 - [ ] Every commit is signed off (`git commit -s`), see CONTRIBUTING.md.
-- [ ] `sh tests/run_smokes.sh` passes.
+- [ ] `go test ./...` in `bot/go` and `python3 -m unittest tests.test_gateway` pass.
 - [ ] This PR contains **no** code, keys, offsets, links or instructions for
       decrypting any chat client's data, extracting keys from a process, or
       reverse-engineered private protocols. Such PRs are closed without review.

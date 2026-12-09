@@ -14,48 +14,10 @@ import (
 )
 
 // The deployment options are read once from the environment at start, so
-// both sides run in a child process with the same environment: the Python
-// package, and this test binary in helper mode.
-
-const deployOptionsPython = `
-import json, os, sys
-from chatwarden import config, decision_client, llm_client, owner_settings, paths
-
-case = json.load(open(sys.argv[1], encoding='utf-8'))
-menus = []
-for path in case['menu_files']:
-    os.environ['CW_MODEL_MENU_FILE'] = path
-    menus.append(sorted(owner_settings._load_model_menu()))
-before = [[m, *owner_settings.model_channel(m), owner_settings._model_note(m)] for m in case['ids']]
-remembered = owner_settings.remember_model_sources(case['catalog'])
-after = [[m, *owner_settings.model_channel(m), owner_settings._model_note(m)] for m in case['ids']]
-print(json.dumps({
-    'data_dir': str(paths.DATA_DIR),
-    'groups_file': str(config.GROUPS_FILE),
-    'db_file': str(config.DB_FILE),
-    'pause_file': str(config.PAUSE_FILE),
-    'imagegen_disable': str(config.IMAGE_GEN_DISABLE_FILE),
-    'imagegen_key': str(config.IMAGE_GEN_KEY_FILE),
-    'llm_key': str(llm_client.KEY_FILE),
-    'owner_key': str(llm_client.OWNER_KEY_FILE),
-    'decision_key': str(decision_client.KEY_FILE),
-    'allowed_hosts': sorted(decision_client.ALLOWED_HOSTS),
-    'gateway_dir': llm_client.GATEWAY_DIR,
-    'server_name': llm_client.SERVER_NAME,
-    'owner_display': config.owner_display(),
-    'model_brand': config.MODEL_BRAND,
-    'ops_matches': [bool(config._OWNER_OPS_TARGET_RE.search(t)) for t in case['ops_texts']],
-    'help': owner_settings.HELP,
-    'menu_default': owner_settings.MODEL_MENU_DEFAULT,
-    'menu_hint': owner_settings.MODEL_MENU_SEARCH_HINT,
-    'channels_before': before,
-    'remembered': remembered,
-    'channels_after': after,
-    'urls': [llm_client.reference_urls(t) for t in case['texts']],
-    'links': [llm_client.links_log_field(r) for r in case['results']],
-    'menus': menus,
-}, ensure_ascii=False, sort_keys=True))
-`
+// the Go side runs this test binary again in helper mode with that
+// environment. The expected values in testdata/deploy_options.json were
+// first checked against the retired Python bot.
+const deployOptionsGolden = "testdata/deploy_options.json"
 
 var deployOptionsCase = map[string]any{
 	"ids": []string{
@@ -189,19 +151,19 @@ func deployOptionsGo(caseFile string) map[string]any {
 func TestDeployOptionsHelper(t *testing.T) {
 	caseFile := os.Getenv("CW_DEPLOY_OPTIONS_CASE")
 	if caseFile == "" {
-		t.Skip("helper for TestDeployOptionsMatchPython")
+		t.Skip("helper for TestDeployOptions")
 	}
 	out, _ := json.Marshal(deployOptionsGo(caseFile))
 	os.Stdout.Write(append(append([]byte("\x1eRESULT"), out...), '\n'))
 }
 
-// TestDeployOptionsMatchPython sets every deployment option and compares
-// what the Go and the Python bot derive from them.
-func TestDeployOptionsMatchPython(t *testing.T) {
+// TestDeployOptions sets every deployment option and compares what the Go
+// bot derives from them with testdata/deploy_options.json. Set
+// CW_UPDATE_GOLDEN=1 to rewrite that file after an intended change.
+func TestDeployOptions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the options name POSIX paths")
 	}
-	py := testPython(t)
 	dir := t.TempDir()
 	write := func(name string, v any) string {
 		p := filepath.Join(dir, name)
@@ -233,17 +195,8 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 	}
 	deployOptionsCase["menu_files"] = menuFiles
 	caseFile := write("case.json", deployOptionsCase)
-	script := filepath.Join(dir, "probe.py")
-	os.WriteFile(script, []byte(deployOptionsPython), 0o644)
 	env := append(os.Environ(), deployOptionsEnv(menuFile)...)
 
-	botDir, _ := filepath.Abs(filepath.Join("..", "..", ".."))
-	pyCmd := exec.Command(py, script, caseFile)
-	pyCmd.Env = append(env, "PYTHONPATH="+botDir)
-	pyOut, err := pyCmd.Output()
-	if err != nil {
-		t.Fatalf("python: %v\n%s", err, stderrOf(err))
-	}
 	goCmd := exec.Command(os.Args[0], "-test.run=^TestDeployOptionsHelper$")
 	goCmd.Env = append(env, "CW_DEPLOY_OPTIONS_CASE="+caseFile)
 	goOut, err := goCmd.Output()
@@ -259,19 +212,29 @@ func TestDeployOptionsMatchPython(t *testing.T) {
 		goOut = goOut[:j]
 	}
 	var want, got map[string]any
-	if err := json.Unmarshal(pyOut, &want); err != nil {
-		t.Fatalf("python output: %v\n%s", err, pyOut)
-	}
 	if err := json.Unmarshal(goOut, &got); err != nil {
 		t.Fatalf("go output: %v\n%s", err, goOut)
 	}
+	if os.Getenv("CW_UPDATE_GOLDEN") == "1" {
+		raw, _ := json.MarshalIndent(got, "", "  ")
+		if err := os.WriteFile(deployOptionsGolden, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(deployOptionsGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("%s: %v", deployOptionsGolden, err)
+	}
 	for k, w := range want {
 		if !reflect.DeepEqual(got[k], w) {
-			t.Errorf("%s:\n python %v\n     go %v", k, w, got[k])
+			t.Errorf("%s:\n want %v\n   go %v", k, w, got[k])
 		}
 	}
 	if len(got) != len(want) {
-		t.Errorf("field count: python %d go %d", len(want), len(got))
+		t.Errorf("field count: want %d go %d", len(want), len(got))
 	}
 }
 

@@ -26,16 +26,16 @@ the [Developer Certificate of Origin 1.1](https://developercertificate.org/):
 ## Tests
 
     python3 -m unittest tests.test_gateway
-    sh tests/run_smokes.sh
-    sh tests/e2e_demo.sh        # inside the container
+    (cd bot/go && go test ./...)
+    CW_TEST_BOT_BIN=... sh tests/e2e_demo.sh   # inside the container
 
-All tests run offline. New behaviour needs a smoke test next to the others in
-`bot/`.
+All tests run offline. New behaviour needs a Go test next to the code it
+changes in `bot/go`.
 
 ## Style
 
 The code came out of a long-running deployment, and many historical names
-(`_vNNN_` methods, `v3194_*` tables, `[v3.30-...]` log tags) are referenced by
+(`v3NNN` functions, `v3194_*` tables, `[v3.30-...]` log tags) are referenced by
 tests and ops tooling; keep them. Prefer small, local changes over sweeping
 refactors, and keep new integration points behind the existing interfaces
 described in `docs/ARCHITECTURE.md`. Coding agents should read `AGENTS.md`.

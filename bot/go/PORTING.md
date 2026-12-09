@@ -1,25 +1,26 @@
 # Go port of the bot: design and status
 
-This directory holds the Go implementation of the bot process. It reads the
-same environment variables, the same `groups.json`, the same state database
-(`/var/lib/chatwarden/bot.sqlite3`, same schema) and the same message store
-as the Python bot, so a deployment can switch between the two and back with
-no migration.
+This directory holds the bot process. It was ported function by function
+from the earlier Python bot and reads the same environment variables, the
+same `groups.json`, the same state database
+(`/var/lib/chatwarden/bot.sqlite3`, same schema) and the same message store.
+The Python bot was removed after v3.214; its last version is in the git
+history (tag `v3.214`). This document keeps the porting rules and the
+differences, because the code still follows them.
 
 ```sh
 cd bot/go
 go build -trimpath -o chatwarden-bot ./cmd/chatwarden-bot   # needs Go 1.26
 ```
 
-In Docker, build the bot image from `bot/go/Dockerfile`, or add
-`docker-compose.go-bot.yml` on top of `docker-compose.yml`. Without that
-file you get the Python bot again.
+In Docker, the repository's `Dockerfile` builds this binary and makes it the
+image's entry point.
 
 ## Layout
 
 | Path | Role |
 | --- | --- |
-| `cmd/chatwarden-bot` | Binary entry point (Python: `bot/bot.py`). |
+| `cmd/chatwarden-bot` | Binary entry point (formerly Python `bot/bot.py`). |
 | `internal/pystr` | Python `str` semantics: code-point lengths and slices, Python whitespace, `isdigit`, `int()`, `repr`. |
 | `internal/pyre` | Python `re` on top of regexp2 (lookarounds, Python group numbering). Patterns are copied verbatim from the Python source. |
 | `internal/pyjson` | `json.dumps` byte-for-byte, with insertion-ordered objects. |
@@ -27,8 +28,7 @@ file you get the Python bot again.
 | `internal/pyrt` | Small runtime helpers shared by the packages below: logging in the Python bot's format, `repr`, environment and config lookups, SQLite opening, Python truthiness, panic recovery. |
 | `internal/pybridge` | Client of the Python helper process (`bot/pybridge.py`): start, calls, restart and replay. |
 | `internal/store` | The message store: plain and bridged backends, the reader that turns rows into events, message formatting, the WAL watcher. It reports learned names through the `NameSink` passed to `NewMessageDb` and does not import the bot. |
-| `internal/cw` | The bot itself: runtime, workers, prompts, model calls, owner settings, memory, state database. It mirrors `bot/chatwarden/` (see the table below). |
-| `tools/golden` | Generators that record the Python results the Go tests compare against. |
+| `internal/cw` | The bot itself: runtime, workers, prompts, model calls, owner settings, memory, state database. It mirrors the former `bot/chatwarden/` modules (see the table below). |
 
 ## What stays in Python
 
@@ -84,23 +84,20 @@ even when it looks like JSON.
 
 | Layer | What it compares | Where |
 | --- | --- | --- |
-| Pure functions | 71,859 recorded Python calls (parsers, prompt builders, formatters, regex helpers) | `internal/cw/golden_test.go`, `tools/golden/gen_pure.py` |
-| Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `internal/cw/scenario_test.go`, `tools/golden/gen_scenarios.py`, `internal/cw/testdata/scenarios.json` |
+| Pure functions | 71,859 calls recorded from the Python bot (parsers, prompt builders, formatters, regex helpers) | `internal/cw/golden_test.go`, `internal/cw/testdata/golden_pure.json.gz` |
+| Scenarios | Group and private workers, owner settings: every log line, every gateway request body, the state database rows and `groups.json`, against a fake gateway with frozen clocks | `internal/cw/scenario_test.go`, `internal/cw/testdata/scenarios.json`, `internal/cw/testdata/golden_scenarios.json.gz` |
+| Deployment options | Every option, with edge cases for paths, hosts, terms and menu files | `internal/cw/deployoptions_test.go`, `internal/cw/testdata/deploy_options.json` |
 | Bridge | Restart and replay, 64 concurrent calls, error types, printed JSON; `PlainBackend` through the helper against the Go backend | `internal/pybridge/bridge_test.go`, `internal/store/bridgebackend_test.go` |
 | Linux | inotify WAL watcher | `internal/store/walwatcher_linux_test.go` |
 | End to end | Replay store → Go bot → gateway → stand-in model → JSONL sink | `tests/e2e_demo.sh` with `CW_TEST_BOT_BIN` |
-| Runtime parity | One scripted transcript through both bots: what they send, the `groups.json` they leave, and the log of each step, with timings normalised. The steps cover a nickname mention, a follow-up, chatter, private chat, an owner command, a new group, a group command, a quote, a link card and a newcomer | `tests/e2e_parity.sh` |
+All of these run in CI, together with `go vet` and `go test -race`.
 
-All of these run in CI, together with `go vet` and `go test -race`. CI also
-regenerates the goldens from the Python source. When the Python bot changes,
-the Go tests then fail until the port catches up.
-
-To refresh the goldens after an intended Python change:
-
-```sh
-python3 bot/go/tools/golden/gen_pure.py
-python3 bot/go/tools/golden/gen_scenarios.py
-```
+The golden and scenario recordings came from the Python bot. They are now
+frozen: the generators (`tools/golden/gen_pure.py`, `gen_scenarios.py`) and
+the Python-vs-Go runtime parity test were removed with the Python bot. A
+behaviour change that is meant to alter a recorded result needs its
+recording edited deliberately; new behaviour gets its own Go test.
+`TestDeployOptions` rewrites its file when run with `CW_UPDATE_GOLDEN=1`.
 
 ## Intentional differences
 
@@ -147,8 +144,8 @@ them:
 
 ## Go-only features
 
-These run only in the Go bot. Each sits behind a setting that is off by
-default, so with the defaults both bots still behave the same.
+These came after the Python bot stopped changing. Each sits behind a
+setting that is off by default.
 
 - **Image memory** (`CW_V3213_IMAGE_MEMORY=1`, `imagememory.go`). Each
   `[图片]` history row (live or history-only backfill) is recorded in
@@ -211,10 +208,7 @@ default, so with the defaults both bots still behave the same.
   what they were for. Snapshots stored before stay in the table unused;
   the owner's group settings, kept in the same table, work as before. A
   snapshot title a v3.172 group document already copied may stay there,
-  even across rebuilds (a rebuild starts from the current document). The
-  Python bot, if switched back to on the same database, still reads and
-  writes new snapshots, but skips its one-time snapshot backfill once Go
-  has recorded the backfill marker. A
+  even across rebuilds (a rebuild starts from the current document). A
   v3.214 group rebuild re-reads the state when it commits, dropping
   operations that cite a line withdrawn while the model ran; a v3.172
   group rebuild overtaken by any opt-out or forget stores nothing and
@@ -230,9 +224,10 @@ default, so with the defaults both bots still behave the same.
 
 ## Module map
 
-Each Python module maps to one Go file, or to a group of files named after
-it when the module is large (`ownersettings.go` plus `ownersettings_*.go`,
-and so on). Each file opens with a comment saying which part of the module
+Each module of the former Python bot maps to one Go file, or to a group of
+files named after it when the module is large (`ownersettings.go` plus
+`ownersettings_*.go`, and so on). Each file opens with a comment saying
+which part of the module
 it holds. Long Python functions are split into named stages over a small
 state struct (`textTurn`, `answerTurn`, `privateTurn`, `replyJob`). The
 stages run in the Python order, and an early `return` in Python ends the
