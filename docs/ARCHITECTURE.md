@@ -2,47 +2,46 @@
 
 ```
             ┌────────────── bot process ──────────────┐
- store ───▶ │ db_backend → db_reader → runtime        │
+ store ───▶ │ store backend → reader → runtime        │
  (SQLite)   │                 │                       │
-            │        worker / private_worker          │ ──▶ sink
+            │     group worker / private worker       │ ──▶ sink
             │                 │                       │
-            └──────── llm_client (HTTP) ──────────────┘
+            └──────── gateway client (HTTP) ──────────┘
                               │
                      gateway/server.py ──▶ OpenAI-compatible API
 ```
 
-Two processes: the **bot** (`bot/bot.py`, package `bot/chatwarden/`) and the
-**gateway** (`gateway/server.py`). They talk over local HTTP with a shared
-bearer key in `/etc/chatwarden/secrets/gateway.key`.
+Two processes: the **bot** (Go, `bot/go`) and the **gateway**
+(`gateway/server.py`, or the Go gateway in `gateway/go`). They talk over
+local HTTP with a shared bearer key in `/etc/chatwarden/secrets/gateway.key`.
 
-The bot also has a [Go implementation](../bot/go/PORTING.md) with the same
-inputs, state and outputs. It keeps a small Python helper for desktop sends,
-SILK voice and deployment hooks, and is selected with
-`docker-compose.go-bot.yml`. CI checks it against the Python bot.
+The bot was ported function by function from an earlier Python bot, which
+was removed after v3.214 (see [bot/go/PORTING.md](../bot/go/PORTING.md)).
+It still starts one Python helper, `bot/pybridge.py`, for desktop sends,
+SILK voice, custom message sources and sinks, and media decoding hooks.
 
-## Bot modules
+## Bot packages
 
-| Module | Role |
+| Package | Role |
 | --- | --- |
-| `runtime.py` | Main loop: watches the store, advances per-chat checkpoints, feeds workers. |
-| `wal_watcher.py` | inotify/stat watcher that wakes the loop when store files change. It never copies or transforms data. |
-| `db_backend.py` | Where stores come from (see below). |
-| `db_reader.py`, `msgfmt.py` | Typed reads over the store: messages, contacts, groups, sessions. |
-| `worker.py`, `private_worker.py` | Group and private-chat workers: message intake, the reply path, lifecycle. |
-| `worker_proactive.py`, `worker_quote.py`, `worker_followup.py`, `worker_media.py`, `worker_commands.py`, `worker_jobs.py`, `worker_reply.py` | Feature mixins of `GroupWorker`: proactive turns, quoted-message context, follow-up windows, media intake, welcome and personality commands, background jobs, guarded sends. `worker_text.py` holds the shared patterns and value types. |
-| `reply_dispatch.py` | Bounded reply queues and late-send guards. |
-| `llm_client.py` | The only client of the gateway. |
-| `sinks.py` | Where replies go (see below). |
-| `image_pipeline.py`, `image_codec.py`, `emoticon_pipeline.py`, `voice_pipeline.py` | Media. |
-| `core.py` | Shared runtime helpers and state: logging, the bot's database, context windows, model calls, sending. Re-exports the modules in the next row, so `core.NAME` works for all of them. |
-| `config.py`, `prompts.py`, `groups_config.py`, `history_summary.py`, `chat_memory.py`, `human_style.py`, `reach.py`, `imagegen.py` | Split out of `core.py` by topic: settings and patterns, prompt text, `groups.json` handling, history summaries, long-term memory, style guidance, research hand-off, image generation. They reach whatever still lives in `core` as `core.NAME`. |
-| `owner_settings.py`, `owner_jobs.py` | Owner-only settings and jobs; inactive until `CW_OWNER_WXID` is set. |
-| `memory_docs.py`, `state.py` | Long-term memory and the bot's own state database. |
+| `cmd/chatwarden-bot` | Entry point. |
+| `internal/store` | The message store: the plain backend, custom backends through the helper, the reader that turns rows into events, the WAL watcher. |
+| `internal/cw` | The bot: main loop, group and private-chat workers, reply dispatch, prompts, the gateway client, owner settings and jobs, memory, the bot's state database, media pipelines and sinks. |
+| `internal/pybridge` | Client of the Python helper process. |
+| `internal/pyrt`, `internal/pystr`, `internal/pyre`, `internal/pyjson`, `internal/etree` | Runtime helpers that keep the port's string, regex and JSON behaviour identical to the Python bot it replaced. |
+
+The Python helper loads these modules from `bot/chatwarden/`: `sinks.py` and
+`core.py` (desktop sends), `db_backend.py` and `db_reader.py` (custom
+sources), `image_codec.py`, `image_pipeline.py` and `emoticon_pipeline.py`
+(media hooks), plus the modules they import. `bot/atspi_send*.py` and
+`bot/chatwarden/a11y_dump.py` are the desktop automation scripts it runs.
 
 ## Interface 1: message source
 
-`db_backend.py` defines the store backend. The bundled `PlainBackend` reads a
-directory of ordinary SQLite files (`CW_PLAIN_DB_DIR`). A custom backend is
+The bot has one bundled store backend, the plain backend in `internal/store`, which reads a
+directory of ordinary SQLite files (`CW_PLAIN_DB_DIR`). A custom backend is a
+Python class run through the helper (`bot/chatwarden/db_backend.py` defines the
+interface). It is
 selected with `CW_DB_BACKEND=package.module:ClassName` and must provide the
 same methods: `reload`, `maybe_refresh`, `rel_keys`, `message_shards`,
 `media_shards`, `find_rel_key`, `path`, `path_with_status`, `has_wal_tail`,
@@ -76,7 +75,8 @@ store, and appending lines simulates incoming messages.
 
 ## Interface 2: message sink
 
-`sinks.py`. A sink is any object with:
+`console` and `jsonl` are built into the Go bot. Every other sink is a Python
+object, run through the helper (`bot/chatwarden/sinks.py`), with:
 
 ```python
 send_text(chat, text, private=False)
@@ -92,7 +92,8 @@ needs that environment and is never used unless selected.
 
 ## Interface 3: model gateway
 
-`llm_client.py` posts to `CW_LLM_ENDPOINT` (`/v1/execute`):
+The bot's gateway client (`internal/cw/llmclient.go`) posts to `CW_LLM_ENDPOINT`
+(`/v1/execute`):
 
 ```json
 {"task_kind": "formal", "request_id": "...", "session_key": "...",
@@ -125,8 +126,9 @@ HTTP contract and can be selected with a Compose override.
 
 ## Optional native acceleration
 
-The [Rust trial](../rust-accel/README.md) adds opt-in paths for readable XML,
-animation contact sheets, plain SQLite delta reads and Linux WAL events.
+The [Rust trial](../rust-accel/README.md) is a Python extension. The Go bot
+uses only its `emoticon` feature (animation contact sheets), through the
+Python helper, with `CW_RUST_ACCEL=emoticon`.
 
 ## Media
 
@@ -146,7 +148,7 @@ time), and name its own private decision hosts, owner name, server name and
 model menu labels; `.env.example` lists these options. They are read once at
 start, except the owner name, which is read on each use. A data or key
 directory with a `..` segment stops the bot at start, because joined names
-and the file system would disagree past a symlink. The Python and the Go bot
-implement these options the same way;
-`TestDeployOptionsMatchPython` sets every option, with edge cases for paths,
-hosts, terms and menu files, and compares the values both bots derive.
+and the file system would disagree past a symlink.
+`TestDeployOptions` sets every option, with edge cases for paths,
+hosts, terms and menu files, and checks the values the bot derives (first
+checked against the earlier Python bot).

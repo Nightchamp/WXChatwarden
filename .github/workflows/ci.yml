@@ -12,26 +12,16 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-atspi-2.0 python3-pip libsqlite3-dev
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-pip libsqlite3-dev
           sudo python3 -m pip install --break-system-packages silk-python zstandard
           sudo mkdir -p /etc/chatwarden/secrets /var/lib/chatwarden
           sudo chown -R "$USER" /etc/chatwarden /var/lib/chatwarden
       - name: Gateway unit tests
         run: python3 -m unittest tests.test_gateway -v
-      - name: Bot smoke tests
-        run: sh tests/run_smokes.sh
-      - name: End-to-end demo
-        run: sh tests/e2e_demo.sh
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.x"
           cache: false
-      - name: Go gateway contract and race tests
-        run: |
-          (cd gateway/go && go test -race ./... && go build -race -trimpath -o "$RUNNER_TEMP/chatwarden-gateway" .)
-          CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" python3 -m unittest tests.test_go_gateway_contract -v
-      - name: End-to-end demo with Go gateway
-        run: CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" sh tests/e2e_demo.sh
       - name: Go bot unit, golden and race tests
         run: |
           cd bot/go
@@ -39,15 +29,14 @@ jobs:
           go vet ./...
           go test -race ./...
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/chatwarden-bot" ./cmd/chatwarden-bot
-      - name: Go bot goldens are current
-        run: |
-          python3 bot/go/tools/golden/gen_pure.py
-          python3 bot/go/tools/golden/gen_scenarios.py
-          (cd bot/go && go test -count=1 -run 'TestGolden|TestScenarios' ./internal/cw)
-      - name: End-to-end demo with Go bot
+      - name: End-to-end demo
         run: CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_demo.sh
-      - name: Runtime parity, Python bot vs Go bot
-        run: CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_parity.sh
+      - name: Go gateway contract and race tests
+        run: |
+          (cd gateway/go && go test -race ./... && go build -race -trimpath -o "$RUNNER_TEMP/chatwarden-gateway" .)
+          CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" python3 -m unittest tests.test_go_gateway_contract -v
+      - name: End-to-end demo with Go gateway
+        run: CW_TEST_GATEWAY_BIN="$RUNNER_TEMP/chatwarden-gateway" CW_TEST_BOT_BIN="$RUNNER_TEMP/chatwarden-bot" sh tests/e2e_demo.sh
       - name: Optional Rust paths
         run: |
           rustup toolchain install 1.94.0 --profile minimal
@@ -56,5 +45,3 @@ jobs:
           cp rust-accel/target/release/lib_rust_accel.so "$RUNNER_TEMP/chatwarden-rust/_rust_accel.abi3.so"
           export PYTHONPATH="$RUNNER_TEMP/chatwarden-rust"
           python3 -m unittest tests.test_rust_accel -v
-          CW_RUST_ACCEL=type49,emoticon,sqlite,wal sh tests/run_smokes.sh
-          CW_RUST_ACCEL=type49,emoticon,sqlite,wal sh tests/e2e_demo.sh

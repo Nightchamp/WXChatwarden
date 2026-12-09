@@ -1,6 +1,6 @@
-// Command chatwarden-bot is the Go port of bot/bot.py: it runs the
-// DB-native ingest runtime until a fatal error, then exits non-zero so the
-// container supervisor restarts the bot child.
+// Command chatwarden-bot is the WXChatwarden bot, a port of the retired
+// Python bot.py. It runs the DB-native ingest runtime until a fatal error,
+// then exits non-zero so the container supervisor restarts the bot child.
 package main
 
 import (

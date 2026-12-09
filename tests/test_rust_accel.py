@@ -16,7 +16,6 @@ from bot.chatwarden import rust_accel
 from bot.chatwarden.db_backend import PlainBackend
 from bot.chatwarden.db_reader import MessageDb
 from bot.chatwarden.emoticon_pipeline import EmoticonPipeline
-from bot.chatwarden.wal_watcher import WalChangeWatcher, _IN_Q_OVERFLOW
 
 try:
     import _rust_accel as native
@@ -195,44 +194,3 @@ class SqliteTests(unittest.TestCase):
     def test_different_engine_bypasses_native(self):
         with enabled("sqlite"), mock.patch.object(rust_accel, "_sqlite_compatible", return_value=False):
             self.assertIsNone(rust_accel.accelerator("sqlite"))
-
-
-@unittest.skipUnless(native and hasattr(native, "Inotify"), "requires Linux Rust extension")
-class WatcherTests(unittest.TestCase):
-    def test_wal_rename_new_shard_and_rescan(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            msg = root / "message"
-            msg.mkdir()
-            key = "message/message_0.db"
-            (root / key).touch()
-            with enabled():
-                python = WalChangeWatcher(root, [key], settle_seconds=0)
-            with enabled("wal"):
-                rust = WalChangeWatcher(root, [key], settle_seconds=0)
-            try:
-                self.assertTrue(python.available and rust.available)
-                self.assertIsNotNone(rust._native)
-                with (msg / "message_0.db-wal").open("wb") as writer:
-                    writer.write(b"synthetic wal event")
-                self.assertEqual(python.wait(.5), {key})
-                self.assertEqual(rust.wait(.5), {key})
-                staged = msg / "staged"
-                staged.touch()
-                staged.rename(msg / "message_1.db")
-                self.assertEqual(python.wait(.5), {"message/message_1.db"})
-                self.assertEqual(rust.wait(.5), {"message/message_1.db"})
-                for watcher in (python, rust):
-                    with mock.patch.object(watcher, "_read_events", side_effect=[
-                        [(-1, _IN_Q_OVERFLOW, b"")], [],
-                    ]):
-                        self.assertEqual(watcher._drain(), set())
-                    self.assertTrue(watcher.consume_force_full_scan())
-                    self.assertFalse(watcher.consume_force_full_scan())
-            finally:
-                py_fd, rust_fd = python._fd, rust._fd
-                python.close()
-                rust.close()
-                for fd in (py_fd, rust_fd):
-                    with self.assertRaises(OSError):
-                        os.fstat(fd)

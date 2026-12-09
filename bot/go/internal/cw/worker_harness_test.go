@@ -13,7 +13,7 @@ import (
 )
 
 // The worker harness drives GroupWorker/PrivateWorker synchronously, as
-// tools/golden/gen_scenarios.py does with its thread shim: no worker loops,
+// the retired gen_scenarios.py did with its thread shim: no worker loops,
 // reply jobs run inline on submit, job goroutines run inline, and proactive
 // timers fire only on a "fire" step.
 
@@ -26,7 +26,7 @@ type fakeTimer struct {
 
 func (t *fakeTimer) Stop() bool { t.cancelled = true; return true }
 
-// syncDispatcher mirrors SyncDispatcher in gen_scenarios.py.
+// syncDispatcher mirrors SyncDispatcher in the retired gen_scenarios.py.
 type syncDispatcher struct {
 	name  string
 	clock *float64
@@ -151,7 +151,7 @@ func (h *workerHarness) private(peer, display string) *PrivateWorker {
 	return pw
 }
 
-// event mirrors make_event in gen_scenarios.py.
+// event mirrors make_event in the retired gen_scenarios.py.
 func (h *workerHarness) event(cfg pyrt.GroupCfg, m map[string]any) *store.Event {
 	ev := &store.Event{
 		ChatName: pyrt.CfgString(cfg, "name"), ChatUsername: pyrt.CfgString(cfg, "chat_username"),
@@ -204,7 +204,7 @@ func (h *workerHarness) event(cfg pyrt.GroupCfg, m map[string]any) *store.Event 
 	return ev
 }
 
-// pump mirrors pump() in gen_scenarios.py.
+// pump mirrors pump() in the retired gen_scenarios.py.
 func (h *workerHarness) pump(w *GroupWorker) {
 	for {
 		busy := false

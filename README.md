@@ -24,7 +24,7 @@
 
 ## 架构
 
-两个进程：**Bot**（`bot/bot.py`）负责读消息、做判断、管记忆、派发回复；**Gateway**（`gateway/server.py`，只依赖标准库，默认 `127.0.0.1:8643`）单独持有模型密钥，把 Bot 的请求转成 OpenAI 兼容调用。两者之间只有本机 HTTP 和一个 Bearer 密钥。
+两个进程：**Bot**（Go 实现，`bot/go`）负责读消息、做判断、管记忆、派发回复；**Gateway**（`gateway/server.py`，只依赖标准库，默认 `127.0.0.1:8643`）单独持有模型密钥，把 Bot 的请求转成 OpenAI 兼容调用。两者之间只有本机 HTTP 和一个 Bearer 密钥。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.png">
@@ -127,23 +127,33 @@ sleep 10 && cat data/outbox.jsonl      # 机器人的回复（演示用的假模
 5. 按需调整 `.env.example` 里"Reply behaviour"一节的开关（预过滤、异步语音、慢识图提示、历史保留、私聊回忆）。
 6. `docker compose up --build -d`。
 
-机器人另有 Go 实现，输入、状态和输出都与 Python 版相同，可以随时来回切换：`docker compose -f docker-compose.yml -f docker-compose.go-bot.yml up --build -d`。详见 [bot/go/PORTING.md](bot/go/PORTING.md)。
+### 关于 Go 版与 Python 版
+
+机器人只有 Go 实现。早期的 Python 版机器人已在 v3.214 之后移除，不再提供切换；原来用 `-f docker-compose.go-bot.yml` 启动的，去掉这个参数即可。仓库里仍保留两部分 Python：
+
+- `gateway/server.py`：默认的模型网关。要改用 Go 网关，运行 `docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d`。
+- `bot/pybridge.py` 及其依赖的 `bot/chatwarden/` 模块：Go 版通过它完成 SILK 语音解码、桌面（AT-SPI）发送端和部分图片解码。
+
+以下功能从一开始就只有 Go 版：
+
+- 图片记忆（`CW_V3213_IMAGE_MEMORY=1`）：记住机器人在群图片里看到的内容。
+- 带引用的记忆条目（`CW_V3214_MEMORY_ITEMS=1`）：长期记忆以条目形式保存并附原话出处，支持过期。成员可以说「忘掉我…」「别记我」「可以记我了」：要求忘掉的原话，以及选择不被记住的成员的发言，都不会再送去提炼或被回忆。
+
+移植与测试细节见 [bot/go/PORTING.md](bot/go/PORTING.md)。
 
 ## 测试
 
 ```sh
 python3 -m unittest tests.test_gateway   # 网关单元测试
-sh tests/run_smokes.sh                   # 全部 smoke 测试
+(cd bot/go && go test ./...)             # 机器人单元测试，以及早期 Python 版录制的 golden 对照
 sh tests/e2e_demo.sh                     # 端到端演示（在容器或 CI 中运行）
-(cd bot/go && go test ./...)             # Go 版机器人：与 Python 版逐项对照
-CW_TEST_BOT_BIN=… sh tests/e2e_parity.sh # 同一段对话分别交给两版机器人，比对结果
 ```
 
 全部离线运行，不需要聊天客户端、模型或网络。CI 在每次推送和 PR 上运行这些测试。
 
 ## 已知限制
 
-- 代码直接来自一个长期运行的部署，`core.py` 和 `GroupWorker` 已按主题拆分成多个模块；日志标签和表名里保留了历史版本号（如 `[v3.205-prefilter]`、`v3194_*`），运维工具依赖它们。
+- 代码直接来自一个长期运行的部署，Go 版逐函数移植自早期 Python 版，所以保留了不少 Python 式写法；日志标签和表名里保留了历史版本号（如 `[v3.205-prefilter]`、`v3194_*`），运维工具依赖它们。
 - 数据目录固定为 `/var/lib/chatwarden`，密钥目录固定为 `/etc/chatwarden/secrets`，请用挂载来调整。
 - 公开版 Gateway 不含联网搜索、模型管理接口和主人代理后端，相关指令会提示不可用。
 - 图片生成需要一个独立的图片服务，本仓库不包含。

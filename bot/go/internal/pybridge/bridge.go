@@ -77,7 +77,7 @@ type Error struct {
 func (e *Error) Error() string  { return e.Type + ": " + e.Message }
 func (e *Error) PyName() string { return e.Type }
 
-// BotDir is the directory holding bot.py and the chatwarden package.
+// BotDir is the directory holding pybridge.py and the chatwarden package.
 func BotDir() string {
 	if d := pyrt.Strip(pyrt.EnvStr("CW_BOT_DIR", "")); d != "" {
 		return d

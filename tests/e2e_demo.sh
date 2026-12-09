@@ -1,6 +1,7 @@
 #!/bin/sh
 # End-to-end check on one machine, no network: replay source -> bot ->
-# gateway -> stand-in model -> JSONL sink. Needs write access to
+# gateway -> stand-in model -> JSONL sink. CW_TEST_BOT_BIN names the Go bot
+# binary (default: the one in the image). Needs write access to
 # /etc/chatwarden/secrets and /var/lib/chatwarden (run in the container).
 set -e
 cd "$(dirname "$0")/.."
@@ -25,7 +26,7 @@ PIDS="$PIDS $!"
 sleep 1
 CW_PLAIN_DB_DIR="$STORE/db" CW_ACCOUNT_ID=wxid_demo_bot CW_BOT_WXID=wxid_demo_bot \
 CW_OWNER_WXID= CW_SINK=jsonl CW_SINK_JSONL="$OUT" CW_DECISION_SHADOW=0 \
-CW_MEMORY_DOCS_SCHEDULER=0 ${CW_TEST_BOT_BIN:-python3 bot/bot.py} > "$STORE/bot.log" 2>&1 &
+CW_MEMORY_DOCS_SCHEDULER=0 "${CW_TEST_BOT_BIN:-/opt/chatwarden/bin/chatwarden-bot}" > "$STORE/bot.log" 2>&1 &
 PIDS="$PIDS $!"
 sleep 8
 python3 tools/replay_jsonl.py say "$STORE/db" --chat 20000000001@chatroom \

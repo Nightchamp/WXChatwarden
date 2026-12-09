@@ -1,0 +1,244 @@
+{
+  "allowed_hosts": [
+    "10.0.0.1",
+    "127.0.0.1",
+    "127.0.0.2",
+    "172.16.5.4",
+    "192.168.1.1"
+  ],
+  "channels_after": [
+    [
+      "demo-pro",
+      0,
+      "官方 · Demo",
+      ""
+    ],
+    [
+      "demo-pro@high",
+      0,
+      "官方 · Demo",
+      ""
+    ],
+    [
+      "other-model",
+      2147483648,
+      "大 rank",
+      ""
+    ],
+    [
+      "zzz-1",
+      0,
+      "坏的 rank",
+      ""
+    ],
+    [
+      "hub/alpha/m1",
+      10,
+      "Hub-A · Alpha 账号",
+      ""
+    ],
+    [
+      "hub/beta/m2@low",
+      11,
+      "Hub-B · Beta 订阅",
+      ""
+    ],
+    [
+      "hub/m3",
+      12,
+      " · 无前缀（自动）",
+      ""
+    ],
+    [
+      "hub/b/alpha/m4",
+      11,
+      "Hub-B · Alpha 个人",
+      "（同一路由）"
+    ],
+    [
+      "hub/unknown/m5",
+      13,
+      "c · 5",
+      ""
+    ],
+    [
+      "hub/beta/m6",
+      11,
+      "Hub-B · Beta 订阅",
+      ""
+    ],
+    [
+      "plain/x",
+      0,
+      "小数 rank",
+      ""
+    ]
+  ],
+  "channels_before": [
+    [
+      "demo-pro",
+      0,
+      "官方 · Demo",
+      ""
+    ],
+    [
+      "demo-pro@high",
+      0,
+      "官方 · Demo",
+      ""
+    ],
+    [
+      "other-model",
+      2147483648,
+      "大 rank",
+      ""
+    ],
+    [
+      "zzz-1",
+      0,
+      "坏的 rank",
+      ""
+    ],
+    [
+      "hub/alpha/m1",
+      90,
+      "Hub · Alpha 账号",
+      ""
+    ],
+    [
+      "hub/beta/m2@low",
+      90,
+      "Hub · Beta 订阅",
+      ""
+    ],
+    [
+      "hub/m3",
+      90,
+      "Hub · 无前缀（自动）",
+      ""
+    ],
+    [
+      "hub/b/alpha/m4",
+      90,
+      "Hub · b",
+      "（同一路由）"
+    ],
+    [
+      "hub/unknown/m5",
+      90,
+      "Hub · unknown",
+      ""
+    ],
+    [
+      "hub/beta/m6",
+      90,
+      "Hub · Beta 订阅",
+      ""
+    ],
+    [
+      "plain/x",
+      0,
+      "小数 rank",
+      ""
+    ]
+  ],
+  "data_dir": "/srv/demo/data",
+  "db_file": "/srv/demo/data/bot.sqlite3",
+  "decision_key": "/srv/demo-secrets/decision_gateway.key",
+  "gateway_dir": "/srv/gw",
+  "groups_file": "/srv/demo/data/groups.json",
+  "help": "私聊设置命令（仅主人可用）：\n/设置 状态 —— 总览和群编号\n/设置 \u003c群号\u003e —— 查看该群设置\n/设置 私聊 —— 私聊总览：默认开关、单独设置的人、最近私聊的人（带 #编号）\n/设置 私聊 开|关 —— 除主人外私聊的默认开关（没单独设置的人按它走）\n/设置 私聊 保密 开|关 —— 所有私聊（含主人）的后台配置保密，含义同群设置\n/设置 私聊 搜 \u003c关键词\u003e —— 搜索联系人，结果带 #编号（5分钟内有效）\n/设置 私聊 #编号 开|关|默认 —— 单独设置这个人；默认=取消单独设置、跟随默认开关\n/设置 私聊 【名字】 开|关|默认 —— 按名字单独设置（错别字也能认，不唯一时让你选）\n/设置 私聊 #编号 忘记 或 【名字】 忘记 —— 清除机器人对这个人的私聊记忆（摘要和存档），开关不变\n/设置 \u003c群号\u003e 总开关 开|关 —— 关=完全不处理：不记录、不回复（需确认）；新拉进的群默认关\n/设置 \u003c群号\u003e 主动发言 开|关\n/设置 \u003c群号\u003e 主动冷却 \u003c时长\u003e|默认 —— 任意机器人发言后多久可主动发言\n/设置 \u003c群号\u003e 主动间隔 \u003c时长\u003e|默认 —— 两次主动发言的最小间隔\n/设置 \u003c群号\u003e 欢迎 开|关 —— 入群欢迎\n/设置 \u003c群号\u003e 保密 开|关 —— 后台配置保密；关=被问到时如实说出实际回答的模型名（提示词、工具、路径、密钥等仍保密）\n/设置 \u003c群号\u003e 人格 —— 查看完整人格\n/设置 \u003c群号\u003e 人格 默认|随机|\u003c人格要求\u003e —— 预览后需确认\n/设置 \u003c群号\u003e 成员 \u003c关键词\u003e —— 搜索成员，结果带 #编号（5分钟内有效）\n/设置 \u003c群号\u003e 成员 #编号 —— 查看该成员\n/设置 \u003c群号\u003e 成员 #编号 称呼 \u003c称呼\u003e|清除\n/设置 \u003c群号\u003e 成员 #编号 认证 \u003c标签\u003e|取消 —— 需确认\n/设置 \u003c群号\u003e 成员 #编号 画像 —— 主人设定 + 跨群整理画像\n/设置 \u003c群号\u003e 成员 #编号 画像 加 \u003c内容\u003e|删 \u003c编号\u003e|重建|清空 —— 清空需确认\n/设置 \u003c群号\u003e 群记忆 —— 群内设定 + 整理后的群记忆\n/设置 \u003c群号\u003e 群记忆 加 \u003c内容\u003e|删 \u003c编号\u003e|重建 —— 删除需确认\n/设置 模型 —— 各功能当前使用的模型（全局）\n/设置 模型 列表 [关键词] —— 可用模型，按来源分组带编号（10分钟内有效）\n/设置 模型 \u003c功能\u003e \u003c编号|模型名\u003e —— 先实测验证，通过后需确认\n/设置 模型 \u003c功能\u003e、\u003c功能\u003e… \u003c编号|模型名\u003e —— 多个功能一起换，逐项实测，只换通过的\n/设置 模型 \u003c功能\u003e[、\u003c功能\u003e…]|全部 默认 —— 恢复默认模型（需确认）\n功能：聊天 搜索 研究 主动 识图 语音 判定 记忆 人设\n/设置 \u003c自然语言\u003e —— 直接描述，如“/设置 把演示群的主动发言关掉”“/设置 看看测试群里graceless的画像”；群名、成员名有错别字也能认；查看类直接执行，修改类列出后回复“确认”执行\n确认 / 取消 —— 处理待确认操作（2分钟内有效）\n时长示例：2400、40分钟、1小时",
+  "imagegen_disable": "/srv/demo/data/imagegen.disabled",
+  "imagegen_key": "/srv/demo-secrets/imagegen_gateway.key",
+  "links": [
+    " links=1/2",
+    " links=-",
+    " links=-"
+  ],
+  "llm_key": "keys/llm.key",
+  "menu_default": "demo-pro",
+  "menu_hint": "按渠道搜，如 alpha、beta",
+  "menus": [
+    [
+      "default_model"
+    ],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [
+      "r"
+    ],
+    [
+      "a"
+    ],
+    [],
+    [],
+    [],
+    [
+      "default_model"
+    ],
+    [
+      "default_model",
+      "x"
+    ],
+    [],
+    [],
+    [],
+    [
+      "default_model",
+      "x"
+    ],
+    [],
+    [],
+    [],
+    [],
+    [
+      "default_model",
+      "x"
+    ]
+  ],
+  "model_brand": "DemoModel",
+  "ops_matches": [
+    true,
+    true,
+    false,
+    true,
+    true,
+    true,
+    false,
+    true,
+    true,
+    false,
+    true,
+    true,
+    true
+  ],
+  "owner_display": "Alice",
+  "owner_key": "/srv/demo-secrets/owner-agent.key",
+  "pause_file": "/srv/demo/data/bot.pause",
+  "remembered": true,
+  "server_name": "DemoHost",
+  "urls": [
+    [
+      "https://code.example.com/demo/repo",
+      "http://x.example/p?q=1"
+    ],
+    [],
+    [
+      "https://a.example/c"
+    ],
+    [
+      "https://a.example/x"
+    ],
+    [
+      "https://demo.example/path"
+    ],
+    [
+      "http://例子.测试/路径"
+    ]
+  ]
+}

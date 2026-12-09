@@ -27,7 +27,7 @@ The diagrams are labelled in Chinese; the sections below explain each one.
 
 ## Architecture
 
-Two processes. The **bot** (`bot/bot.py`) reads messages, decides, keeps memory and dispatches replies. The **gateway** (`gateway/server.py`, standard library only, `127.0.0.1:8643` by default) holds the model key and turns the bot's requests into OpenAI-compatible calls. They share only local HTTP and a bearer key.
+Two processes. The **bot** (Go, `bot/go`) reads messages, decides, keeps memory and dispatches replies. The **gateway** (`gateway/server.py`, standard library only, `127.0.0.1:8643` by default) holds the model key and turns the bot's requests into OpenAI-compatible calls. They share only local HTTP and a bearer key.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.png">
@@ -130,23 +130,33 @@ sleep 10 && cat data/outbox.jsonl      # the bot's reply (from the demo fake mod
 5. Adjust the "Reply behaviour" switches in `.env.example` as needed (prefilter, async voice, slow-vision notice, history retention, private recall).
 6. `docker compose up --build -d`.
 
-The bot also has a Go implementation with the same inputs, state and outputs, so you can switch either way at any time: `docker compose -f docker-compose.yml -f docker-compose.go-bot.yml up --build -d`. See [bot/go/PORTING.md](bot/go/PORTING.md).
+### Go bot and the remaining Python
+
+The bot has only the Go implementation. The earlier Python bot was removed after v3.214, so there is no switch back; if you started it with `-f docker-compose.go-bot.yml`, drop that file. Two Python parts remain in the repository:
+
+- `gateway/server.py`: the default model gateway. To use the Go gateway instead, run `docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d`.
+- `bot/pybridge.py` and the `bot/chatwarden/` modules it needs: the Go bot calls it for SILK voice decoding, the desktop (AT-SPI) sinks and some image decoding.
+
+These features have always been Go-only:
+
+- Image memory (`CW_V3213_IMAGE_MEMORY=1`): remembers what the bot saw in group images.
+- Cited memory items (`CW_V3214_MEMORY_ITEMS=1`): long-term memory is kept as items that quote their source lines, with expiry. Members can say 忘掉我… (forget), 别记我 (stop remembering me) and 可以记我了 (resume): lines a member asked to forget, and everything said by a member who opted out, are no longer sent for extraction or recalled.
+
+See [bot/go/PORTING.md](bot/go/PORTING.md) for porting and test details.
 
 ## Tests
 
 ```sh
 python3 -m unittest tests.test_gateway   # gateway unit tests
-sh tests/run_smokes.sh                   # all smoke tests
 sh tests/e2e_demo.sh                     # end-to-end demo (run in the container or CI)
-(cd bot/go && go test ./...)             # Go bot, checked against the Python bot
-CW_TEST_BOT_BIN=… sh tests/e2e_parity.sh # one transcript through both bots, results compared
+(cd bot/go && go test ./...)             # bot unit tests and goldens recorded from the earlier Python bot
 ```
 
 Everything runs offline: no chat client, model or network. CI runs all of these on every push and PR.
 
 ## Known limitations
 
-- The code comes straight from a long-running deployment. `core.py` and `GroupWorker` have been split into modules by topic. Log tags and table names keep historical version numbers (such as `[v3.205-prefilter]`, `v3194_*`) that ops tooling relies on.
+- The code comes straight from a long-running deployment. The Go bot was ported function by function from the earlier Python bot, so it keeps many Python-style idioms. Log tags and table names keep historical version numbers (such as `[v3.205-prefilter]`, `v3194_*`) that ops tooling relies on.
 - The data directory is fixed at `/var/lib/chatwarden` and secrets at `/etc/chatwarden/secrets`; adjust them with mounts.
 - The public gateway has no web search, model-management API or owner-agent backend; those commands report that they are unavailable.
 - Image generation needs a separate image service, not included here.

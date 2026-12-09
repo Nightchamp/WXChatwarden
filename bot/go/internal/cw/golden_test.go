@@ -17,7 +17,8 @@ import (
 	"wxchatwarden/bot/internal/pyrt"
 )
 
-// goldenCase is one call recorded by tools/golden/gen_pure.py.
+// goldenCase is one call recorded from the retired Python bot (generator:
+// bot/go/tools/golden/gen_pure.py, removed after v3.214; see git history).
 type goldenCase struct {
 	Fn   string          `json:"fn"`
 	Args []any           `json:"args"`
