@@ -221,6 +221,15 @@ setting that is off by default.
   ("昨天聊了什么"), the recent context window and image notes are chat
   history, not memory, and are not filtered. The tables are created on
   first use, so with the setting off the state database is unchanged.
+- **Speaker check** (`CW_V3216_SPEAKER_CHECK=1`, `speakercheck.go`). In a
+  group formal or Vision reply, the recent context lines written by the
+  current trigger sender get `| 当前触发者` inside their sender brackets,
+  and the identity rules tell the model to check a line's sender before it
+  credits that line to the person it answers ("你刚说…"), and to check the
+  context itself when a member says it mixed people up. The proactive
+  prompt gets the same rule for its draft. History summaries and private
+  chats are unchanged, and with the setting off the prompts are
+  byte-identical to before.
 
 ## Module map
 
