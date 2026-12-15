@@ -337,10 +337,14 @@ func (w *GroupWorker) v39NoteOrdinaryHuman(ev *store.Event) {
 }
 
 func (w *GroupWorker) v39SenderLabel(username, display string, limit int) string {
+	label := pyrt.OrStr(display, "未识别群成员")
 	if u := pystr.Strip(username); u != "" {
-		return v39Clip(senderContextLabel(u, w.cfg()), limit)
+		label = senderContextLabel(u, w.cfg())
 	}
-	return v39Clip(pyrt.OrStr(display, "未识别群成员"), limit)
+	if v3216SpeakerCheckEnabled() {
+		label = v3216SafeLabel(label)
+	}
+	return v39Clip(label, limit)
 }
 
 func (w *GroupWorker) v39ShadowPrompt(window []proactiveHuman, activeCount, participantCount int, visual *proactiveVisual) string {

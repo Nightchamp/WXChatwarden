@@ -226,8 +226,12 @@ setting that is off by default.
   current trigger sender get `| 当前触发者` inside their sender brackets,
   and the identity rules tell the model to check a line's sender before it
   credits that line to the person it answers ("你刚说…"), and to check the
-  context itself when a member says it mixed people up. The proactive
-  prompt gets the same rule for its draft. History summaries and private
+  context itself when a member says it mixed people up. Text after a
+  "↳ 回复 X:" quote preview is X's, not the row sender's. Members match by
+  exact database id (wxid or other ids such as OpenIM); bot, "me" and other
+  legacy rows are never marked. With the setting on, sender labels cannot
+  contain brackets or the mark text. The proactive prompt gets the same
+  rule for its draft. History summaries and private
   chats are unchanged, and with the setting off the prompts are
   byte-identical to before.
 
