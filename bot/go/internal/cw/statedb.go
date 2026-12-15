@@ -455,6 +455,15 @@ func _v3194_private_recent(chatName string, cfg pyrt.GroupCfg) (string, bool) {
 
 // recentContext is core.recent_context.
 func recentContext(chatName string, cfg pyrt.GroupCfg) string {
+	return recentContextFor(chatName, cfg, "")
+}
+
+// recentContextFor is recentContext that, with the v3.216 speaker check on,
+// marks the group lines written by triggerSender.
+func recentContextFor(chatName string, cfg pyrt.GroupCfg, triggerSender string) string {
+	if strings.HasPrefix(chatName, "private:") {
+		triggerSender = ""
+	}
 	if strings.HasPrefix(chatName, "private:") {
 		if rendered, ok := _v3194_private_recent(chatName, cfg); ok {
 			return rendered
@@ -488,7 +497,7 @@ func recentContext(chatName string, cfg pyrt.GroupCfg) string {
 	notes := v3213NotesForRows(chatName, v3213ContextRoom(chatName, cfg), rows)
 	var out []string
 	for _, r := range rows {
-		label := senderContextLabel(r.sender, cfg)
+		label := v3216MarkTrigger(senderContextLabel(r.sender, cfg), r.sender, triggerSender)
 		msg := pystr.Strip(r.content)
 		if pystr.Len(msg) > _CONTEXT_MESSAGE_MAX_CHARS {
 			msg = pystr.Head(msg, _CONTEXT_MESSAGE_MAX_CHARS) + "…"
