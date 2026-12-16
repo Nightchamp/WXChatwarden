@@ -2,7 +2,9 @@
 package cw
 
 import (
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -407,8 +409,8 @@ func (w *GroupWorker) v39ShadowPrompt(window []proactiveHuman, activeCount, part
 	return pystr.Strip(prompt)
 }
 
-// v39ParseShadowDecision returns (decision, draft, reason).
-func v39ParseShadowDecision(raw string) (string, string, string) {
+// v39ParseShadowObject parses one protocol object into (decision, draft, reason).
+func v39ParseShadowObject(raw string) (string, string, string) {
 	text := pystr.Strip(raw)
 	if text == "" {
 		return "INVALID", "", ""
@@ -465,6 +467,83 @@ func v39ParseShadowDecision(raw string) (string, string, string) {
 	return "SPEAK", draft, reason
 }
 
+// v39ParseShadowDecision returns (decision, draft, reason). Some models
+// (seen with step-5) wrap the whole protocol object inside draft:
+// {"decision":"SPEAK","draft":"{\"decision\":...}","reason":...}. Exactly one
+// such level is unwrapped. A SPEAK draft that still carries protocol JSON is
+// INVALID, so the caller's one format retry applies.
+func v39ParseShadowDecision(raw string) (string, string, string) {
+	decision, draft, reason := v39ParseShadowObject(raw)
+	if decision != "SPEAK" {
+		return decision, draft, reason
+	}
+	if strings.HasPrefix(draft, "{") {
+		if d2, dr2, r2 := v39ParseShadowObject(draft); d2 != "INVALID" {
+			// v3.213 asks for the image note at the start of reason; keep the
+			// outer one if only the outer reason carries it.
+			if v3213ProactiveNote(r2) == "" && v3213ProactiveNote(reason) != "" {
+				r2 = reason
+			}
+			decision, draft, reason = d2, dr2, r2
+		}
+	}
+	if decision == "SPEAK" && v39DraftCarriesProtocol(draft) {
+		return "INVALID", "", reason
+	}
+	return decision, draft, reason
+}
+
+var protocolKeyRe = regexp.MustCompile(`(?i)["'“”](decision|draft|reason)\\?["'“”]\s*[:：]`)
+
+// v39DraftCarriesProtocol reports whether a draft carries (part of) the
+// protocol object rather than chat text: between some "{" and the next "}",
+// two of decision/draft/reason appear as quoted keys (this tolerates
+// malformed JSON such as a trailing comma, and string-escaped quotes), or
+// some "{" starts a JSON object with at least two of those keys (decoding
+// catches \u-escaped keys; trailing text is ignored). One key alone
+// (`{"draft":true}` in a technical reply) is ordinary chat.
+func v39DraftCarriesProtocol(text string) bool {
+	for rest := text; ; {
+		b := strings.IndexByte(rest, '{')
+		if b < 0 {
+			break
+		}
+		rest = rest[b+1:]
+		region := rest
+		if e := strings.IndexByte(region, '}'); e >= 0 {
+			region = region[:e]
+		}
+		seen := map[string]bool{}
+		for _, m := range protocolKeyRe.FindAllStringSubmatch(region, -1) {
+			seen[strings.ToLower(m[1])] = true
+		}
+		if len(seen) >= 2 {
+			return true
+		}
+	}
+	for i := 0; i < len(text); i++ {
+		j := strings.IndexByte(text[i:], '{')
+		if j < 0 {
+			return false
+		}
+		i += j
+		var m map[string]json.RawMessage
+		if json.NewDecoder(strings.NewReader(text[i:])).Decode(&m) == nil {
+			hits := 0
+			for k := range m {
+				switch strings.ToLower(strings.TrimSpace(k)) {
+				case "decision", "draft", "reason":
+					hits++
+				}
+			}
+			if hits >= 2 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func v39ShadowFormatRetryPrompt(prompt string) string {
 	return pystr.RStrip(prompt) + "\n\n上一轮输出格式不合法。请重新生成一次；不要复述上一轮输出。" +
 		"只输出上面规定的单个 JSON 对象，字段必须且只能是 decision、draft、reason。"
@@ -482,6 +561,16 @@ func v39ProactiveDraftSafe(draft string) bool {
 		return false
 	}
 	if draftMarkerRe.Has(text) || strings.Contains(text, VISION_AGENT_REACH_MARKER) {
+		return false
+	}
+	// A draft that is itself a JSON object, or embeds protocol JSON, is never
+	// chat text.
+	if strings.HasPrefix(text, "{") {
+		if _, err := pyjson.Loads([]byte(text)); err == nil {
+			return false
+		}
+	}
+	if v39DraftCarriesProtocol(text) {
 		return false
 	}
 	return !draftFieldRe.Has(text) && !draftBareRe.Has(text)
