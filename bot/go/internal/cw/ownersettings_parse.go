@@ -111,6 +111,9 @@ func osIsStructured(tokens []string) bool {
 		if len(args) == 0 {
 			return true
 		}
+		if v3217PersonaStructured(args) {
+			return true
+		}
 		if args[0] == "保密" {
 			if len(args) == 1 {
 				return true
@@ -168,6 +171,9 @@ func osIsReadOnly(tokens []string) bool {
 		return true
 	case "私聊":
 		if len(args) == 0 {
+			return true
+		}
+		if v3217PersonaReadOnly(args) {
 			return true
 		}
 		if len(args) == 1 {

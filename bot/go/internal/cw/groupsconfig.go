@@ -97,6 +97,10 @@ func normalizeGroupsConfig(rawV any) ([]pyrt.GroupCfg, error) {
 	if err := _v3193_validate_private_contacts(pyjson.ToPlain(pc)); err != nil {
 		return nil, err
 	}
+	pp, _ := root.Get("private_personalities")
+	if err := _v3217_validate_private_personalities(pyjson.ToPlain(pp)); err != nil {
+		return nil, err
+	}
 	rawGroups, _ := root.Get("groups")
 	list, ok := rawGroups.([]any)
 	if !ok {
