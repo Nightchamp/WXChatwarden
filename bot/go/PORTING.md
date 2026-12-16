@@ -247,6 +247,15 @@ setting that is off by default.
   setting off, commands, help text and prompts are unchanged, and
   `private_personalities` is not validated, so a malformed value cannot
   block startup.
+- **Owner reports as plain text** (`CW_V3219_OWNER_PLAINTEXT=1`,
+  `ownerplaintext.go`). WeChat shows Markdown literally, so the answer of
+  a finished or stopped owner task, and the progress kept from a failed
+  one, lose their Markdown syntax before sending: headings, bold,
+  strikethrough, inline code marks, quote marks, rules and fences go,
+  bullets become `• `, links keep their address and table rows become
+  ` / `-separated cells. Lines inside a code fence are kept as written;
+  single `*`, `_` and `#` not at a heading are left alone. With the setting
+  off, reports are byte-identical.
 
 ## Module map
 
