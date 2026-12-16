@@ -234,6 +234,19 @@ setting that is off by default.
   rule for its draft. History summaries and private
   chats are unchanged, and with the setting off the prompts are
   byte-identical to before.
+- **Private persona** (`CW_V3217_PRIVATE_PERSONA=1`, `privatepersona.go`).
+  `/设置 私聊 【名字】|#编号 人格 [<text>|默认]` views, sets or clears one
+  contact's private-chat persona, stored by exact wxid under
+  `private_personalities` in `groups.json` (validated on every load, at
+  most 2,000 characters; the owner's own chat is excluded). A private
+  reply then uses that text followed by the shared private-chat rules,
+  which the prompt says take precedence. Such a contact gets its own gateway
+  session per persona text, so a changed or cleared persona does not
+  replay turns held under the old one. Setting it needs no confirmation:
+  the owner's text is stored as written, not rewritten by a model. With the
+  setting off, commands, help text and prompts are unchanged, and
+  `private_personalities` is not validated, so a malformed value cannot
+  block startup.
 
 ## Module map
 

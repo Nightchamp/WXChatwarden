@@ -76,7 +76,11 @@ func osPrivateState(info PrivateCandidate) string {
 }
 
 func osPrivateLine(wxid string, info PrivateCandidate) string {
-	return osPrivateName(wxid, info) + " —— " + osPrivateState(info)
+	line := osPrivateName(wxid, info) + " —— " + osPrivateState(info)
+	if privatePersonality(wxid) != "" {
+		line += " · 单独人格"
+	}
+	return line
 }
 
 func (o *OwnerSettings) privateSelect(wxids []string) {
@@ -107,6 +111,9 @@ func (o *OwnerSettings) private(args []string, raw string) error {
 	if len(args) == 0 {
 		o.reply(o.privateOverview())
 		return nil
+	}
+	if handled, err := o.privatePersona(raw); handled {
+		return err
 	}
 	if args[0] == "保密" {
 		return o.privatePrivacy(args[1:])

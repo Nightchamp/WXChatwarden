@@ -448,6 +448,13 @@ func (pw *PrivateWorker) turnGenerateReply(t *privateTurn) (bool, error) {
 	}
 	pw.mu.Lock()
 	t.formalCfg = pyrt.CopyMap(pw.privateCfg)
+	if v3217PrivatePersonaEnabled() {
+		persona := privatePersonality(pw.peerWxid)
+		t.formalCfg["personality"] = v3217PersonaWith(pyrt.CfgString(t.formalCfg, "personality"), persona)
+		if persona != "" {
+			t.formalCfg["v3217_session_tag"] = v3217SessionTag(persona)
+		}
+	}
 	pw.mu.Unlock()
 	if pw.Stopped() {
 		return true, nil

@@ -186,7 +186,11 @@ func (o *OwnerSettings) groupAt(token string) pyrt.GroupCfg {
 
 func (o *OwnerSettings) dispatch(tokens []string, raw string) error {
 	if len(tokens) == 0 || tokens[0] == "帮助" || tokens[0] == "help" || tokens[0] == "?" {
-		o.reply(OWNER_SETTINGS_HELP)
+		help := OWNER_SETTINGS_HELP
+		if v3217PrivatePersonaEnabled() {
+			help += v3217HelpLines
+		}
+		o.reply(help)
 		return nil
 	}
 	head := tokens[0]
