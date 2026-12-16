@@ -143,6 +143,7 @@ These features have always been Go-only:
 - Cited memory items (`CW_V3214_MEMORY_ITEMS=1`): long-term memory is kept as items that quote their source lines, with expiry. Members can say 忘掉我… (forget), 别记我 (stop remembering me) and 可以记我了 (resume): lines a member asked to forget, and everything said by a member who opted out, are no longer sent for extraction or recalled.
 - Speaker check (`CW_V3216_SPEAKER_CHECK=1`): in group replies, marks the context lines written by the person being answered and has the model check who wrote a line before restating it, so it stops crediting one member's words to another.
 - Per-contact private persona (`CW_V3217_PRIVATE_PERSONA=1`): the admin can give one contact its own private-chat persona with `/设置 私聊 【名字】 人格 <text>` (or `#编号`); without text it shows the current one, and `默认` restores the shared persona. Up to 2,000 characters, stored by wxid under `private_personalities` in `groups.json`; the shared private-chat rules still apply.
+- Plain-text owner reports (`CW_V3219_OWNER_PLAINTEXT=1`): WeChat shows Markdown literally, so owner-task reports and the progress kept from a stopped task drop headings, bold, strikethrough, inline-code marks, quote marks, rules and fence lines before sending; bullets become `• `, links keep their address and table rows become ` / `-separated cells. Code-block contents are kept as written.
 
 See [bot/go/PORTING.md](bot/go/PORTING.md) for porting and test details.
 

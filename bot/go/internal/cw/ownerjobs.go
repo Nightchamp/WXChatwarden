@@ -586,9 +586,12 @@ func ojFailureText(rid string, task map[string]any) string {
 	if !ok || pystr.Strip(partial) == "" || _INTERNAL_PROTOCOL_FIELD_RE.Has(partial) {
 		partial = ""
 	}
+	if partial != "" && v3219OwnerPlainTextEnabled() && pystr.Strip(ownerPlainText(partial)) == "" {
+		partial = "" // e.g. only an opening code fence
+	}
 	detail := ""
 	if partial != "" {
-		detail = "\n停止前的进展：\n" + pystr.Tail(pystr.Strip(partial), 1500)
+		detail = "\n停止前的进展：\n" + ojPartialTail(partial)
 	}
 	if errText == "cancelled" {
 		return "管理员任务 #" + pystr.Tail(rid, 6) + " 已按你的指令停止" + count + "。" + detail +
@@ -612,7 +615,7 @@ func ojFinish(item *pyjson.Object, task map[string]any) {
 	var text string
 	switch state {
 	case "succeeded":
-		answer := pyrt.PyStr(task["text"])
+		answer := ownerReportText(pyrt.PyStr(task["text"]))
 		if task["stopped"] == true {
 			text = "管理员任务 #" + pystr.Tail(rid, 6) + " 已按你的指令停止，停止前的情况：\n" + answer
 		} else {
