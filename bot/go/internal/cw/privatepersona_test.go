@@ -1,9 +1,13 @@
 package cw
 
 import (
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"wxchatwarden/bot/internal/pyrt"
 )
 
 const v3217Peer = "wxid_demo_alice"
@@ -154,5 +158,99 @@ func TestV3217Validation(t *testing.T) {
 	}
 	if err := _v3217_validate_private_personalities(map[string]any{"wxid_a": map[string]any{"personality": "p", "name": "甲"}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestV3217PersonaGetsItsOwnGatewaySession(t *testing.T) {
+	_, _ = v3217Harness(t, true)
+	keyPath := filepath.Join(t.TempDir(), "gateway.key")
+	os.WriteFile(keyPath, []byte(strings.Repeat("k", 40)), 0o600)
+	gw := &fakeGateway{llm: map[string][]any{}}
+	server := httptest.NewServer(gw)
+	t.Cleanup(server.Close)
+	oldEndpoint, oldKey := LLM_ENDPOINT, LLM_KEY_FILE
+	LLM_ENDPOINT, LLM_KEY_FILE = server.URL+"/v1/execute", keyPath
+	t.Cleanup(func() { LLM_ENDPOINT, LLM_KEY_FILE = oldEndpoint, oldKey })
+
+	session := func(tag string) string {
+		cfg := pyrt.GroupCfg{"name": "private:" + v3217Peer, "chat_username": v3217Peer}
+		if tag != "" {
+			cfg["v3217_session_tag"] = tag
+		}
+		executePrivate(cfg, "你好", true, nil)
+		gw.mu.Lock()
+		defer gw.mu.Unlock()
+		last := gw.requests[len(gw.requests)-1]["body"].(map[string]any)
+		return last["session_key"].(string)
+	}
+	plain := session("")
+	first := session(v3217SessionTag("温柔"))
+	second := session(v3217SessionTag("活泼"))
+	if !strings.HasSuffix(plain, ":private:"+v3217Peer) {
+		t.Fatalf("plain session: %q", plain)
+	}
+	if first == plain || second == plain || first == second {
+		t.Fatalf("persona sessions not distinct: %q %q %q", plain, first, second)
+	}
+	if !strings.HasPrefix(first, plain+":persona-") || len(first) > 256 {
+		t.Fatalf("persona session: %q", first)
+	}
+}
+
+func TestV3217MalformedFieldIgnoredWithFlagOff(t *testing.T) {
+	_, _ = v3217Harness(t, false)
+	groups := `{"version": 1, "private_personalities": [], "groups": [{"name": "测试群A", "enabled": true, "chat_username": "20000000001@chatroom"}]}`
+	if err := os.WriteFile(GROUPS_FILE, []byte(groups), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadGroupsConfig(); err != nil {
+		t.Fatalf("flag off rejected the file: %v", err)
+	}
+	if err := updateRuntimeSetting("private_nonowner_enabled", false); err != nil {
+		t.Fatalf("flag off blocked an unrelated write: %v", err)
+	}
+	data, _ := os.ReadFile(GROUPS_FILE)
+	if !strings.Contains(string(data), `"private_personalities": []`) {
+		t.Fatalf("raw field not kept: %s", data)
+	}
+	t.Setenv("CW_V3217_PRIVATE_PERSONA", "1")
+	if _, err := loadGroupsConfig(); err == nil {
+		t.Fatal("flag on accepted a malformed field")
+	}
+}
+
+func TestV3217CompactViewIsStructured(t *testing.T) {
+	o, r := v3217Harness(t, true)
+	o.Handle("/设置 私聊 【小爱】人格 温柔一点")
+	for _, text := range []string{"/设置 私聊 【小爱】人格", "/设置 私聊 【小 爱】 人格"} {
+		tokens := osTokens(text)
+		if !osIsStructured(tokens) || !osIsReadOnly(tokens) {
+			t.Errorf("%s: structured=%v read=%v", text, osIsStructured(tokens), osIsReadOnly(tokens))
+		}
+	}
+	o.Handle("/设置 私聊 【小爱】人格")
+	if !strings.Contains(v3217Last(r), "（单独设置）：\n温柔一点") {
+		t.Fatalf("compact view: %q", v3217Last(r))
+	}
+}
+
+func TestV3217StaleReadDoesNotRepopulateCache(t *testing.T) {
+	_, _ = v3217Harness(t, true)
+	_v3170_groups_raw_cached()
+	_V3170_SETTINGS_CACHE_LOCK.Lock()
+	gen := settingsCacheGen
+	_V3170_SETTINGS_CACHE_LOCK.Unlock()
+	text := "温柔"
+	if err := updatePrivatePersonality(v3217Peer, &text, ""); err != nil {
+		t.Fatal(err)
+	}
+	_V3170_SETTINGS_CACHE_LOCK.Lock()
+	bumped := settingsCacheGen > gen && !settingsCacheHave
+	_V3170_SETTINGS_CACHE_LOCK.Unlock()
+	if !bumped {
+		t.Fatal("rewrite did not invalidate the cache generation")
+	}
+	if privatePersonality(v3217Peer) != "温柔" {
+		t.Fatal("fresh read missed the new persona")
 	}
 }

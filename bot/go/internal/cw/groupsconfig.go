@@ -22,6 +22,9 @@ var (
 	settingsCacheMtime         int64
 	settingsCacheHave          bool
 	settingsCacheRaw           map[string]any
+	// settingsCacheGen counts groups.json rewrites; a read that started
+	// before a rewrite does not publish its (possibly older) copy.
+	settingsCacheGen int64
 )
 
 func sessionKeyForChat(chatName string) string {
@@ -97,9 +100,11 @@ func normalizeGroupsConfig(rawV any) ([]pyrt.GroupCfg, error) {
 	if err := _v3193_validate_private_contacts(pyjson.ToPlain(pc)); err != nil {
 		return nil, err
 	}
-	pp, _ := root.Get("private_personalities")
-	if err := _v3217_validate_private_personalities(pyjson.ToPlain(pp)); err != nil {
-		return nil, err
+	if v3217PrivatePersonaEnabled() {
+		pp, _ := root.Get("private_personalities")
+		if err := _v3217_validate_private_personalities(pyjson.ToPlain(pp)); err != nil {
+			return nil, err
+		}
 	}
 	rawGroups, _ := root.Get("groups")
 	list, ok := rawGroups.([]any)
@@ -246,6 +251,7 @@ func writeGroupsFileAtomic(raw *pyjson.Object, sourceInfo os.FileInfo, tmp strin
 	// same mtime as the cached copy. Drop the cache instead of trusting it.
 	_V3170_SETTINGS_CACHE_LOCK.Lock()
 	settingsCacheHave = false
+	settingsCacheGen++
 	_V3170_SETTINGS_CACHE_LOCK.Unlock()
 	return nil
 }

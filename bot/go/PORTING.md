@@ -240,9 +240,13 @@ setting that is off by default.
   `private_personalities` in `groups.json` (validated on every load, at
   most 2,000 characters; the owner's own chat is excluded). A private
   reply then uses that text followed by the shared private-chat rules,
-  which the prompt says take precedence. Setting it needs no confirmation:
+  which the prompt says take precedence. Such a contact gets its own gateway
+  session per persona text, so a changed or cleared persona does not
+  replay turns held under the old one. Setting it needs no confirmation:
   the owner's text is stored as written, not rewritten by a model. With the
-  setting off, commands, help text and prompts are unchanged.
+  setting off, commands, help text and prompts are unchanged, and
+  `private_personalities` is not validated, so a malformed value cannot
+  block startup.
 
 ## Module map
 

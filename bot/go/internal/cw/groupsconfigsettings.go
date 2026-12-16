@@ -28,6 +28,7 @@ func _v3170_groups_raw_cached() map[string]any {
 		return raw
 	}
 	lastGood := settingsCacheRaw
+	gen := settingsCacheGen
 	_V3170_SETTINGS_CACHE_LOCK.Unlock()
 	data, err := os.ReadFile(GROUPS_FILE)
 	if err != nil {
@@ -43,7 +44,9 @@ func _v3170_groups_raw_cached() map[string]any {
 	}
 	raw := pyjson.ToPlain(obj).(map[string]any)
 	_V3170_SETTINGS_CACHE_LOCK.Lock()
-	settingsCacheMtime, settingsCacheHave, settingsCacheRaw = mtime, true, raw
+	if settingsCacheGen == gen {
+		settingsCacheMtime, settingsCacheHave, settingsCacheRaw = mtime, true, raw
+	}
 	_V3170_SETTINGS_CACHE_LOCK.Unlock()
 	return raw
 }

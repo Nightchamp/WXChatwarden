@@ -198,7 +198,13 @@ func executePrivate(cfg pyrt.GroupCfg, prompt string, explicit bool, urls []stri
 	if privatePeerRe.FullMatch(peer) == nil || cfg["name"] != "private:"+peer {
 		return nil, llmErr("invalid_private_identity")
 	}
-	return executeText("private", "private:"+peer, prompt, explicit, urls)
+	scope := "private:" + peer
+	// v3.217: a contact with its own persona gets its own gateway session
+	// per persona text, so earlier turns under another persona are not replayed.
+	if tag := pyrt.CfgString(cfg, "v3217_session_tag"); tag != "" {
+		scope += ":persona-" + tag
+	}
+	return executeText("private", scope, prompt, explicit, urls)
 }
 
 func executeText(kind, scope, prompt string, explicit bool, urls []string) (LLMResult, error) {

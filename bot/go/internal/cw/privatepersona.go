@@ -49,12 +49,20 @@ func privatePersonality(wxid string) string {
 // v3217PersonaFor puts a contact's own persona in front of the fixed
 // private-chat rules; without one it returns base unchanged.
 func v3217PersonaFor(base, wxid string) string {
-	custom := privatePersonality(wxid)
+	return v3217PersonaWith(base, privatePersonality(wxid))
+}
+
+func v3217PersonaWith(base, custom string) string {
 	if custom == "" {
 		return base
 	}
 	return custom + "\n\n私聊基本规则（始终适用，优先于上面的人格）：\n" + base
 }
+
+// v3217SessionTag names the gateway session for one persona text, so a
+// changed or cleared persona never continues a conversation held under the
+// old one.
+func v3217SessionTag(persona string) string { return pyrt.Sha256hex(persona)[:12] }
 
 // updatePrivatePersonality sets (text != nil) or clears one contact's persona.
 func updatePrivatePersonality(wxid string, text *string, name string) error {
@@ -146,7 +154,7 @@ func v3217PersonaCommand(raw string) (target, text string, ref, ok bool) {
 }
 
 func v3217PersonaStructured(args []string) bool {
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return false
 	}
 	_, _, _, ok := v3217PersonaCommand(OS_COMMAND + " 私聊 " + strings.Join(args, " "))
@@ -154,7 +162,7 @@ func v3217PersonaStructured(args []string) bool {
 }
 
 func v3217PersonaReadOnly(args []string) bool {
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return false
 	}
 	_, text, _, ok := v3217PersonaCommand(OS_COMMAND + " 私聊 " + strings.Join(args, " "))
