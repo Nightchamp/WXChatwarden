@@ -159,3 +159,15 @@ func TestV3221ReferenceURLsKeepsInlineMarker(t *testing.T) {
 		t.Errorf("urls = %q", got)
 	}
 }
+
+// Without a quoted card, a typed line that looks like the preview is kept.
+func TestV3221ReferenceURLsAdjacentKeepsAllLines(t *testing.T) {
+	cardEnv(t, true)
+	ev := &store.Event{LocalID: 5, RawContent: "@机器人 对照一下"}
+	ev.Set(adjacentCardURLKey, cardTestURL)
+	cfg := v3221WithCardURLs(pyrt.GroupCfg{}, ev, "group=x")
+	current := "@机器人 对照一下\n  ↳ 回复格式说明 https://a.example/guide"
+	if got := v3221ReferenceURLs(current, cfg); !reflect.DeepEqual(got, []string{"https://a.example/guide", cardTestURL}) {
+		t.Errorf("urls = %q", got)
+	}
+}

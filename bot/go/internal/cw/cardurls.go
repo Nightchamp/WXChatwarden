@@ -33,6 +33,9 @@ const adjacentCardURLKey = "_v3221_adjacent_card_url"
 
 const cardXMLMaxChars = 200000
 
+// quotedCardKey marks a config copy whose card link came from the quote.
+const quotedCardKey = "_v3221_quoted_card"
+
 // cardLinkURL is the http(s) link of a raw link card (appmsg type 5), or "".
 // Like the store's card parser it accepts a <msg> or a bare <appmsg> root.
 func cardLinkURL(raw string) string {
@@ -98,6 +101,9 @@ func v3221WithCardURLs(cfg pyrt.GroupCfg, ev *store.Event, scope string) pyrt.Gr
 	}
 	out := pyrt.CopyMap(cfg)
 	out[cardURLsKey] = urls
+	if len(sources) > 0 && sources[0] == "quote" {
+		out[quotedCardKey] = true
+	}
 	pyrt.Log(fmt.Sprintf("[v3.221-card-urls] %s local_id=%d sources=%s", scope, ev.LocalID, strings.Join(sources, ",")))
 	return out
 }
@@ -118,10 +124,11 @@ func v3221MergeCardURLs(urls []string, cfg pyrt.GroupCfg) []string {
 }
 
 // v3221ReferenceURLs is referenceURLs(current) plus the card links in cfg.
-// When there are card links, the quote preview of current (which may hold
-// a cut-off copy of the card link) is left out of the link search.
+// When the card link came from the quote, the rendered quote preview line of
+// current (which may hold a cut-off copy of that link) is left out of the
+// link search.
 func v3221ReferenceURLs(current string, cfg pyrt.GroupCfg) []string {
-	if extra, _ := cfg[cardURLsKey].([]string); len(extra) > 0 {
+	if quoted, _ := cfg[quotedCardKey].(bool); quoted {
 		current = strings.SplitN(current, "\n  ↳ 回复", 2)[0]
 	}
 	return v3221MergeCardURLs(referenceURLs(current), cfg)

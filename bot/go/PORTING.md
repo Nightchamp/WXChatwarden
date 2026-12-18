@@ -312,11 +312,11 @@ setting that is off by default.
   clean match of the link pattern, at most 2000 characters) and appended
   after the links of the current message, up to the same two-link limit.
   The links ride in the per-reply config copy (`_v3221_card_urls`), so the
-  call signatures stay the same. When card links are present the quote
-  preview of the current text (which may hold a cut-off copy of the link)
-  is left out of the link search. Text replies only: a turn that also
-  matches an image goes the vision lane, which sends no links. With the
-  setting off, requests are byte-identical.
+  call signatures stay the same. When the card link came from a quote, the
+  rendered preview line of the current text (which may hold a cut-off copy
+  of the link) is left out of the link search. Text replies only: a turn
+  that also matches an image goes the vision lane, which sends no links.
+  With the setting off, requests are byte-identical.
 
 ## Module map
 
