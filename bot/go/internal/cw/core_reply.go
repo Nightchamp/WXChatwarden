@@ -267,6 +267,11 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=task reason=explicit_prefix")
 		return true, ctx
 	}
+	if ev.LocalType != 1 {
+		// v3.220: a quote reply becomes a task only by the explicit prefix.
+		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=chat reason=quote_not_explicit")
+		return false, nil
+	}
 	if !privateChat && ownerGroupHistoryRequest(instruction) {
 		pyrt.Log("[wechat-owner-intent] scope=group route=chat reason=group_history")
 		return false, nil

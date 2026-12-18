@@ -256,6 +256,20 @@ setting that is off by default.
   ` / `-separated cells. Lines inside a code fence are kept as written;
   single `*`, `_` and `#` not at a heading are left alone. With the setting
   off, reports are byte-identical.
+- **Owner tasks by quote reply** (`CW_V3220_OWNER_QUOTE=1`, `ownerquote.go`).
+  A quote reply is an app message (type 49, app type 57), so
+  `verifiedOwnerEvent` accepted only plain text and a quoted "执行任务：…"
+  was answered as chat. With the setting on, an owner quote reply passes the
+  same sender, id, chat and age checks; it becomes a task only through the
+  explicit prefix or a stop command. The quoted message is appended to the
+  instruction as a block marked as data (brackets neutralised, at most 1500
+  characters). A quoted file is looked up under
+  `<account>/msg/file/<YYYY-MM>/` by name or `name(N).ext`, with the size
+  and, when the quote carries one, the MD5 matching, then copied to
+  `<data dir>/owner-inbox/<server id>/` (mode 0600, at most 200 MB, removed
+  after 72 hours); the instruction names the copy, under
+  `CW_V3220_OWNER_INBOX_HOST_DIR` when set. With the setting off, owner
+  verification and instructions are unchanged.
 
 ## Module map
 

@@ -198,6 +198,7 @@ func ownerJobsSubmit(ev *store.Event, instruction, chatName string, privateChat 
 	if ownerJobsIsStopCommand(instruction) {
 		return ojStop(instruction, chatName, privateChat), true, nil
 	}
+	instruction = v3220OwnerQuoteInstruction(ev, instruction)
 	accepted, err := submitOwner(ev, instruction, owner, privateChat, context)
 	if err != nil {
 		return "", false, err

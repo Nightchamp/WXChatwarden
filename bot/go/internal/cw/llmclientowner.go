@@ -126,7 +126,7 @@ func verifiedOwnerEvent(ev *store.Event, owner string, privateChat bool) bool {
 	if ev.DBSenderWxid != owner || ev.SenderUsername != owner {
 		return false
 	}
-	if ev.LocalType != 1 || ev.LocalID <= 0 || ev.ServerID <= 0 {
+	if !oqOwnerMessageType(ev) || ev.LocalID <= 0 || ev.ServerID <= 0 {
 		return false
 	}
 	diff := pyrt.Now() - float64(ev.Timestamp)
