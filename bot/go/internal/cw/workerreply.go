@@ -118,6 +118,9 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 		if j.imagePath == "" && pystr.Strip(instruction) != "" {
 			ownerRoute, ownerContext = ownerTaskRoute(ev, instruction, w.chatName, false)
 		}
+		if ownerRoute && oqIsQuoteEvent(ev) {
+			ev.Set(oqTargetKey, oqTargetResolver(ev, w.oqQuoteTarget))
+		}
 		if ownerRoute {
 			ack, ok, err := ownerJobsSubmit(ev, instruction, w.chatName, false, ownerContext)
 			if err != nil {

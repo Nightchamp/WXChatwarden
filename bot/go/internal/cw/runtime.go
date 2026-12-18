@@ -104,6 +104,8 @@ func NewRuntime() (*Runtime, error) {
 		privateEmptyEdges: map[string]privateEdge{},
 	}
 	r.images = NewImagePipeline(db, "")
+	oqAccountRoot = db.AccountRootDir
+	oqSelfWxid = r.selfWxid
 	r.images.GC(true)
 	if r.groups, err = loadGroupsConfig(); err != nil {
 		return nil, err

@@ -58,6 +58,7 @@ func (w *GroupWorker) handleText(ev *store.Event) error {
 	stages := []func(*textTurn) (bool, error){
 		w.textExplicitImagegen,
 		w.textCommands,
+		w.textOwnerQuoteCommand,
 		w.textPendingEdits,
 		w.textCancelWaiting,
 		w.textClassifyTrigger,

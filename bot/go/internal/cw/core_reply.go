@@ -214,7 +214,11 @@ func ownerRecentContext(chatKey string, ev *store.Event, currentInstruction stri
 	var items []OwnerContextItem
 	skipped := false
 	for _, r := range all {
-		text := pystr.JoinSplit(r.content)
+		content := r.content
+		if r.sender == ownerSID {
+			content = oqOwnerContextText(content)
+		}
+		text := pystr.JoinSplit(content)
 		if r.sender == ownerSID && !skipped && current != "" && strings.Contains(text, current) {
 			skipped = true
 			continue
@@ -254,6 +258,11 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 	if pystr.Strip(instruction) == "" || !verifiedOwnerEvent(ev, ownerWxid(), privateChat) {
 		return false, nil
 	}
+	instruction = oqOwnText(ev, instruction)
+	if addressed, _ := oqGroupAddressed(ev); !privateChat && v3220OwnerQuoteEnabled() && oqIsQuoteEvent(ev) && !addressed {
+		pyrt.Log("[wechat-owner-intent] scope=group route=chat reason=quote_not_addressed")
+		return false, nil
+	}
 	scope := "group"
 	if privateChat {
 		scope = "private"
@@ -266,6 +275,11 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 		ctx := ownerRecentContext(chatKey, ev, instruction)
 		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=task reason=explicit_prefix")
 		return true, ctx
+	}
+	if ev.LocalType != 1 {
+		// v3.220: a quote reply becomes a task only by the explicit prefix.
+		pyrt.Log("[wechat-owner-intent] scope=" + scope + " route=chat reason=quote_not_explicit")
+		return false, nil
 	}
 	if !privateChat && ownerGroupHistoryRequest(instruction) {
 		pyrt.Log("[wechat-owner-intent] scope=group route=chat reason=group_history")

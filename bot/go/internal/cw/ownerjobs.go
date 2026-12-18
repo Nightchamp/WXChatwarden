@@ -195,9 +195,14 @@ func ownerJobsSubmit(ev *store.Event, instruction, chatName string, privateChat 
 	if !verifiedOwnerEvent(ev, owner, privateChat) {
 		return "", false, llmErr("owner_not_verified")
 	}
+	instruction = oqOwnText(ev, instruction)
 	if ownerJobsIsStopCommand(instruction) {
 		return ojStop(instruction, chatName, privateChat), true, nil
 	}
+	if v3220OwnerQuoteTooLong(ev, instruction) {
+		return "管理员任务指令超过 12000 字，没有提交；请缩短后再发。", true, nil
+	}
+	instruction = v3220OwnerQuoteInstruction(ev, instruction)
 	accepted, err := submitOwner(ev, instruction, owner, privateChat, context)
 	if err != nil {
 		return "", false, err
@@ -690,6 +695,7 @@ func ojMonitor() {
 				}
 			}()
 		}
+		oqMaybePrune(time.Now())
 		time.Sleep(ojInterval)
 	}
 }

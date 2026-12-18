@@ -256,6 +256,52 @@ setting that is off by default.
   ` / `-separated cells. Lines inside a code fence are kept as written;
   single `*`, `_` and `#` not at a heading are left alone. With the setting
   off, reports are byte-identical.
+- **Owner tasks by quote reply** (`CW_V3220_OWNER_QUOTE=1`, `ownerquote.go`).
+  A quote reply is an app message (type 49, app type 57), so
+  `verifiedOwnerEvent` accepted only plain text and a quoted "执行任务：…"
+  was answered as chat. With the setting on, an owner quote reply passes the
+  same sender, id, chat and age checks. Routing, stop detection and
+  submission use only the outer title (the owner's words, "" without one),
+  never the rendered preview, and a quote reply becomes a task only through
+  the explicit prefix or a stop command. Such a command skips media routing
+  in both workers (`answer` in groups, `turnPrepareInput`/`turnRouteMedia`
+  in private chats): any decoded image is released and the reply goes the
+  text lane. The quoted message is appended as one line of data (newlines
+  shown as ⏎, brackets neutralised, display name at most 60 and body at
+  most 1500 characters) after a separate "Bot 核实的附件" line; the whole
+  instruction stays within 11500 characters, the quote is left out when the
+  owner's words leave no room, and owner words over 12000 characters are
+  refused before submission. A quoted file is resolved in the current chat
+  by server id (a target-only `server_id` query with the sender-hint check
+  in groups, `resolveQuoteTarget` in private chats); the file name, size and MD5 come from that message, never
+  from the quote. Without an MD5 nothing is handed over. A download under
+  `<account>/msg/file/<YYYY-MM>/` (`name` or `name(N).ext`) is copied only
+  when the opened file is the checked one and the copy has exactly the
+  declared size and MD5. It is published with a hard link to
+  `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (0600, at most
+  200 MB, 1 GB inbox quota, symlinked inbox folders refused); an existing
+  copy is reused only when its MD5 matches. Staging, the quota and pruning
+  share one lock, and the job monitor prunes copies older than 72 hours.
+  The instruction names the copy, under `CW_V3220_OWNER_INBOX_HOST_DIR`
+  when set. In groups a verified command that addresses the bot (a mention
+  or a quote of the bot) is sent to `answer()` by `textOwnerQuoteCommand`
+  right after the commands stage, before pending edits, media waits,
+  adjacent media and burst images; it clears the media wait, adjacent
+  image, text and (for a mention) app card it supersedes. In groups a quote
+  command must address the bot by structure: the bot in the mention list
+  or a quote of a bot message. A nickname in the text or a follow-up lease
+  never counts; such a quote is answered as chat. Whether a
+  file is attached depends on the resolved row (a top-level type 49 file
+  message, an XML declaration allowed), not the preview; the target-only lookup is lazy and runs only
+  when the quote is included.
+  `ownerRecentContext` drops the rendered "\n  ↳ 回复" preview from owner
+  history rows (existing rows too), so quoted words never return as owner
+  context (an owner line that itself starts with "↳ 回复" after a newline
+  is cut too, an accepted limitation). MD5 is a consistency check against the account-wide download
+  cache, not a chat-scoped identity: two chats holding identical bytes
+  under the same name are indistinguishable (and harmless). With the
+  setting off, owner verification, routing, context and instructions are
+  unchanged.
 
 ## Module map
 
