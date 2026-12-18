@@ -147,3 +147,15 @@ func TestV3221ReferenceURLsSkipsPreview(t *testing.T) {
 		t.Errorf("no card: %q, want %q", got, want)
 	}
 }
+
+// Only the rendered preview line is cut, not the same words typed inline.
+func TestV3221ReferenceURLsKeepsInlineMarker(t *testing.T) {
+	cardEnv(t, true)
+	ev := &store.Event{LocalID: 4, RawContent: "@机器人 看看"}
+	ev.Set(adjacentCardURLKey, cardTestURL)
+	cfg := v3221WithCardURLs(pyrt.GroupCfg{}, ev, "group=x")
+	current := "帮我看看“↳ 回复”这个符号在 https://a.example/guide 的用法"
+	if got := v3221ReferenceURLs(current, cfg); !reflect.DeepEqual(got, []string{"https://a.example/guide", cardTestURL}) {
+		t.Errorf("urls = %q", got)
+	}
+}

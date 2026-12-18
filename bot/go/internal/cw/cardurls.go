@@ -122,7 +122,7 @@ func v3221MergeCardURLs(urls []string, cfg pyrt.GroupCfg) []string {
 // a cut-off copy of the card link) is left out of the link search.
 func v3221ReferenceURLs(current string, cfg pyrt.GroupCfg) []string {
 	if extra, _ := cfg[cardURLsKey].([]string); len(extra) > 0 {
-		current = strings.SplitN(current, "↳ 回复", 2)[0]
+		current = strings.SplitN(current, "\n  ↳ 回复", 2)[0]
 	}
 	return v3221MergeCardURLs(referenceURLs(current), cfg)
 }
