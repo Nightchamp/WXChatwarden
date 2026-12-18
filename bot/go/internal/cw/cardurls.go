@@ -1,0 +1,100 @@
+// v3.221: links of shared article cards for the gateway's link reading.
+//
+// referenceURLs only sees the text of the current message. A member who
+// quotes an article card, or shares one and then mentions the bot, has the
+// link in the card, not in that text: the quote preview is cut at 160
+// characters and the adjacent-card context lives in the prompt. With
+// CW_V3221_CARD_URLS=1 (and CW_LLM_REFERENCE_URLS=1) the full link of that
+// card is taken from its raw XML and named in "urls" after the links of the
+// current message.
+package cw
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"wxchatwarden/bot/internal/pyrt"
+	"wxchatwarden/bot/internal/pystr"
+	"wxchatwarden/bot/internal/store"
+)
+
+func v3221CardURLsEnabled() bool {
+	return pyrt.StrSet("1", "true", "yes", "on")[strings.ToLower(pystr.Strip(pyrt.EnvStr("CW_V3221_CARD_URLS", "")))]
+}
+
+// cardURLsKey carries the card links in the per-reply config copy.
+const cardURLsKey = "_v3221_card_urls"
+
+// adjacentCardURLKey is set on the event when the sender's just-shared card
+// was injected as adjacent context.
+const adjacentCardURLKey = "_v3221_adjacent_card_url"
+
+// cardLinkURL is the http(s) link of a raw link card (appmsg type 5), or "".
+func cardLinkURL(raw string) string {
+	root, _ := xmlRootFrom(raw)
+	if root == nil {
+		return ""
+	}
+	app := root.Find(".//appmsg")
+	if app == nil || pystr.Strip(app.Text0("type")) != "5" {
+		return ""
+	}
+	url := pystr.Strip(app.Text0("url"))
+	if url == "" {
+		url = pystr.Strip(app.Text0("lowurl"))
+	}
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		return ""
+	}
+	if urls := linkRe.FindAll(url); len(urls) != 1 || urls[0] != url || pystr.Len(url) > 2000 {
+		return ""
+	}
+	return url
+}
+
+// v3221QuotedCardURL is the link of the article card the event quotes.
+func v3221QuotedCardURL(ev *store.Event) string {
+	qm := v37ParseQuotePayload(ev.RawContent)
+	if qm == nil || qm.ReferType != 49 {
+		return ""
+	}
+	return cardLinkURL(qm.Content)
+}
+
+// v3221WithCardURLs returns cfg with the card links of ev (quoted card
+// first, then the adjacent shared card); cfg itself is never changed.
+func v3221WithCardURLs(cfg pyrt.GroupCfg, ev *store.Event, scope string) pyrt.GroupCfg {
+	if !v3221CardURLsEnabled() || !REFERENCE_URLS || ev == nil {
+		return cfg
+	}
+	var urls, sources []string
+	if url := v3221QuotedCardURL(ev); url != "" {
+		urls, sources = append(urls, url), append(sources, "quote")
+	}
+	if url := ev.GetString(adjacentCardURLKey); url != "" && !slices.Contains(urls, url) {
+		urls, sources = append(urls, url), append(sources, "adjacent")
+	}
+	if len(urls) == 0 {
+		return cfg
+	}
+	out := pyrt.CopyMap(cfg)
+	out[cardURLsKey] = urls
+	pyrt.Log(fmt.Sprintf("[v3.221-card-urls] %s local_id=%d sources=%s", scope, ev.LocalID, strings.Join(sources, ",")))
+	return out
+}
+
+// v3221MergeCardURLs appends the card links in cfg to the links of the
+// current message, up to LINK_LIMIT.
+func v3221MergeCardURLs(urls []string, cfg pyrt.GroupCfg) []string {
+	extra, _ := cfg[cardURLsKey].([]string)
+	for _, url := range extra {
+		if len(urls) >= LINK_LIMIT {
+			break
+		}
+		if !slices.Contains(urls, url) {
+			urls = append(urls, url)
+		}
+	}
+	return urls
+}

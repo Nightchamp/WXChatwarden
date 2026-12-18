@@ -563,7 +563,7 @@ func (pw *PrivateWorker) callProvider(t *privateTurn) (ownerRouted bool, err err
 			fmt.Sprintf("chat=%s local_id=%d lane=private-vision", name, ev.LocalID)).Start()
 	}
 	question := t.currentText
-	r, err := callFormalReply(t.formalCfg, t.providerPrompt, pw.peerWxid, t.imagePath, &question, t.snap, true, "private", t.mediaRoute == "host_fallback")
+	r, err := callFormalReply(v3221WithCardURLs(t.formalCfg, ev, "chat="+name), t.providerPrompt, pw.peerWxid, t.imagePath, &question, t.snap, true, "private", t.mediaRoute == "host_fallback")
 	if ack != nil {
 		ack.Finish()
 	}

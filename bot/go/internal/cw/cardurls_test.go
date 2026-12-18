@@ -1,0 +1,131 @@
+package cw
+
+import (
+	"html"
+	"reflect"
+	"testing"
+
+	"wxchatwarden/bot/internal/pyrt"
+	"wxchatwarden/bot/internal/store"
+)
+
+const cardTestURL = "https://mp.example.org/s?__biz=AAA&mid=1&idx=1&sn=abc#rd"
+
+func cardTestXML(appType, url string) string {
+	return `<?xml version="1.0"?><msg><appmsg appid="" sdkver="0"><title>一篇虚构的文章</title>` +
+		`<des>虚构摘要</des><type>` + appType + `</type><url>` + html.EscapeString(url) + `</url></appmsg></msg>`
+}
+
+func cardQuoteXML(referType, content string) string {
+	return `<msg><appmsg appid="" sdkver="0"><title>这篇讲了什么</title><type>57</type>` +
+		`<refermsg><type>` + referType + `</type><svrid>9001</svrid><fromusr>wxid_member_a</fromusr>` +
+		`<chatusr>wxid_member_a</chatusr><displayname>成员甲</displayname>` +
+		`<content>` + html.EscapeString(content) + `</content></refermsg></appmsg></msg>`
+}
+
+func cardEnv(t *testing.T, on bool) {
+	t.Helper()
+	saved := REFERENCE_URLS
+	REFERENCE_URLS = true
+	t.Cleanup(func() { REFERENCE_URLS = saved })
+	if on {
+		t.Setenv("CW_V3221_CARD_URLS", "1")
+	} else {
+		t.Setenv("CW_V3221_CARD_URLS", "")
+	}
+}
+
+func TestCardLinkURL(t *testing.T) {
+	cases := []struct {
+		raw, want string
+	}{
+		{cardTestXML("5", cardTestURL), cardTestURL},
+		{"wxid_member_a:\n" + cardTestXML("5", cardTestURL), cardTestURL},
+		{cardTestXML("5", "http://mp.example.org/s/plain"), "http://mp.example.org/s/plain"},
+		{cardTestXML("6", cardTestURL), ""},
+		{cardTestXML("5", "javascript:alert(1)"), ""},
+		{cardTestXML("5", "https://a.example/有 空格"), ""},
+		{cardTestXML("5", ""), ""},
+		{"不是 XML", ""},
+	}
+	for _, c := range cases {
+		if got := cardLinkURL(c.raw); got != c.want {
+			t.Errorf("cardLinkURL(%q) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+}
+
+func TestV3221WithCardURLs(t *testing.T) {
+	quote := &store.Event{LocalID: 7, RawContent: cardQuoteXML("49", "wxid_member_a:\n"+cardTestXML("5", cardTestURL))}
+	cfg := pyrt.GroupCfg{"name": "测试群"}
+
+	cardEnv(t, false)
+	if got := v3221WithCardURLs(cfg, quote, "group=x"); len(got) != 1 {
+		t.Fatalf("off: cfg changed: %v", got)
+	}
+
+	cardEnv(t, true)
+	got := v3221WithCardURLs(cfg, quote, "group=x")
+	if !reflect.DeepEqual(got[cardURLsKey], []string{cardTestURL}) {
+		t.Fatalf("quote: card urls = %v", got[cardURLsKey])
+	}
+	if _, ok := cfg[cardURLsKey]; ok {
+		t.Fatal("original cfg changed")
+	}
+	if got := v3221MergeCardURLs(referenceURLs("看看 https://a.example/x"), got); !reflect.DeepEqual(got, []string{"https://a.example/x", cardTestURL}) {
+		t.Errorf("merged = %v", got)
+	}
+	if got := v3221MergeCardURLs([]string{"https://a.example/x", "https://b.example/y"}, got); len(got) != 2 {
+		t.Errorf("limit: %v", got)
+	}
+	if got := v3221MergeCardURLs([]string{cardTestURL}, got); !reflect.DeepEqual(got, []string{cardTestURL}) {
+		t.Errorf("dedupe: %v", got)
+	}
+	if got := v3221MergeCardURLs(nil, cfg); got != nil {
+		t.Errorf("no card urls: %v", got)
+	}
+
+	// A quoted text message or file card names no link.
+	for _, raw := range []string{cardQuoteXML("1", cardTestURL), cardQuoteXML("49", cardTestXML("6", cardTestURL))} {
+		if got := v3221WithCardURLs(cfg, &store.Event{RawContent: raw}, "group=x"); len(got) != 1 {
+			t.Errorf("no card link expected for %q: %v", raw, got)
+		}
+	}
+
+	// The adjacent card follows the quoted one; duplicates collapse.
+	adj := &store.Event{RawContent: "@机器人 这篇讲了什么"}
+	adj.Set(adjacentCardURLKey, "https://mp.example.org/s/other")
+	if got := v3221WithCardURLs(cfg, adj, "group=x"); !reflect.DeepEqual(got[cardURLsKey], []string{"https://mp.example.org/s/other"}) {
+		t.Errorf("adjacent: %v", got[cardURLsKey])
+	}
+	quote.Set(adjacentCardURLKey, cardTestURL)
+	if got := v3221WithCardURLs(cfg, quote, "group=x"); !reflect.DeepEqual(got[cardURLsKey], []string{cardTestURL}) {
+		t.Errorf("duplicate: %v", got[cardURLsKey])
+	}
+
+	REFERENCE_URLS = false
+	if got := v3221WithCardURLs(cfg, quote, "group=x"); len(got) != 1 {
+		t.Errorf("link reading off: %v", got)
+	}
+}
+
+func TestV3221AdjacentCardURL(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		cardEnv(t, on)
+		card := &store.Event{LocalID: 1, RawContent: cardTestXML("5", cardTestURL)}
+		w := &GroupWorker{chatName: "测试群", adjacentQuoteMaxAge: 60, recentApp: map[string]*recentAppEntry{
+			"wxid_member_a": {card, pyrt.Monotonic(), "[链接]\n标题：一篇虚构的文章", 5},
+		}}
+		ev := &store.Event{LocalID: 2, SenderUsername: "wxid_member_a"}
+		if ctx := w.matchAdjacentAppContext(ev); ctx == "" {
+			t.Fatal("adjacent context missing")
+		}
+		want := ""
+		if on {
+			want = cardTestURL
+		}
+		if got := ev.GetString(adjacentCardURLKey); got != want {
+			t.Errorf("on=%v: adjacent url = %q, want %q", on, got, want)
+		}
+	}
+}
