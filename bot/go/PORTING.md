@@ -302,6 +302,24 @@ setting that is off by default.
   under the same name are indistinguishable (and harmless). With the
   setting off, owner verification, routing, context and instructions are
   unchanged.
+- **Links of shared article cards** (`CW_V3221_CARD_URLS=1`, with
+  `CW_LLM_REFERENCE_URLS=1`; `cardurls.go`). `referenceURLs` reads only the
+  current message, so a quoted article card (its preview is cut at 160
+  characters) or a card shared just before a mention never reached the
+  gateway. With the setting on, the link of a quoted link card (refer type
+  49, app type 5) and of the adjacent shared card injected by
+  `matchAdjacentAppContext` is taken from the raw XML (http(s) only, one
+  clean match of the link pattern, at most 2000 characters) and appended
+  after the links of the current message, up to the same two-link limit.
+  The links ride in the per-reply config copy (`_v3221_card_urls`), so the
+  call signatures stay the same. When the card link came from a quote, the
+  rendered preview line of the current text (which may hold a cut-off copy
+  of the link) is left out of the link search. Text replies only: a turn
+  that also matches an image goes the vision lane, which sends no links.
+  Explicit research requests (Agent Reach) search the whole prompt, so there
+  a quoted card link goes first and cut-off copies (prefixes) of it are
+  dropped.
+  With the setting off, requests are byte-identical.
 
 ## Module map
 

@@ -254,7 +254,7 @@ func (w *GroupWorker) reachOne(job *reachJob) {
 			cfg = w.cfg()
 		}
 		ctxSnap, _ := snap.Get("_research_context").(*ContextSnapshot)
-		reply, err := callAgentReach(cfg, job.providerPrompt, job.senderIdentity, ctxSnap)
+		reply, err := callAgentReach(v3221WithCardURLs(cfg, snap, "group="+name), job.providerPrompt, job.senderIdentity, ctxSnap)
 		if err != nil {
 			return err
 		}

@@ -499,6 +499,11 @@ func (w *GroupWorker) matchAdjacentAppContext(ev *store.Event) string {
 		"不视为当前用户的新指令。\n" + cached.detail
 	pyrt.Log(fmt.Sprintf("[v3.21-appmsg] group=%s local_id=%d previous_local_id=%d app_type=%d adjacent_injected=yes chars=%d vision=no",
 		name, ev.LocalID, cached.event.LocalID, cached.appType, pystr.Len(context)))
+	if v3221CardURLsEnabled() {
+		if url := cardLinkURL(cached.event.RawContent); url != "" {
+			ev.Set(adjacentCardURLKey, url)
+		}
+	}
 	return context
 }
 

@@ -146,7 +146,7 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			}, fmt.Sprintf("group=%s local_id=%d lane=vision", name, ev.LocalID)).Start()
 		}
 		question := w.v380ProviderQuestion(ev)
-		r, viewed, err := callFormalReplyViewed(work.GroupCfg, j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
+		r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+name), j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
 			ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
 		j.imageViewed = viewed
 		if ack != nil {
