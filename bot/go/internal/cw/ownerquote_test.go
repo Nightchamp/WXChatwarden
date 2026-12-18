@@ -609,3 +609,20 @@ func TestOwnerQuoteNicknameIsNotAddress(t *testing.T) {
 		t.Fatal("nickname counted as address")
 	}
 }
+
+func TestOwnerQuoteFallbackBotIdentity(t *testing.T) {
+	oqSetup(t)
+	prevBot, prevSelf := _DB_PRIMARY_BOT_WXID, oqSelfWxid
+	_DB_PRIMARY_BOT_WXID = ""
+	oqSelfWxid = func() string { return "wxid_demo_store_bot" }
+	t.Cleanup(func() { _DB_PRIMARY_BOT_WXID, oqSelfWxid = prevBot, prevSelf })
+	mention := oqOwnerEvent(oqQuoteRaw("停止任务", 1, "示例"), oqQuoteType)
+	mention.MentionedWxids = []string{"wxid_demo_store_bot"}
+	quote := oqOwnerEvent(strings.Replace(oqQuoteRaw("停止任务", 1, "示例"), "<chatusr>wxid_demo_member", "<chatusr>wxid_demo_store_bot", 1), oqQuoteType)
+	if !v3220QuoteCommand(mention, false) || !v3220QuoteCommand(quote, false) {
+		t.Fatal("fallback bot identity not used")
+	}
+	if route, _ := ownerTaskRoute(quote, "停止任务", "示例群", false); !route {
+		t.Fatal("stop by quote of the fallback bot not routed")
+	}
+}

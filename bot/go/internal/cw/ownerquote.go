@@ -39,7 +39,9 @@ func v3220OwnerQuoteEnabled() bool { return pyrt.EnvOn("CW_V3220_OWNER_QUOTE", "
 var (
 	OWNER_INBOX = pyJoin(DATA_DIR, "owner-inbox")
 	// oqAccountRoot reports the WeChat account directory (set by the runtime).
-	oqAccountRoot    func() string
+	oqAccountRoot func() string
+	// oqSelfWxid reports the bot account the workers use (set by the runtime).
+	oqSelfWxid       func() string
 	oqMaxFileBytes   int64 = 200 * 1024 * 1024
 	oqMaxCandidates        = 3
 	oqInboxQuota     int64 = 1024 * 1024 * 1024
@@ -116,7 +118,7 @@ func v3220QuoteCommand(ev *store.Event, privateChat bool) bool {
 // quote of a bot message. A nickname in the text and a follow-up lease never
 // count, so neither can make an owner command or skip the follow-up gate.
 func oqGroupAddressed(ev *store.Event) (addressed bool, mention bool) {
-	bot := pystr.Strip(botWxid())
+	bot := pystr.Strip(oqBotAccount())
 	if bot == "" || ev == nil {
 		return false, false
 	}
@@ -736,4 +738,16 @@ func oqTargetFile(target *store.Event) *oqFile {
 		return nil
 	}
 	return oqFileOf(root.Find("appmsg"))
+}
+
+// oqBotAccount is the bot account the group workers were given: the
+// runtime's effective identity (CW_BOT_WXID, or the store's account when
+// that is empty).
+func oqBotAccount() string {
+	if oqSelfWxid != nil {
+		if id := pystr.Strip(oqSelfWxid()); id != "" {
+			return id
+		}
+	}
+	return botWxid()
 }
