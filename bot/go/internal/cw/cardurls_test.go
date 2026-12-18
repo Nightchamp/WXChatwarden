@@ -47,6 +47,8 @@ func TestCardLinkURL(t *testing.T) {
 		{cardTestXML("5", "https://a.example/有 空格"), ""},
 		{cardTestXML("5", ""), ""},
 		{"不是 XML", ""},
+		{`<appmsg appid=""><type>5</type><url>https://mp.example.org/s/bare</url></appmsg>`, "https://mp.example.org/s/bare"},
+		{`<!DOCTYPE x><msg><appmsg><type>5</type><url>https://a.example/x</url></appmsg></msg>`, ""},
 	}
 	for _, c := range cases {
 		if got := cardLinkURL(c.raw); got != c.want {
@@ -127,5 +129,21 @@ func TestV3221AdjacentCardURL(t *testing.T) {
 		if got := ev.GetString(adjacentCardURLKey); got != want {
 			t.Errorf("on=%v: adjacent url = %q, want %q", on, got, want)
 		}
+	}
+}
+
+// A cut-off copy of the card link in the quote preview must not take one
+// of the two link slots.
+func TestV3221ReferenceURLsSkipsPreview(t *testing.T) {
+	cardEnv(t, true)
+	current := "看看这个 https://a.example/x 和引用的文章\n  ↳ 回复 成员甲: 一篇虚构的文章 虚构摘要 5 https://mp.example.org/s?__biz=AAA&amp;mid=1&amp;i..."
+	ev := &store.Event{LocalID: 3, RawContent: cardQuoteXML("49", cardTestXML("5", cardTestURL))}
+	cfg := v3221WithCardURLs(pyrt.GroupCfg{}, ev, "group=x")
+	if got := v3221ReferenceURLs(current, cfg); !reflect.DeepEqual(got, []string{"https://a.example/x", cardTestURL}) {
+		t.Errorf("urls = %q", got)
+	}
+	// Without card links the search is unchanged (preview included).
+	if got, want := v3221ReferenceURLs(current, pyrt.GroupCfg{}), referenceURLs(current); !reflect.DeepEqual(got, want) || len(got) != 2 {
+		t.Errorf("no card: %q, want %q", got, want)
 	}
 }

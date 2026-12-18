@@ -407,9 +407,9 @@ func callFormalReply(cfg pyrt.GroupCfg, prompt, senderIdentity, imagePath string
 		return "", err
 	}
 	if privateChat {
-		result, err = executePrivate(cfg, prepared, explicit, v3221MergeCardURLs(referenceURLs(current), cfg))
+		result, err = executePrivate(cfg, prepared, explicit, v3221ReferenceURLs(current, cfg))
 	} else {
-		result, err = executeFormal(cfg, prepared, explicit, v3221MergeCardURLs(referenceURLs(current), cfg))
+		result, err = executeFormal(cfg, prepared, explicit, v3221ReferenceURLs(current, cfg))
 	}
 	if err != nil {
 		if e, ok := asLLMError(err); ok {

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"wxchatwarden/bot/internal/etree"
 	"wxchatwarden/bot/internal/pyrt"
 	"wxchatwarden/bot/internal/pystr"
 	"wxchatwarden/bot/internal/store"
@@ -30,13 +31,30 @@ const cardURLsKey = "_v3221_card_urls"
 // was injected as adjacent context.
 const adjacentCardURLKey = "_v3221_adjacent_card_url"
 
+const cardXMLMaxChars = 200000
+
 // cardLinkURL is the http(s) link of a raw link card (appmsg type 5), or "".
+// Like the store's card parser it accepts a <msg> or a bare <appmsg> root.
 func cardLinkURL(raw string) string {
-	root, _ := xmlRootFrom(raw)
-	if root == nil {
+	upper := strings.ToUpper(raw)
+	if pystr.Len(raw) > cardXMLMaxChars || strings.Contains(upper, "<!DOCTYPE") || strings.Contains(upper, "<!ENTITY") {
 		return ""
 	}
-	app := root.Find(".//appmsg")
+	start := strings.Index(raw, "<msg")
+	if start < 0 {
+		start = strings.Index(raw, "<appmsg")
+	}
+	if start < 0 {
+		return ""
+	}
+	root, err := etree.FromString(raw[start:])
+	if err != nil || root == nil {
+		return ""
+	}
+	app := root
+	if root.Tag != "appmsg" {
+		app = root.Find(".//appmsg")
+	}
 	if app == nil || pystr.Strip(app.Text0("type")) != "5" {
 		return ""
 	}
@@ -97,4 +115,14 @@ func v3221MergeCardURLs(urls []string, cfg pyrt.GroupCfg) []string {
 		}
 	}
 	return urls
+}
+
+// v3221ReferenceURLs is referenceURLs(current) plus the card links in cfg.
+// When there are card links, the quote preview of current (which may hold
+// a cut-off copy of the card link) is left out of the link search.
+func v3221ReferenceURLs(current string, cfg pyrt.GroupCfg) []string {
+	if extra, _ := cfg[cardURLsKey].([]string); len(extra) > 0 {
+		current = strings.SplitN(current, "↳ 回复", 2)[0]
+	}
+	return v3221MergeCardURLs(referenceURLs(current), cfg)
 }
