@@ -171,3 +171,22 @@ func TestV3221ReferenceURLsAdjacentKeepsAllLines(t *testing.T) {
 		t.Errorf("urls = %q", got)
 	}
 }
+
+// The research prompt keeps the full quoted card link even when a pasted
+// link and the cut-off preview copy come first.
+func TestV3221ResearchURLs(t *testing.T) {
+	cardEnv(t, true)
+	ev := &store.Event{LocalID: 6, RawContent: cardQuoteXML("49", cardTestXML("5", cardTestURL))}
+	cfg := v3221WithCardURLs(pyrt.GroupCfg{}, ev, "group=x")
+	prompt := "历史：成员乙 https://b.example/old\n深度调查这篇，再对照 https://a.example/x\n  ↳ 回复 成员甲: 一篇虚构的文章 https://mp.example.org/s?__biz=AAA&amp;mid=1&amp;i..."
+	if got := v3221ResearchURLs(prompt, cfg); !reflect.DeepEqual(got, []string{cardTestURL, "https://b.example/old"}) {
+		t.Errorf("urls = %q", got)
+	}
+	cut := "对照 https://a.example/x\n  ↳ 回复 成员甲: https://mp.example.org/s?__biz=AAA&amp;mid=1&amp;i..."
+	if got := v3221ResearchURLs(cut, cfg); !reflect.DeepEqual(got, []string{cardTestURL, "https://a.example/x"}) {
+		t.Errorf("cut copy: %q", got)
+	}
+	if got, want := v3221ResearchURLs(prompt, pyrt.GroupCfg{}), referenceURLs(prompt); !reflect.DeepEqual(got, want) {
+		t.Errorf("no card: %q, want %q", got, want)
+	}
+}

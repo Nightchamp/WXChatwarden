@@ -316,6 +316,9 @@ setting that is off by default.
   rendered preview line of the current text (which may hold a cut-off copy
   of the link) is left out of the link search. Text replies only: a turn
   that also matches an image goes the vision lane, which sends no links.
+  Explicit research requests (Agent Reach) search the whole prompt, so there
+  a quoted card link goes first and cut-off copies (prefixes) of it are
+  dropped.
   With the setting off, requests are byte-identical.
 
 ## Module map

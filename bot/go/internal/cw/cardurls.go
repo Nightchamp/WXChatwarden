@@ -133,3 +133,21 @@ func v3221ReferenceURLs(current string, cfg pyrt.GroupCfg) []string {
 	}
 	return v3221MergeCardURLs(referenceURLs(current), cfg)
 }
+
+// v3221ResearchURLs is for the research prompt, which holds history and
+// context as well as the question: a quoted card link goes first, then the
+// prompt's links minus cut-off copies (prefixes) of a card link.
+func v3221ResearchURLs(prompt string, cfg pyrt.GroupCfg) []string {
+	extra, _ := cfg[cardURLsKey].([]string)
+	if quoted, _ := cfg[quotedCardKey].(bool); !quoted || len(extra) == 0 {
+		return v3221MergeCardURLs(referenceURLs(prompt), cfg)
+	}
+	urls := []string{extra[0]}
+	for _, url := range referenceURLs(prompt) {
+		plain := strings.ReplaceAll(url, "&amp;", "&")
+		if !slices.ContainsFunc(extra, func(card string) bool { return strings.HasPrefix(card, plain) }) {
+			urls = append(urls, url)
+		}
+	}
+	return v3221MergeCardURLs(urls[:min(len(urls), LINK_LIMIT)], cfg)
+}

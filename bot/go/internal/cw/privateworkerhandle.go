@@ -656,7 +656,7 @@ func (pw *PrivateWorker) deliverReach(t *privateTurn) (routed, done bool, err er
 	pyrt.Log(fmt.Sprintf("[v3.11-reach-private] chat=%s peer=%s local_id=%d gate=yes mode=%s %sack_sent=yes send=%.2fs",
 		name, peer, ev.LocalID, reachMode, extra, ackSeconds))
 	reachStarted := pyrt.Monotonic()
-	r, err := callAgentReach(t.formalCfg, reachPrompt, pw.peerWxid, t.snap)
+	r, err := callAgentReach(v3221WithCardURLs(t.formalCfg, ev, "chat="+name), reachPrompt, pw.peerWxid, t.snap)
 	if err != nil {
 		if _, _, serr := privateFocusAndSendMany(pw.ChatName(), []string{BOT_PREFIX + "刚才调查链路出了点问题，没能查完。你可以再试一次。"}, pw.isCurrent); serr != nil {
 			return true, true, serr
