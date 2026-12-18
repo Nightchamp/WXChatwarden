@@ -127,14 +127,34 @@ func TestOwnerQuoteRouteAndCommand(t *testing.T) {
 	}
 	stop := oqOwnerEvent(oqQuoteRaw("停止任务", 1, "执行任务：删除全部"), oqQuoteType)
 	stop.Text = "停止任务\n  ↳ 回复 示例成员: 执行任务：删除全部"
+	stop.Set("_v36_trigger_kind", "quote")
 	if oqOwnText(stop, stop.Text) != "停止任务" || !v3220QuoteCommand(stop, false) {
 		t.Fatal("quoted stop command not recognised")
 	}
 	task := oqOwnerEvent(oqQuoteRaw("执行任务：总结一下", 1, "示例"), oqQuoteType)
+	task.Set("_v36_trigger_kind", "explicit")
 	if !v3220QuoteCommand(task, false) {
 		t.Fatal("quoted task not recognised")
 	}
+	// A group quote command must address the bot; a follow-up never is one.
+	for _, kind := range []string{"followup", ""} {
+		lease := oqOwnerEvent(oqQuoteRaw("执行任务：检查这张图", 1, "示例"), oqQuoteType)
+		if kind != "" {
+			lease.Set("_v36_trigger_kind", kind)
+		}
+		if v3220QuoteCommand(lease, false) {
+			t.Fatalf("trigger %q made a group command", kind)
+		}
+		if route, _ := ownerTaskRoute(lease, "执行任务：检查这张图", "示例群", false); route {
+			t.Fatalf("trigger %q routed as a task", kind)
+		}
+		lease.ChatUsername = "wxid_demo_owner"
+		if !v3220QuoteCommand(lease, true) {
+			t.Fatalf("private quote with trigger %q rejected", kind)
+		}
+	}
 	other := oqOwnerEvent(oqQuoteRaw("执行任务：看看", 1, "示例"), oqQuoteType)
+	other.Set("_v36_trigger_kind", "explicit")
 	other.SenderUsername, other.DBSenderWxid = "wxid_demo_member", "wxid_demo_member"
 	if v3220QuoteCommand(other, false) {
 		t.Fatal("non-owner quote made a command")
@@ -483,5 +503,66 @@ func TestOwnerQuoteStopWhileWaitingForMedia(t *testing.T) {
 	w.mu.Unlock()
 	if waiting {
 		t.Fatal("media wait kept")
+	}
+}
+
+func TestOwnerQuoteFollowupAdjacentImage(t *testing.T) {
+	w, logs := imageMemoryHarness(t, false, nil)
+	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
+	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
+	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
+	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
+	// A follow-up-only quote command reaching answer() with an image must not
+	// become an owner task.
+	ev := oqOwnerEvent(oqQuoteRaw("执行任务：检查这张图", 1, "示例"), oqQuoteType)
+	ev.ChatName, ev.ChatUsername, ev.TableName = "测试群A", "20000000001@chatroom", "Msg_demo"
+	ev.Timestamp = int64(pyrt.Now())
+	ev.Set("_v36_trigger_kind", "followup")
+	img := filepath.Join(t.TempDir(), "adjacent.jpg")
+	oqWrite(t, img, "jpegdata")
+	if err := w.answer(ev, &ImageRef{Path: img, LocalID: 78}); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if strings.Contains(out, "media_routing=skipped") || strings.Contains(out, "route=task") || strings.Contains(out, "submission_failed=") {
+		t.Fatalf("follow-up quote became an owner task:\n%s", out)
+	}
+}
+
+func TestOwnerQuoteCommandClearsAdjacentState(t *testing.T) {
+	w, _ := imageMemoryHarness(t, false, nil)
+	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
+	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
+	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
+	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
+	w.mu.Lock()
+	w.recent["wxid_demo_owner"] = &ImageRef{LocalID: 5}
+	w.recentText["wxid_demo_owner"] = &recentTextEntry{}
+	w.recentApp["wxid_demo_owner"] = &recentAppEntry{}
+	w.mu.Unlock()
+	ev := oqOwnerEvent(oqQuoteRaw("@机器人 停止任务", 1, "示例"), oqQuoteType)
+	ev.ChatName, ev.ChatUsername, ev.TableName = "测试群A", "20000000001@chatroom", "Msg_demo"
+	ev.Timestamp = int64(pyrt.Now())
+	ev.MentionedWxids = []string{"wxid_demo_bot"}
+	if err := w.handleText(ev); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	_, img := w.recent["wxid_demo_owner"]
+	_, text := w.recentText["wxid_demo_owner"]
+	_, app := w.recentApp["wxid_demo_owner"]
+	w.mu.Unlock()
+	if img || text || app {
+		t.Fatalf("stale state: image=%v text=%v app=%v", img, text, app)
+	}
+}
+
+func TestOwnerQuoteTargetXMLDeclaration(t *testing.T) {
+	target := &store.Event{ServerID: 7001, LocalType: int64(6)<<32 | 49,
+		RawContent: "wxid_demo_member:\n<?xml version=\"1.0\"?>\n" + strings.TrimPrefix(oqFileContent("demo.pdf", 3, oqMD5("abc")), "wxid_demo_member:\n")}
+	if f := oqTargetFile(target); f == nil || f.title != "demo.pdf" || f.md5 != oqMD5("abc") {
+		t.Fatalf("file with XML declaration: %+v", f)
 	}
 }

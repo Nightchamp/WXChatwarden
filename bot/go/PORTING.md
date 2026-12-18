@@ -286,10 +286,12 @@ setting that is off by default.
   when set. In groups a verified command that addresses the bot (a mention
   or a quote of the bot) is sent to `answer()` by `textOwnerQuoteCommand`
   right after the commands stage, before pending edits, media waits,
-  adjacent media and burst images; a media wait it supersedes is cleared. A
-  follow-up-only command still passes the follow-up gate first. Whether a
+  adjacent media and burst images; it clears the media wait, adjacent
+  image, text and (for a mention) app card it supersedes. In groups a quote
+  command must address the bot: a follow-up-only quote is never an owner
+  command and is answered as chat. Whether a
   file is attached depends on the resolved row (a top-level type 49 file
-  message), not the preview; the target-only lookup is lazy and runs only
+  message, an XML declaration allowed), not the preview; the target-only lookup is lazy and runs only
   when the quote is included.
   `ownerRecentContext` drops the rendered "\n  ↳ 回复" preview from owner
   history rows (existing rows too), so quoted words never return as owner

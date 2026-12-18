@@ -56,6 +56,7 @@ var (
 	oqSenderPrefixRe       = regexp.MustCompile(`^[A-Za-z0-9_@.-]{1,100}:\s*\n`)
 	// oqPreviewRe is where msgfmt starts the rendered quote preview.
 	oqPreviewRe = regexp.MustCompile(`\n[ \t]*↳ 回复`)
+	oqXMLDeclRe = regexp.MustCompile(`^<\?xml[^>]*\?>`)
 	// oqMu serialises staging, the quota check and pruning.
 	oqMu        sync.Mutex
 	oqLastPrune time.Time
@@ -103,8 +104,22 @@ func v3220QuoteCommand(ev *store.Event, privateChat bool) bool {
 	if !v3220OwnerQuoteEnabled() || !oqIsQuoteEvent(ev) || !verifiedOwnerEvent(ev, ownerWxid(), privateChat) {
 		return false
 	}
+	if !privateChat && !oqGroupAddressed(ev) {
+		return false
+	}
 	own := oqOwnText(ev, "")
 	return own != "" && (ownerJobsIsStopCommand(own) || ownerExplicitTaskRequest(own))
+}
+
+// oqGroupAddressed says whether a group quote addresses the bot directly:
+// an explicit mention or a quote of the bot. A follow-up-only quote is never
+// an owner command, so no path can skip the follow-up gate with one.
+func oqGroupAddressed(ev *store.Event) bool {
+	switch ev.GetString("_v36_trigger_kind") {
+	case "explicit", "quote":
+		return true
+	}
+	return false
 }
 
 // oqNeutral flattens quoted text to one line and keeps it from posing as a
@@ -655,7 +670,7 @@ func (pw *PrivateWorker) oqQuoteTarget(ev *store.Event) *store.Event {
 // quote command still goes through the normal follow-up gate.
 func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
 	ev := t.ev
-	if !v3220QuoteCommand(ev, false) {
+	if !v3220OwnerQuoteEnabled() || !oqIsQuoteEvent(ev) {
 		return false, nil
 	}
 	trigger := "explicit"
@@ -665,19 +680,29 @@ func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
 		}
 		trigger = "quote"
 	}
+	prev, hadPrev := ev.Get("_v36_trigger_kind").(string)
+	ev.Set("_v36_trigger_kind", trigger)
+	if !v3220QuoteCommand(ev, false) {
+		if hadPrev {
+			ev.Set("_v36_trigger_kind", prev)
+		} else {
+			ev.Del("_v36_trigger_kind")
+		}
+		return false, nil
+	}
+	// The command supersedes the sender's media wait, adjacent image, text
+	// and (for a mention) app card, as an addressed trigger would.
 	w.mu.Lock()
 	old := w.recent[t.sender]
-	_, waiting := w.pending[t.sender]
+	delete(w.recent, t.sender)
 	delete(w.pending, t.sender)
 	delete(w.pendingImageEdit, t.sender)
-	if waiting {
-		delete(w.recent, t.sender)
-	} else {
-		old = nil
+	delete(w.recentText, t.sender)
+	if t.explicit {
+		delete(w.recentApp, t.sender)
 	}
 	w.mu.Unlock()
 	w.cleanupImageRef(old)
-	ev.Set("_v36_trigger_kind", trigger)
 	pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] group=%s local_id=%d owner_command=yes trigger=%s media_wait=skipped", t.name, ev.LocalID, trigger))
 	return true, w.answer(ev, nil)
 }
@@ -701,6 +726,7 @@ func oqTargetFile(target *store.Event) *oqFile {
 		return nil
 	}
 	content := oqSenderPrefixRe.ReplaceAllString(pystr.Strip(target.RawContent), "")
+	content = strings.TrimSpace(oqXMLDeclRe.ReplaceAllString(content, ""))
 	if !strings.HasPrefix(content, "<msg") {
 		return nil
 	}
