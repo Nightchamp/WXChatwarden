@@ -260,16 +260,27 @@ setting that is off by default.
   A quote reply is an app message (type 49, app type 57), so
   `verifiedOwnerEvent` accepted only plain text and a quoted "执行任务：…"
   was answered as chat. With the setting on, an owner quote reply passes the
-  same sender, id, chat and age checks; it becomes a task only through the
-  explicit prefix or a stop command. The quoted message is appended to the
-  instruction as a block marked as data (brackets neutralised, at most 1500
-  characters). A quoted file is looked up under
-  `<account>/msg/file/<YYYY-MM>/` by name or `name(N).ext`, with the size
-  and, when the quote carries one, the MD5 matching, then copied to
-  `<data dir>/owner-inbox/<server id>/` (mode 0600, at most 200 MB, removed
-  after 72 hours); the instruction names the copy, under
+  same sender, id, chat and age checks. Routing, stop detection and
+  submission use only the outer title (the owner's words), never the
+  rendered preview of the quoted message, and a quote reply becomes a task
+  only through the explicit prefix or a stop command; such a command takes
+  the owner route even when the quoted picture was decoded for Vision. The
+  quoted message is appended as a block marked as data (brackets
+  neutralised, display name at most 60 and body at most 1500 characters);
+  the whole instruction stays within 11500 characters, and the quote is
+  left out when the owner's words leave no room. A quoted file is handed
+  over only when the quote belongs to the same conversation. It is looked up
+  under `<account>/msg/file/<YYYY-MM>/` by name or `name(N).ext` with the
+  declared size: with an MD5 in the quote the content decides, without one
+  exactly one candidate not older than the quoted message may remain. The
+  opened file must be the checked one and copy exactly the declared size.
+  It goes to `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (0600,
+  at most 200 MB, 1 GB inbox quota, an existing copy is never replaced,
+  symlinked inbox folders are refused); a quoted picture stages the decoded
+  image as `quoted-image.<ext>`. The job monitor prunes copies older than
+  72 hours. The instruction names the copy, under
   `CW_V3220_OWNER_INBOX_HOST_DIR` when set. With the setting off, owner
-  verification and instructions are unchanged.
+  verification, routing and instructions are unchanged.
 
 ## Module map
 

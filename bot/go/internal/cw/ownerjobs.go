@@ -195,10 +195,11 @@ func ownerJobsSubmit(ev *store.Event, instruction, chatName string, privateChat 
 	if !verifiedOwnerEvent(ev, owner, privateChat) {
 		return "", false, llmErr("owner_not_verified")
 	}
+	instruction = oqOwnText(ev, instruction)
 	if ownerJobsIsStopCommand(instruction) {
 		return ojStop(instruction, chatName, privateChat), true, nil
 	}
-	instruction = v3220OwnerQuoteInstruction(ev, instruction)
+	instruction = v3220OwnerQuoteInstruction(ev, instruction, privateChat)
 	accepted, err := submitOwner(ev, instruction, owner, privateChat, context)
 	if err != nil {
 		return "", false, err
@@ -691,6 +692,7 @@ func ojMonitor() {
 				}
 			}()
 		}
+		oqMaybePrune(time.Now())
 		time.Sleep(ojInterval)
 	}
 }

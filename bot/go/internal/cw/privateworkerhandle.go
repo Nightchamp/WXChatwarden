@@ -523,8 +523,12 @@ func (pw *PrivateWorker) callProvider(t *privateTurn) (ownerRouted bool, err err
 	ev, name := t.ev, t.name
 	defer pw.cleanup(t.imagePath)
 	ownerRoute, ownerContext := false, []OwnerContextItem(nil)
-	if t.imagePath == "" && pystr.Strip(t.currentText) != "" {
+	quoteCommand := t.imagePath != "" && v3220QuoteCommand(ev, t.currentText, true)
+	if (t.imagePath == "" || quoteCommand) && pystr.Strip(t.currentText) != "" {
 		ownerRoute, ownerContext = ownerTaskRoute(ev, t.currentText, pw.contextName, true)
+	}
+	if ownerRoute && quoteCommand {
+		ev.Set(oqImageKey, t.imagePath)
 	}
 	if ownerRoute {
 		ack, ok, err := ownerJobsSubmit(ev, t.currentText, pw.ChatName(), true, ownerContext)

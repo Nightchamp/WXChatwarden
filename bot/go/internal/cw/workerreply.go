@@ -115,8 +115,12 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 		providerStarted := pyrt.Monotonic()
 		instruction := w.v343CurrentInstructionText(ev)
 		ownerRoute, ownerContext := false, []OwnerContextItem(nil)
-		if j.imagePath == "" && pystr.Strip(instruction) != "" {
+		quoteCommand := j.imagePath != "" && v3220QuoteCommand(ev, instruction, false)
+		if (j.imagePath == "" || quoteCommand) && pystr.Strip(instruction) != "" {
 			ownerRoute, ownerContext = ownerTaskRoute(ev, instruction, w.chatName, false)
+		}
+		if ownerRoute && quoteCommand {
+			ev.Set(oqImageKey, j.imagePath)
 		}
 		if ownerRoute {
 			ack, ok, err := ownerJobsSubmit(ev, instruction, w.chatName, false, ownerContext)

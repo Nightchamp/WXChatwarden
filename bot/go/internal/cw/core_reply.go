@@ -254,6 +254,7 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 	if pystr.Strip(instruction) == "" || !verifiedOwnerEvent(ev, ownerWxid(), privateChat) {
 		return false, nil
 	}
+	instruction = oqOwnText(ev, instruction)
 	scope := "group"
 	if privateChat {
 		scope = "private"
