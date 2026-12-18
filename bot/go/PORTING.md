@@ -261,26 +261,30 @@ setting that is off by default.
   `verifiedOwnerEvent` accepted only plain text and a quoted "执行任务：…"
   was answered as chat. With the setting on, an owner quote reply passes the
   same sender, id, chat and age checks. Routing, stop detection and
-  submission use only the outer title (the owner's words), never the
-  rendered preview of the quoted message, and a quote reply becomes a task
-  only through the explicit prefix or a stop command; such a command takes
-  the owner route even when the quoted picture was decoded for Vision. The
-  quoted message is appended as a block marked as data (brackets
-  neutralised, display name at most 60 and body at most 1500 characters);
-  the whole instruction stays within 11500 characters, and the quote is
-  left out when the owner's words leave no room. A quoted file is handed
-  over only when the quote belongs to the same conversation. It is looked up
-  under `<account>/msg/file/<YYYY-MM>/` by name or `name(N).ext` with the
-  declared size: with an MD5 in the quote the content decides, without one
-  exactly one candidate not older than the quoted message may remain. The
-  opened file must be the checked one and copy exactly the declared size.
-  It goes to `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (0600,
-  at most 200 MB, 1 GB inbox quota, an existing copy is never replaced,
-  symlinked inbox folders are refused); a quoted picture stages the decoded
-  image as `quoted-image.<ext>`. The job monitor prunes copies older than
-  72 hours. The instruction names the copy, under
-  `CW_V3220_OWNER_INBOX_HOST_DIR` when set. With the setting off, owner
-  verification, routing and instructions are unchanged.
+  submission use only the outer title (the owner's words, "" without one),
+  never the rendered preview, and a quote reply becomes a task only through
+  the explicit prefix or a stop command. Such a command skips media routing
+  in both workers (`answer` in groups, `turnPrepareInput`/`turnRouteMedia`
+  in private chats): any decoded image is released and the reply goes the
+  text lane. The quoted message is appended as one line of data (newlines
+  shown as ⏎, brackets neutralised, display name at most 60 and body at
+  most 1500 characters) after a separate "Bot 核实的附件" line; the whole
+  instruction stays within 11500 characters, the quote is left out when the
+  owner's words leave no room, and owner words over 12000 characters are
+  refused before submission. A quoted file is resolved in the current chat
+  by server id (`v37ResolveQuoteWindow` in groups, `resolveQuoteTarget` in
+  private chats); the file name, size and MD5 come from that message, never
+  from the quote. Without an MD5 nothing is handed over. A download under
+  `<account>/msg/file/<YYYY-MM>/` (`name` or `name(N).ext`) is copied only
+  when the opened file is the checked one and the copy has exactly the
+  declared size and MD5. It is published with a hard link to
+  `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (0600, at most
+  200 MB, 1 GB inbox quota, symlinked inbox folders refused); an existing
+  copy is reused only when its MD5 matches. Staging, the quota and pruning
+  share one lock, and the job monitor prunes copies older than 72 hours.
+  The instruction names the copy, under `CW_V3220_OWNER_INBOX_HOST_DIR`
+  when set. With the setting off, owner verification, routing and
+  instructions are unchanged.
 
 ## Module map
 

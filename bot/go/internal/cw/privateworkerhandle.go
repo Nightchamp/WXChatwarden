@@ -44,6 +44,7 @@ type privateTurn struct {
 	contextText    string
 	visualSource   string
 	mediaRoute     string
+	ownerQuote     bool // v3.220: an owner quote command skips media routing
 
 	formalCfg       pyrt.GroupCfg
 	snap            *ContextSnapshot
@@ -195,6 +196,11 @@ func (pw *PrivateWorker) turnPrepareInput(t *privateTurn) (bool, error) {
 	t.kind = "text"
 	t.providerPrompt = t.currentText
 	t.contextText = t.currentText
+	if v3220QuoteCommand(ev, true) {
+		t.ownerQuote = true
+		pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] chat=%s local_id=%d media_routing=skipped", name, ev.LocalID))
+		return false, nil
+	}
 	switch {
 	case t.supportedApp():
 		t.kind = "link-card"
@@ -324,6 +330,10 @@ func (pw *PrivateWorker) prepareQuote(t *privateTurn) {
 // the user's message to context, and settles the media route for the reply.
 func (pw *PrivateWorker) turnRouteMedia(t *privateTurn) (bool, error) {
 	ev, name := t.ev, t.name
+	if t.ownerQuote {
+		t.visualSource, t.mediaRoute = "none", "text"
+		return false, saveMessage(pw.contextName, "dbwxid:"+pw.peerWxid, t.contextText)
+	}
 	if t.referenceExpected && t.imagePath == "" {
 		return true, pw.sendNotice("这张引用图暂时解析失败，没法按“生成图片：”直接改图。你可以重新引用图片再试一次。")
 	}
@@ -523,12 +533,11 @@ func (pw *PrivateWorker) callProvider(t *privateTurn) (ownerRouted bool, err err
 	ev, name := t.ev, t.name
 	defer pw.cleanup(t.imagePath)
 	ownerRoute, ownerContext := false, []OwnerContextItem(nil)
-	quoteCommand := t.imagePath != "" && v3220QuoteCommand(ev, t.currentText, true)
-	if (t.imagePath == "" || quoteCommand) && pystr.Strip(t.currentText) != "" {
+	if t.imagePath == "" && pystr.Strip(t.currentText) != "" {
 		ownerRoute, ownerContext = ownerTaskRoute(ev, t.currentText, pw.contextName, true)
 	}
-	if ownerRoute && quoteCommand {
-		ev.Set(oqImageKey, t.imagePath)
+	if ownerRoute && oqIsQuoteEvent(ev) {
+		ev.Set(oqTargetKey, pw.oqQuoteTarget(ev))
 	}
 	if ownerRoute {
 		ack, ok, err := ownerJobsSubmit(ev, t.currentText, pw.ChatName(), true, ownerContext)

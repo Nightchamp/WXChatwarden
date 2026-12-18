@@ -55,6 +55,17 @@ func (w *GroupWorker) answer(ev *store.Event, ref *ImageRef) error {
 	if t.editReference {
 		t.refSource = "adjacent"
 	}
+	if v3220QuoteCommand(ev, false) {
+		// v3.220: an owner quote command skips media routing.
+		if t.ref != nil {
+			w.cleanupImageRef(t.ref)
+		}
+		t.ref, t.imagePath, t.imageError, t.editReference, t.refSource = nil, "", "", false, ""
+		t.instruction = w.v343CurrentInstructionText(ev)
+		t.question, t.providerPrompt, t.visualSource, t.mediaRoute = t.instruction, t.instruction, "none", "text"
+		pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] group=%s local_id=%d media_routing=skipped", t.name, ev.LocalID))
+		return w.answerSubmit(t)
+	}
 	stages := []func(*answerTurn) (bool, error){
 		w.answerImageFailed,
 		w.answerPrompt,
