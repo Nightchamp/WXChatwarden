@@ -259,7 +259,7 @@ func ownerTaskRoute(ev *store.Event, instruction, chatKey string, privateChat bo
 		return false, nil
 	}
 	instruction = oqOwnText(ev, instruction)
-	if !privateChat && v3220OwnerQuoteEnabled() && oqIsQuoteEvent(ev) && !oqGroupAddressed(ev) {
+	if addressed, _ := oqGroupAddressed(ev); !privateChat && v3220OwnerQuoteEnabled() && oqIsQuoteEvent(ev) && !addressed {
 		pyrt.Log("[wechat-owner-intent] scope=group route=chat reason=quote_not_addressed")
 		return false, nil
 	}

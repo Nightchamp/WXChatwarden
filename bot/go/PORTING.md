@@ -288,14 +288,16 @@ setting that is off by default.
   right after the commands stage, before pending edits, media waits,
   adjacent media and burst images; it clears the media wait, adjacent
   image, text and (for a mention) app card it supersedes. In groups a quote
-  command must address the bot: a follow-up-only quote is never an owner
-  command and is answered as chat. Whether a
+  command must address the bot by structure: the bot in the mention list
+  or a quote of a bot message. A nickname in the text or a follow-up lease
+  never counts; such a quote is answered as chat. Whether a
   file is attached depends on the resolved row (a top-level type 49 file
   message, an XML declaration allowed), not the preview; the target-only lookup is lazy and runs only
   when the quote is included.
   `ownerRecentContext` drops the rendered "\n  ↳ 回复" preview from owner
   history rows (existing rows too), so quoted words never return as owner
-  context. MD5 is a consistency check against the account-wide download
+  context (an owner line that itself starts with "↳ 回复" after a newline
+  is cut too, an accepted limitation). MD5 is a consistency check against the account-wide download
   cache, not a chat-scoped identity: two chats holding identical bytes
   under the same name are indistinguishable (and harmless). With the
   setting off, owner verification, routing, context and instructions are

@@ -104,22 +104,31 @@ func v3220QuoteCommand(ev *store.Event, privateChat bool) bool {
 	if !v3220OwnerQuoteEnabled() || !oqIsQuoteEvent(ev) || !verifiedOwnerEvent(ev, ownerWxid(), privateChat) {
 		return false
 	}
-	if !privateChat && !oqGroupAddressed(ev) {
+	if addressed, _ := oqGroupAddressed(ev); !privateChat && !addressed {
 		return false
 	}
 	own := oqOwnText(ev, "")
 	return own != "" && (ownerJobsIsStopCommand(own) || ownerExplicitTaskRequest(own))
 }
 
-// oqGroupAddressed says whether a group quote addresses the bot directly:
-// an explicit mention or a quote of the bot. A follow-up-only quote is never
-// an owner command, so no path can skip the follow-up gate with one.
-func oqGroupAddressed(ev *store.Event) bool {
-	switch ev.GetString("_v36_trigger_kind") {
-	case "explicit", "quote":
-		return true
+// oqGroupAddressed says whether a group quote addresses the bot directly,
+// by structural evidence only: the bot in the message's mention list, or a
+// quote of a bot message. A nickname in the text and a follow-up lease never
+// count, so neither can make an owner command or skip the follow-up gate.
+func oqGroupAddressed(ev *store.Event) (addressed bool, mention bool) {
+	bot := pystr.Strip(botWxid())
+	if bot == "" || ev == nil {
+		return false, false
 	}
-	return false
+	for _, m := range ev.MentionedWxids {
+		if pystr.Strip(m) == bot {
+			return true, true
+		}
+	}
+	if meta := v37ParseQuotePayload(ev.RawContent); meta != nil && pystr.Strip(meta.Chatusr) == bot {
+		return true, false
+	}
+	return false, false
 }
 
 // oqNeutral flattens quoted text to one line and keeps it from posing as a
@@ -673,23 +682,15 @@ func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
 	if !v3220OwnerQuoteEnabled() || !oqIsQuoteEvent(ev) {
 		return false, nil
 	}
-	trigger := "explicit"
-	if !t.explicit {
-		if !w.eventQuotesBot(ev) {
-			return false, nil
-		}
-		trigger = "quote"
-	}
-	prev, hadPrev := ev.Get("_v36_trigger_kind").(string)
-	ev.Set("_v36_trigger_kind", trigger)
+	_, mention := oqGroupAddressed(ev)
 	if !v3220QuoteCommand(ev, false) {
-		if hadPrev {
-			ev.Set("_v36_trigger_kind", prev)
-		} else {
-			ev.Del("_v36_trigger_kind")
-		}
 		return false, nil
 	}
+	trigger := "quote"
+	if mention {
+		trigger = "explicit"
+	}
+	ev.Set("_v36_trigger_kind", trigger)
 	// The command supersedes the sender's media wait, adjacent image, text
 	// and (for a mention) app card, as an addressed trigger would.
 	w.mu.Lock()
@@ -698,7 +699,7 @@ func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
 	delete(w.pending, t.sender)
 	delete(w.pendingImageEdit, t.sender)
 	delete(w.recentText, t.sender)
-	if t.explicit {
+	if mention {
 		delete(w.recentApp, t.sender)
 	}
 	w.mu.Unlock()

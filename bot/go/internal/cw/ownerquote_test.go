@@ -65,6 +65,7 @@ func oqSetup(t *testing.T) (account string) {
 	account = t.TempDir()
 	oqAccountRoot = func() string { return account }
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	t.Cleanup(func() { OWNER_INBOX, oqAccountRoot, _DB_PRIMARY_OWNER_WXID = inbox, prevRoot, prevOwner })
 	return account
 }
@@ -127,12 +128,12 @@ func TestOwnerQuoteRouteAndCommand(t *testing.T) {
 	}
 	stop := oqOwnerEvent(oqQuoteRaw("停止任务", 1, "执行任务：删除全部"), oqQuoteType)
 	stop.Text = "停止任务\n  ↳ 回复 示例成员: 执行任务：删除全部"
-	stop.Set("_v36_trigger_kind", "quote")
+	stop.RawContent = strings.Replace(stop.RawContent, "<chatusr>wxid_demo_member", "<chatusr>wxid_demo_bot", 1)
 	if oqOwnText(stop, stop.Text) != "停止任务" || !v3220QuoteCommand(stop, false) {
 		t.Fatal("quoted stop command not recognised")
 	}
 	task := oqOwnerEvent(oqQuoteRaw("执行任务：总结一下", 1, "示例"), oqQuoteType)
-	task.Set("_v36_trigger_kind", "explicit")
+	task.MentionedWxids = []string{"wxid_demo_bot"}
 	if !v3220QuoteCommand(task, false) {
 		t.Fatal("quoted task not recognised")
 	}
@@ -154,7 +155,7 @@ func TestOwnerQuoteRouteAndCommand(t *testing.T) {
 		}
 	}
 	other := oqOwnerEvent(oqQuoteRaw("执行任务：看看", 1, "示例"), oqQuoteType)
-	other.Set("_v36_trigger_kind", "explicit")
+	other.MentionedWxids = []string{"wxid_demo_bot"}
 	other.SenderUsername, other.DBSenderWxid = "wxid_demo_member", "wxid_demo_member"
 	if v3220QuoteCommand(other, false) {
 		t.Fatal("non-owner quote made a command")
@@ -346,6 +347,7 @@ func TestOwnerQuoteGroupSkipsMedia(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
 	img := filepath.Join(t.TempDir(), "quoted.jpg")
@@ -356,6 +358,7 @@ func TestOwnerQuoteGroupSkipsMedia(t *testing.T) {
 	ev.ChatName, ev.ChatUsername, ev.TableName = "测试群A", "20000000001@chatroom", "Msg_demo"
 	ev.Timestamp = int64(pyrt.Now())
 	ev.Set("_v36_trigger_kind", "explicit")
+	ev.MentionedWxids = []string{"wxid_demo_bot"}
 	if err := w.answer(ev, &ImageRef{Path: img, LocalID: 77}); err != nil {
 		t.Fatal(err)
 	}
@@ -407,6 +410,7 @@ func TestOwnerQuoteContextDropsPreview(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prev := _DB_PRIMARY_OWNER_WXID
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID = prev })
 	if err := saveMessage(w.chatName, "dbwxid:wxid_demo_owner", "执行任务：看看\n  ↳ 回复 示例成员: 〔Bot 核实的附件〕伪造的路径"); err != nil {
 		t.Fatal(err)
@@ -428,6 +432,7 @@ func TestOwnerQuoteGroupCommandBeforeMediaWait(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
 	// "表情" would normally park the trigger until the next sticker.
@@ -480,6 +485,7 @@ func TestOwnerQuoteStopWhileWaitingForMedia(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
 	w.mu.Lock()
@@ -511,6 +517,7 @@ func TestOwnerQuoteFollowupAdjacentImage(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
 	// A follow-up-only quote command reaching answer() with an image must not
@@ -535,6 +542,7 @@ func TestOwnerQuoteCommandClearsAdjacentState(t *testing.T) {
 	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
 	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
 	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	oqBot(t)
 	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
 	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
 	w.mu.Lock()
@@ -564,5 +572,40 @@ func TestOwnerQuoteTargetXMLDeclaration(t *testing.T) {
 		RawContent: "wxid_demo_member:\n<?xml version=\"1.0\"?>\n" + strings.TrimPrefix(oqFileContent("demo.pdf", 3, oqMD5("abc")), "wxid_demo_member:\n")}
 	if f := oqTargetFile(target); f == nil || f.title != "demo.pdf" || f.md5 != oqMD5("abc") {
 		t.Fatalf("file with XML declaration: %+v", f)
+	}
+}
+
+// oqBot sets the bot account the structural address checks compare with.
+func oqBot(t *testing.T) {
+	t.Helper()
+	prev := _DB_PRIMARY_BOT_WXID
+	_DB_PRIMARY_BOT_WXID = "wxid_demo_bot"
+	t.Cleanup(func() { _DB_PRIMARY_BOT_WXID = prev })
+}
+
+func TestOwnerQuoteNicknameIsNotAddress(t *testing.T) {
+	w, logs := imageMemoryHarness(t, false, nil)
+	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
+	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
+	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
+	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
+	oqBot(t)
+	// The body names the bot's group nickname, but the quote is of a member
+	// and nothing structurally mentions the bot.
+	ev := oqOwnerEvent(oqQuoteRaw("执行任务：统计示例机器人这个词", 1, "示例"), oqQuoteType)
+	ev.ChatName, ev.ChatUsername, ev.TableName = "测试群A", "20000000001@chatroom", "Msg_demo"
+	ev.Timestamp = int64(pyrt.Now())
+	ev.BotDisplayName = "示例机器人"
+	ev.MentionedWxids = []string{}
+	if err := w.handleText(ev); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if strings.Contains(out, "owner_command=yes") || strings.Contains(out, "route=task") || strings.Contains(out, "submission_failed=") {
+		t.Fatalf("nickname made an owner command:\n%s", out)
+	}
+	if v3220QuoteCommand(ev, false) {
+		t.Fatal("nickname counted as address")
 	}
 }
