@@ -272,8 +272,8 @@ setting that is off by default.
   instruction stays within 11500 characters, the quote is left out when the
   owner's words leave no room, and owner words over 12000 characters are
   refused before submission. A quoted file is resolved in the current chat
-  by server id (`v37ResolveQuoteWindow` in groups, `resolveQuoteTarget` in
-  private chats); the file name, size and MD5 come from that message, never
+  by server id (a target-only `server_id` query with the sender-hint check
+  in groups, `resolveQuoteTarget` in private chats); the file name, size and MD5 come from that message, never
   from the quote. Without an MD5 nothing is handed over. A download under
   `<account>/msg/file/<YYYY-MM>/` (`name` or `name(N).ext`) is copied only
   when the opened file is the checked one and the copy has exactly the
@@ -283,12 +283,15 @@ setting that is off by default.
   copy is reused only when its MD5 matches. Staging, the quota and pruning
   share one lock, and the job monitor prunes copies older than 72 hours.
   The instruction names the copy, under `CW_V3220_OWNER_INBOX_HOST_DIR`
-  when set. In groups a verified command that addresses the bot is sent to
-  `answer()` by `textOwnerQuoteCommand`, before adjacent-media matching and
-  media waits, and a quote of the bot skips the follow-up gate. Whether a
-  file is attached depends on the resolved row, not the preview; the
-  target-only lookup is lazy and runs only when the quote is included.
-  `ownerRecentContext` drops the rendered "↳ 回复" preview from owner
+  when set. In groups a verified command that addresses the bot (a mention
+  or a quote of the bot) is sent to `answer()` by `textOwnerQuoteCommand`
+  right after the commands stage, before pending edits, media waits,
+  adjacent media and burst images; a media wait it supersedes is cleared. A
+  follow-up-only command still passes the follow-up gate first. Whether a
+  file is attached depends on the resolved row (a top-level type 49 file
+  message), not the preview; the target-only lookup is lazy and runs only
+  when the quote is included.
+  `ownerRecentContext` drops the rendered "\n  ↳ 回复" preview from owner
   history rows (existing rows too), so quoted words never return as owner
   context. MD5 is a consistency check against the account-wide download
   cache, not a chat-scoped identity: two chats holding identical bytes

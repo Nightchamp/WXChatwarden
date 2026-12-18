@@ -54,6 +54,8 @@ var (
 	oqMD5Re                = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 	oqExtRe                = regexp.MustCompile(`^\.[A-Za-z0-9]{1,10}$`)
 	oqSenderPrefixRe       = regexp.MustCompile(`^[A-Za-z0-9_@.-]{1,100}:\s*\n`)
+	// oqPreviewRe is where msgfmt starts the rendered quote preview.
+	oqPreviewRe = regexp.MustCompile(`\n[ \t]*↳ 回复`)
 	// oqMu serialises staging, the quota check and pruning.
 	oqMu        sync.Mutex
 	oqLastPrune time.Time
@@ -557,7 +559,7 @@ func v3220OwnerQuoteInstruction(ev *store.Event, instruction string) string {
 		target := oqResolveTarget(ev)
 		var f *oqFile
 		if target != nil && target.ServerID == meta.Svrid {
-			f = oqFileOf(oqInnerApp(target.RawContent))
+			f = oqTargetFile(target)
 		}
 		switch {
 		case f != nil:
@@ -647,19 +649,37 @@ func (pw *PrivateWorker) oqQuoteTarget(ev *store.Event) *store.Event {
 }
 
 // textOwnerQuoteCommand sends a verified owner quote command that addresses
-// the bot straight to answer(), before adjacent-media matching and media
-// waits can hold it.
+// the bot (an explicit mention or a quote of the bot) straight to answer(),
+// before pending edits, media waits, adjacent media and burst images can
+// take or hold it. Media state it supersedes is cleared. A follow-up-only
+// quote command still goes through the normal follow-up gate.
 func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
-	switch t.ev.GetString("_v36_trigger_kind") {
-	case "explicit", "quote", "followup":
-	default:
+	ev := t.ev
+	if !v3220QuoteCommand(ev, false) {
 		return false, nil
 	}
-	if !v3220QuoteCommand(t.ev, false) {
-		return false, nil
+	trigger := "explicit"
+	if !t.explicit {
+		if !w.eventQuotesBot(ev) {
+			return false, nil
+		}
+		trigger = "quote"
 	}
-	pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] group=%s local_id=%d owner_command=yes media_wait=skipped", t.name, t.ev.LocalID))
-	return true, w.answer(t.ev, nil)
+	w.mu.Lock()
+	old := w.recent[t.sender]
+	_, waiting := w.pending[t.sender]
+	delete(w.pending, t.sender)
+	delete(w.pendingImageEdit, t.sender)
+	if waiting {
+		delete(w.recent, t.sender)
+	} else {
+		old = nil
+	}
+	w.mu.Unlock()
+	w.cleanupImageRef(old)
+	ev.Set("_v36_trigger_kind", trigger)
+	pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] group=%s local_id=%d owner_command=yes trigger=%s media_wait=skipped", t.name, ev.LocalID, trigger))
+	return true, w.answer(ev, nil)
 }
 
 // oqOwnerContextText drops the rendered quote preview from an owner history
@@ -668,5 +688,25 @@ func oqOwnerContextText(content string) string {
 	if !v3220OwnerQuoteEnabled() {
 		return content
 	}
-	return strings.SplitN(content, "↳ 回复", 2)[0]
+	if loc := oqPreviewRe.FindStringIndex(content); loc != nil {
+		return content[:loc[0]]
+	}
+	return content
+}
+
+// oqTargetFile reads the file of a resolved message: only a top-level file
+// app message (type 49, app type 6) counts, never XML inside other text.
+func oqTargetFile(target *store.Event) *oqFile {
+	if base, _ := store.SplitType(target.LocalType); base != 49 {
+		return nil
+	}
+	content := oqSenderPrefixRe.ReplaceAllString(pystr.Strip(target.RawContent), "")
+	if !strings.HasPrefix(content, "<msg") {
+		return nil
+	}
+	root, _ := xmlRootFrom(content)
+	if root == nil || root.Tag != "msg" {
+		return nil
+	}
+	return oqFileOf(root.Find("appmsg"))
 }

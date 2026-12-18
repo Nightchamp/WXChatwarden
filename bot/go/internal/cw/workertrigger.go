@@ -58,10 +58,10 @@ func (w *GroupWorker) handleText(ev *store.Event) error {
 	stages := []func(*textTurn) (bool, error){
 		w.textExplicitImagegen,
 		w.textCommands,
+		w.textOwnerQuoteCommand,
 		w.textPendingEdits,
 		w.textCancelWaiting,
 		w.textClassifyTrigger,
-		w.textOwnerQuoteCommand,
 		w.textAdjacentMedia,
 		w.textWaitForMedia,
 	}
@@ -231,7 +231,7 @@ func (w *GroupWorker) textClassifyTrigger(t *textTurn) (bool, error) {
 		delete(w.recentText, sender)
 		w.mu.Unlock()
 		pyrt.Log(fmt.Sprintf("[v3.50-quoted-bot-gate] group=%s sender=%s local_id=%d quote/reply candidate=yes reply_policy=quoted-bot-default", name, pyrt.Repr(sender), ev.LocalID))
-		if !v3220QuoteCommand(ev, false) && !w.v350GateQuotedBotReply(ev) {
+		if !w.v350GateQuotedBotReply(ev) {
 			return true, nil
 		}
 	default:

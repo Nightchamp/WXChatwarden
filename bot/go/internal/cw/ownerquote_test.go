@@ -360,7 +360,7 @@ func TestOwnerQuoteFileFromResolvedRow(t *testing.T) {
 	calls := 0
 	ev.Set(oqTargetKey, oqTargetResolver(ev, func(*store.Event) *store.Event {
 		calls++
-		return &store.Event{ServerID: 7001, RawContent: oqFileContent("demo.pdf", 3, oqMD5("abc"))}
+		return &store.Event{ServerID: 7001, LocalType: int64(6)<<32 | 49, RawContent: oqFileContent("demo.pdf", 3, oqMD5("abc"))}
 	}))
 	got := v3220OwnerQuoteInstruction(ev, "执行任务：看看")
 	if !strings.Contains(got, "〔Bot 核实的附件〕被引用的文件已复制到本机") || calls != 1 {
@@ -420,12 +420,68 @@ func TestOwnerQuoteGroupCommandBeforeMediaWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := logs.String()
-	for _, want := range []string{"owner_command=yes media_wait=skipped", "route=task reason=explicit_prefix", "submission_failed="} {
+	for _, want := range []string{"owner_command=yes trigger=explicit", "route=task reason=explicit_prefix", "submission_failed="} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in logs:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "waiting_for_next_emoticon") {
 		t.Fatalf("command parked for a sticker:\n%s", out)
+	}
+}
+
+func TestOwnerQuoteTargetMustBeFileMessage(t *testing.T) {
+	account := oqSetup(t)
+	oqWrite(t, filepath.Join(account, "msg", "file", "2026-12", "demo.pdf"), "abc")
+	for name, target := range map[string]*store.Event{
+		"text row":   {ServerID: 7001, LocalType: 1, RawContent: oqFileContent("demo.pdf", 3, oqMD5("abc"))},
+		"nested xml": {ServerID: 7001, LocalType: int64(5)<<32 | 49, RawContent: "<msg><appmsg><type>5</type><des>" + oqXMLEscape.Replace(oqFileContent("demo.pdf", 3, oqMD5("abc"))) + "</des></appmsg></msg>"},
+	} {
+		ev := oqOwnerEvent(oqQuoteRaw("执行任务：看看", 49, "demo.pdf"), oqQuoteType)
+		ev.Set(oqTargetKey, target)
+		if got := v3220OwnerQuoteInstruction(ev, "执行任务：看看"); strings.Contains(got, "〔Bot 核实的附件〕") {
+			t.Errorf("%s gave an attachment:\n%s", name, got)
+		}
+	}
+}
+
+func TestOwnerQuoteContextPreviewBoundary(t *testing.T) {
+	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
+	if got := oqOwnerContextText("把“↳ 回复”这个符号换掉"); got != "把“↳ 回复”这个符号换掉" {
+		t.Fatalf("owner text cut: %q", got)
+	}
+	if got := oqOwnerContextText("执行任务：看看\n  ↳ 回复 示例成员: 示例"); got != "执行任务：看看" {
+		t.Fatalf("preview kept: %q", got)
+	}
+}
+
+func TestOwnerQuoteStopWhileWaitingForMedia(t *testing.T) {
+	w, logs := imageMemoryHarness(t, false, nil)
+	t.Setenv("CW_V3220_OWNER_QUOTE", "1")
+	prevOwner, prevKey := _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE
+	_DB_PRIMARY_OWNER_WXID = "wxid_demo_owner"
+	OWNER_KEY_FILE = filepath.Join(t.TempDir(), "missing.key")
+	t.Cleanup(func() { _DB_PRIMARY_OWNER_WXID, OWNER_KEY_FILE = prevOwner, prevKey })
+	w.mu.Lock()
+	w.setPendingLocked("wxid_demo_owner", &PendingTrigger{Event: oqOwnerEvent("等下一张图", 1), Created: pyrt.Monotonic()})
+	w.mu.Unlock()
+	// A stop quoting the bot, without a mention.
+	raw := strings.Replace(oqQuoteRaw("停止任务", 1, "任务进行中"), "<chatusr>wxid_demo_member", "<chatusr>wxid_demo_bot", 1)
+	ev := oqOwnerEvent(raw, oqQuoteType)
+	ev.ChatName, ev.ChatUsername, ev.TableName = "测试群A", "20000000001@chatroom", "Msg_demo"
+	ev.Timestamp = int64(pyrt.Now())
+	ev.Text = "停止任务\n  ↳ 回复 机器人: 任务进行中"
+	if err := w.handleText(ev); err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "owner_command=yes trigger=quote") || !strings.Contains(out, "[wechat-owner-intent] scope=group route=stop") {
+		t.Fatalf("stop not routed:\n%s", out)
+	}
+	w.mu.Lock()
+	_, waiting := w.pending["wxid_demo_owner"]
+	w.mu.Unlock()
+	if waiting {
+		t.Fatal("media wait kept")
 	}
 }
