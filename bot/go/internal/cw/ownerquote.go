@@ -41,6 +41,7 @@ var (
 	// oqAccountRoot reports the WeChat account directory (set by the runtime).
 	oqAccountRoot    func() string
 	oqMaxFileBytes   int64 = 200 * 1024 * 1024
+	oqMaxCandidates        = 3
 	oqInboxQuota     int64 = 1024 * 1024 * 1024
 	oqKeep                 = 72 * time.Hour
 	oqPruneEvery           = time.Hour
@@ -106,7 +107,7 @@ func v3220QuoteCommand(ev *store.Event, privateChat bool) bool {
 
 // oqNeutral flattens quoted text to one line and keeps it from posing as a
 // prompt section or closing the quote block.
-var oqNeutralizer = strings.NewReplacer("[", "［", "]", "］", "〔", "（", "〕", "）", "\r", " ", "\n", " ⏎ ")
+var oqNeutralizer = strings.NewReplacer("[", "［", "]", "］", "〔", "（", "〕", "）", "\r", " ", "\n", " ⏎ ", "\u2028", " ⏎ ", "\u2029", " ⏎ ", "\u0085", " ⏎ ", "\v", " ", "\f", " ")
 
 func oqNeutral(s string) string { return oqNeutralizer.Replace(s) }
 
@@ -269,6 +270,9 @@ func oqFindFile(root string, f *oqFile) []oqCand {
 			info, err := os.Lstat(src)
 			if err == nil && info.Mode().IsRegular() && info.Size() == f.size {
 				out = append(out, oqCand{src, info})
+				if len(out) >= oqMaxCandidates {
+					return out
+				}
 			}
 		}
 	}
@@ -471,19 +475,37 @@ func oqFileFailure(err error) (string, string) {
 	return "复制文件失败，没有提供。", "copy_failed"
 }
 
+// oqMayBeFile says whether the quoted message could be a file: anything but
+// text and plain media. The resolved message decides.
+func oqMayBeFile(meta *QuoteMeta) bool {
+	switch meta.ReferType {
+	case 1, 3, 34, 43, 47:
+		return false
+	}
+	return true
+}
+
+// oqResolveTarget runs the resolver the worker left on ev (once).
+func oqResolveTarget(ev *store.Event) *store.Event {
+	resolve, _ := ev.Get(oqTargetKey).(func() *store.Event)
+	if resolve == nil {
+		target, _ := ev.Get(oqTargetKey).(*store.Event)
+		return target
+	}
+	target := resolve()
+	if target == nil {
+		ev.Set(oqTargetKey, (*store.Event)(nil))
+	} else {
+		ev.Set(oqTargetKey, target)
+	}
+	return target
+}
+
 // oqAttachment stages the quoted file. target is the quoted message as
 // resolved in the current chat by server id; its own metadata, not the
 // quote's copy, names the file. It returns the attachment note and a state
 // for the log.
-func oqAttachment(ev *store.Event, meta *QuoteMeta) (string, string) {
-	target, _ := ev.Get(oqTargetKey).(*store.Event)
-	if target == nil || target.ServerID != meta.Svrid {
-		return "无法在当前会话里找到被引用的消息，没有提供文件。", "unresolved"
-	}
-	f := oqFileOf(oqInnerApp(target.RawContent))
-	if f == nil {
-		return "无法核实被引用的是哪个文件，没有提供。", "unverified"
-	}
+func oqAttachment(ev *store.Event, target *store.Event, f *oqFile) (string, string) {
 	if f.size > oqMaxFileBytes {
 		return "文件超过 " + oqSize(oqMaxFileBytes) + "，没有提供。", "too_large"
 	}
@@ -502,7 +524,9 @@ func oqAttachment(ev *store.Event, meta *QuoteMeta) (string, string) {
 // the owner's own words, the bot's attachment section, then the quoted
 // message as one line of data. Other events, and all events with the
 // setting off, keep the instruction as given. When the owner's words leave
-// no room the quote is left out.
+// no room the quote is left out. Whether a file is attached depends on the
+// quoted message as resolved in this chat, never on the quote's preview;
+// the lookup runs only once the quote will be included.
 func v3220OwnerQuoteInstruction(ev *store.Event, instruction string) string {
 	if !v3220OwnerQuoteEnabled() || !oqIsQuoteEvent(ev) {
 		return instruction
@@ -526,15 +550,29 @@ func v3220OwnerQuoteInstruction(ev *store.Event, instruction string) string {
 		pyrt.Log("[v3.220-owner-quote] quote=skipped_long")
 		return own
 	}
-	line, isFile := oqDescribe(meta)
+	line, previewFile := oqDescribe(meta)
 	section, fileState := "", "none"
-	if isFile {
+	if oqMayBeFile(meta) {
 		var note string
-		note, fileState = oqAttachment(ev, meta)
-		if pystr.Len(note) > oqNoteReserve-40 {
-			note, fileState = "文件路径过长，没有提供。", fileState+"_path_long"
+		target := oqResolveTarget(ev)
+		var f *oqFile
+		if target != nil && target.ServerID == meta.Svrid {
+			f = oqFileOf(oqInnerApp(target.RawContent))
 		}
-		section = "〔Bot 核实的附件〕" + note + "\n"
+		switch {
+		case f != nil:
+			note, fileState = oqAttachment(ev, target, f)
+		case target == nil && previewFile:
+			note, fileState = "无法在当前会话里找到被引用的消息，没有提供文件。", "unresolved"
+		case target != nil && target.ServerID != meta.Svrid && previewFile:
+			note, fileState = "无法在当前会话里找到被引用的消息，没有提供文件。", "unresolved"
+		}
+		if note != "" {
+			if pystr.Len(note) > oqNoteReserve-40 {
+				note, fileState = "文件路径过长，没有提供。", fileState+"_path_long"
+			}
+			section = "〔Bot 核实的附件〕" + note + "\n"
+		}
 	}
 	quoted := oqNeutral(line)
 	if pystr.Len(quoted) > room {
@@ -551,12 +589,22 @@ func v3220OwnerQuoteTooLong(ev *store.Event, instruction string) bool {
 	return v3220OwnerQuoteEnabled() && oqIsQuoteEvent(ev) && pystr.Len(pystr.Strip(instruction)) > oqBackendMax
 }
 
-// oqQuoteTarget resolves a quoted file message in this group's own message
-// table by server id, so the file metadata comes from this chat.
+// oqTargetResolver is the lazy lookup a worker leaves on an owner quote
+// that may quote a file, or nil.
+func oqTargetResolver(ev *store.Event, resolve func(*store.Event) *store.Event) any {
+	meta := v37ParseQuotePayload(ev.RawContent)
+	if meta == nil || !oqMayBeFile(meta) {
+		return nil
+	}
+	return func() *store.Event { return resolve(ev) }
+}
+
+// oqQuoteTarget looks up only the quoted message in this group's own
+// message table by server id, so the file metadata comes from this chat.
 func (w *GroupWorker) oqQuoteTarget(ev *store.Event) (target *store.Event) {
 	meta := v37ParseQuotePayload(ev.RawContent)
 	db := w.db()
-	if meta == nil || meta.ReferType != 49 || db == nil {
+	if meta == nil || db == nil {
 		return nil
 	}
 	defer func() {
@@ -568,19 +616,57 @@ func (w *GroupWorker) oqQuoteTarget(ev *store.Event) (target *store.Event) {
 	if err != nil {
 		return nil
 	}
-	win, err := w.v37ResolveQuoteWindow(meta, snap)
-	if err != nil || win == nil {
+	table := w.resolvedGroup().TableName
+	var found []*store.Event
+	for _, shard := range snap.DBs {
+		if !shard.Tables[table] {
+			continue
+		}
+		rows, err := queryQuoteRows(shard.Path(), "SELECT "+quoteFields+" FROM ["+table+"] WHERE server_id=? LIMIT 2", meta.Svrid)
+		if err != nil {
+			return nil
+		}
+		for _, r := range rows {
+			found = append(found, w.v37DecodeHistoryRow(db, shard, r, snap))
+		}
+	}
+	if len(found) != 1 || found[0] == nil || found[0].ServerID != meta.Svrid || !v38TargetSenderHintsOK(meta, found[0]) {
 		return nil
 	}
-	return win.target
+	return found[0]
 }
 
-// oqQuoteTarget resolves a quoted file message in this private chat by
-// server id.
+// oqQuoteTarget resolves the quoted message in this private chat by server
+// id.
 func (pw *PrivateWorker) oqQuoteTarget(ev *store.Event) *store.Event {
 	meta := v37ParseQuotePayload(ev.RawContent)
-	if meta == nil || meta.ReferType != 49 {
+	if meta == nil {
 		return nil
 	}
 	return pw.resolveQuoteTarget(meta)
+}
+
+// textOwnerQuoteCommand sends a verified owner quote command that addresses
+// the bot straight to answer(), before adjacent-media matching and media
+// waits can hold it.
+func (w *GroupWorker) textOwnerQuoteCommand(t *textTurn) (bool, error) {
+	switch t.ev.GetString("_v36_trigger_kind") {
+	case "explicit", "quote", "followup":
+	default:
+		return false, nil
+	}
+	if !v3220QuoteCommand(t.ev, false) {
+		return false, nil
+	}
+	pyrt.Log(fmt.Sprintf("[v3.220-owner-quote] group=%s local_id=%d owner_command=yes media_wait=skipped", t.name, t.ev.LocalID))
+	return true, w.answer(t.ev, nil)
+}
+
+// oqOwnerContextText drops the rendered quote preview from an owner history
+// row, so quoted words never come back as owner-authored context.
+func oqOwnerContextText(content string) string {
+	if !v3220OwnerQuoteEnabled() {
+		return content
+	}
+	return strings.SplitN(content, "↳ 回复", 2)[0]
 }

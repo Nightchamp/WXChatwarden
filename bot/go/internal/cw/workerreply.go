@@ -119,7 +119,7 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			ownerRoute, ownerContext = ownerTaskRoute(ev, instruction, w.chatName, false)
 		}
 		if ownerRoute && oqIsQuoteEvent(ev) {
-			ev.Set(oqTargetKey, w.oqQuoteTarget(ev))
+			ev.Set(oqTargetKey, oqTargetResolver(ev, w.oqQuoteTarget))
 		}
 		if ownerRoute {
 			ack, ok, err := ownerJobsSubmit(ev, instruction, w.chatName, false, ownerContext)

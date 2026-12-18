@@ -537,7 +537,7 @@ func (pw *PrivateWorker) callProvider(t *privateTurn) (ownerRouted bool, err err
 		ownerRoute, ownerContext = ownerTaskRoute(ev, t.currentText, pw.contextName, true)
 	}
 	if ownerRoute && oqIsQuoteEvent(ev) {
-		ev.Set(oqTargetKey, pw.oqQuoteTarget(ev))
+		ev.Set(oqTargetKey, oqTargetResolver(ev, pw.oqQuoteTarget))
 	}
 	if ownerRoute {
 		ack, ok, err := ownerJobsSubmit(ev, t.currentText, pw.ChatName(), true, ownerContext)

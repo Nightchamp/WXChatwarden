@@ -214,7 +214,11 @@ func ownerRecentContext(chatKey string, ev *store.Event, currentInstruction stri
 	var items []OwnerContextItem
 	skipped := false
 	for _, r := range all {
-		text := pystr.JoinSplit(r.content)
+		content := r.content
+		if r.sender == ownerSID {
+			content = oqOwnerContextText(content)
+		}
+		text := pystr.JoinSplit(content)
 		if r.sender == ownerSID && !skipped && current != "" && strings.Contains(text, current) {
 			skipped = true
 			continue

@@ -283,8 +283,18 @@ setting that is off by default.
   copy is reused only when its MD5 matches. Staging, the quota and pruning
   share one lock, and the job monitor prunes copies older than 72 hours.
   The instruction names the copy, under `CW_V3220_OWNER_INBOX_HOST_DIR`
-  when set. With the setting off, owner verification, routing and
-  instructions are unchanged.
+  when set. In groups a verified command that addresses the bot is sent to
+  `answer()` by `textOwnerQuoteCommand`, before adjacent-media matching and
+  media waits, and a quote of the bot skips the follow-up gate. Whether a
+  file is attached depends on the resolved row, not the preview; the
+  target-only lookup is lazy and runs only when the quote is included.
+  `ownerRecentContext` drops the rendered "↳ 回复" preview from owner
+  history rows (existing rows too), so quoted words never return as owner
+  context. MD5 is a consistency check against the account-wide download
+  cache, not a chat-scoped identity: two chats holding identical bytes
+  under the same name are indistinguishable (and harmless). With the
+  setting off, owner verification, routing, context and instructions are
+  unchanged.
 
 ## Module map
 
