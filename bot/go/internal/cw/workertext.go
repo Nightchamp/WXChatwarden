@@ -332,5 +332,5 @@ type FormalReplyWork struct {
 	MediaVisualSource string
 	MediaRoute        string
 	ImageIsEmoticon   bool
-	VisionNote        string // added to the Vision prompt of a reopened image (v3.222)
+	Relook            *v3222Image // the image this job opens itself (v3.222)
 }

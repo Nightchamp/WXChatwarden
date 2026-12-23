@@ -29,7 +29,8 @@ type replyJob struct {
 	started         float64
 	reply           string
 	providerSeconds float64
-	imageViewed     bool // the reply came from a Vision call that viewed imagePath
+	imageViewed     bool   // the reply came from a Vision call that viewed imagePath
+	relookPath      string // image file this job opened itself (v3.222)
 }
 
 // runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
@@ -40,6 +41,11 @@ func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
 		senderID:   pyrt.OrStr(work.Sender, work.LegacySender),
 		mediaRoute: pyrt.OrStr(work.MediaRoute, "host_fallback")}
 	j.visualSource = pyrt.OrStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
+	defer func() {
+		if j.relookPath != "" && w.imagePipeline != nil {
+			w.imagePipeline.Cleanup(j.relookPath)
+		}
+	}()
 	j.ev.Set("_research_context", v3222Plain(work.ContextSnapshot))
 	j.ev.Set("_research_group_cfg", work.GroupCfg)
 	stages := []func(*replyJob) (bool, error){
@@ -64,10 +70,23 @@ func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
 		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
 		return true, nil
 	}
+	if work.Relook != nil {
+		if notice := w.v3222Open(j); notice != "" {
+			sent, err := w.replySendFixedGuarded(j.generation, ev, notice)
+			if err == nil && sent {
+				w.followupAfterSuccess(ev)
+			}
+			return true, err
+		}
+		if !w.replyJobCurrent(j.generation) { // opening may have waited
+			pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
+			return true, nil
+		}
+	}
 	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "attempt", "")
 	}
-	if j.imagePath == "" {
+	if j.imagePath == "" || work.Relook != nil { // v3222Open checked the quality
 		return false, nil
 	}
 	upgraded, err := w.v396UpgradeVisionPath(work, j.imagePath)
@@ -187,8 +206,11 @@ func (w *GroupWorker) replyJobAsk(j *replyJob, extra string) (string, bool, erro
 	if extra == "" { // no rule that explains the image numbers
 		snap = v3222Plain(snap)
 	}
+	if work.Relook != nil {
+		extra += v3222VisionNote
+	}
 	question := w.v380ProviderQuestion(ev)
-	r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+j.name), j.providerPrompt+extra+work.VisionNote, j.senderID, j.imagePath, &question, snap,
+	r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+j.name), j.providerPrompt+extra, j.senderID, j.imagePath, &question, snap,
 		ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
 	if ack != nil {
 		ack.Finish()

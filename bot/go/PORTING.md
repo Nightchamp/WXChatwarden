@@ -328,8 +328,8 @@ setting that is off by default.
   eight images in a group's recent context (recorded for the bound chatroom)
   are shown as `[图片#N]`, and the text prompt says that a reply of only
   `[重看图片:N]` opens image N. The bot maps N to the message id and chatroom
-  frozen with that context, decodes the image and queues a second job on the
-  vision lane that answers from it, at most once per message. A member's last viewed image stays available for ten minutes
+  frozen with that context and queues a second job on the vision lane, which
+  decodes the image and answers from it, at most once per message. A member's last viewed image stays available for ten minutes
   when it is not in the context (a quoted old image). The marker is never
   sent: a marker without an offered image, an unknown number or an image that
   cannot be decoded gets a fixed notice. Stickers are not offered. History-summary turns, private chats, Vision prompts and research

@@ -1,12 +1,16 @@
 package cw
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"wxchatwarden/bot/internal/pyrt"
 	"wxchatwarden/bot/internal/store"
@@ -40,10 +44,20 @@ func newRelookHarness(t *testing.T, on bool, llm map[string][]any) *relookHarnes
 			h.onOpen()
 		}
 		h.path = filepath.Join(t.TempDir(), "relook.jpg")
-		return h.path, os.WriteFile(h.path, []byte("\xff\xd8\xff\xe0demo-jpeg\xff\xd9"), 0o600)
+		return h.path, os.WriteFile(h.path, relookTestJPEG(t), 0o600)
 	}
 	t.Cleanup(func() { v3222OpenImage = old })
 	return h
+}
+
+// relookTestJPEG is a real, very small image.
+func relookTestJPEG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func (h *relookHarness) image(sender string, localID int64) {
@@ -334,8 +348,16 @@ func TestV3222RelookUsesVisionLane(t *testing.T) {
 		"formal": {map[string]any{"text": "[重看图片:1]"}}, "vision": {visionReply("看到了")}})
 	h.image("wxid_demo_alice", 501)
 	h.ask(503, "图里写了啥")
+	// The test image is far below the thumbnail size: it must not be looked
+	// up and decoded a second time by the thumbnail upgrade.
+	if len(h.opened) != 1 || strings.Contains(h.logs.String(), "tiny_cached_thumbnail") {
+		t.Fatalf("opened = %v\n%s", h.opened, h.logs.String())
+	}
 	if !strings.Contains(h.logs.String(), "local_id=503 lane=vision") {
 		t.Fatalf("logs:\n%s", h.logs.String())
+	}
+	if _, err := os.Stat(h.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("decoded image left behind: %v", err)
 	}
 	if len(h.w.replySenderJobs) != 0 {
 		t.Fatalf("sender still reserved: %v", h.w.replySenderJobs)
@@ -382,5 +404,48 @@ func TestV3222PromptDiffersOnlyByRule(t *testing.T) {
 	}
 	if got := on[:start] + on[end+len(last):]; got != off {
 		t.Fatalf("prompts differ (%d and %d bytes)", len(got), len(off))
+	}
+}
+
+// The same hand-off through the real dispatcher: the text job queues the
+// Vision job of its own sender while it is still running.
+func TestV3222RealDispatcherHandoff(t *testing.T) {
+	for name, limit := range map[string]int{"queued": 12, "full": 1} {
+		t.Run(name, func(t *testing.T) {
+			h := newRelookHarness(t, true, map[string][]any{
+				"formal": {map[string]any{"text": "[重看图片:1]"}}, "vision": {visionReply("右边是三号出口")}})
+			d, err := NewReplyDispatcher("test", limit, map[string]int{"text": 1, "vision": 2}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Stop()
+			h.w.replyDispatcher = d
+			h.image("wxid_demo_alice", 501)
+			h.ask(503, "右边写了啥")
+			want := map[string]string{"queued": "右边是三号出口", "full": strings.TrimSuffix(v3222BusyText, "。")}[name]
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				h.w.replySenderMu.Lock()
+				busy := len(h.w.replySenderJobs)
+				h.w.replySenderMu.Unlock()
+				if busy == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("reply jobs did not finish")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if got := h.context(); !strings.Contains(got, want) {
+				t.Fatalf("context = %q", got)
+			}
+			if name == "queued" {
+				if _, err := os.Stat(h.path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("decoded image left behind: %v", err)
+				}
+			} else if len(h.opened) != 0 {
+				t.Fatal("image opened although the queue was full")
+			}
+		})
 	}
 }

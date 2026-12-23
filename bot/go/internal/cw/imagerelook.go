@@ -241,65 +241,48 @@ var v3222OpenImage = func(w *GroupWorker, cfg pyrt.GroupCfg, localID int64) (str
 	return w.imagePipeline.DecodeEvent(target, true)
 }
 
+func (w *GroupWorker) v3222Log(ev *store.Event, format string, args ...any) {
+	pyrt.Log(fmt.Sprintf("[v3.222-image-relook] group=%s local_id=%d ", pyrt.Repr(w.chatName), ev.LocalID) + fmt.Sprintf(format, args...))
+}
+
 // v3222Settle acts on a marker in a model reply. When the marker names an
-// offered image, it opens the image and queues a Vision job that answers the
-// message instead (queued). Otherwise it returns the text to send, which is
+// offered image, it queues a Vision job that answers the message from that
+// image instead (queued). Otherwise it returns the text to send, which is
 // never a marker.
 func (w *GroupWorker) v3222Settle(j *replyJob, images []v3222Image, reply string, viewed bool) (text string, imageViewed, queued bool) {
 	im, ok, asked := v3222Requested(reply, images)
-	if !asked {
+	switch {
+	case !asked:
 		return reply, viewed, false
-	}
-	logf := func(format string, args ...any) {
-		pyrt.Log(fmt.Sprintf("[v3.222-image-relook] group=%s local_id=%d ", j.name, j.ev.LocalID) + fmt.Sprintf(format, args...))
-	}
-	if !ok {
-		logf("opened=no reason=unknown-image offered=%d", len(images))
+	case !ok:
+		w.v3222Log(j.ev, "queued=no reason=unknown-image offered=%d", len(images))
 		return v3222GoneText, false, false
-	}
-	// A stale job is dropped by the next stage; do not open the image for it.
-	if !w.replyJobCurrent(j.generation) {
-		logf("image_local_id=%d opened=no reason=stale", im.localID)
+	case !w.replyJobCurrent(j.generation):
+		// The next stage drops this job.
+		w.v3222Log(j.ev, "image_local_id=%d queued=no reason=stale", im.localID)
 		return v3222GoneText, false, false
-	}
-	cfg := pyrt.CopyMap(j.work.GroupCfg)
-	cfg["chat_username"] = im.room
-	path, err := v3222OpenImage(w, cfg, im.localID)
-	if err != nil || path == "" {
-		logf("image_local_id=%d opened=no error=%s", im.localID, pyrt.ErrName(err))
-		var tiny *ImageResourceIncompleteError
-		if errors.As(err, &tiny) {
-			return v3222PendingText, false, false
-		}
-		return v3222GoneText, false, false
-	}
-	if !w.v3222SubmitVision(j.work, im.localID, path) {
-		logf("image_local_id=%d opened=yes queued=no", im.localID)
+	case !w.v3222Submit(j.work, im):
+		w.v3222Log(j.ev, "image_local_id=%d queued=no reason=max-outstanding-or-stopped", im.localID)
 		return v3222BusyText, false, false
 	}
-	logf("image_local_id=%d opened=yes queued=yes", im.localID)
+	w.v3222Log(j.ev, "image_local_id=%d queued=yes", im.localID)
 	return "", false, true
 }
 
-// v3222SubmitVision queues the second half of a re-look on the vision lane,
-// so it counts against that lane's limits and leaves the text lane free. The
-// job owns path. The sender stays reserved until it ends, and like any job
-// it is dropped before the model call when the worker has moved on.
-func (w *GroupWorker) v3222SubmitVision(first *FormalReplyWork, localID int64, path string) bool {
+// v3222Submit queues the second half of a re-look on the vision lane, so
+// that opening the image (which may wait for the original) and the Vision
+// call count against that lane and leave the text lane free. The sender
+// stays reserved until the job ends.
+func (w *GroupWorker) v3222Submit(first *FormalReplyWork, im v3222Image) bool {
 	work := *first
-	work.ImagePath, work.ImageLocalID, work.HasImageLocalID, work.ImageIsEmoticon = path, localID, true, false
+	work.Relook = &im
+	work.ImageLocalID, work.HasImageLocalID, work.ImageIsEmoticon = im.localID, true, false
 	work.MediaVisualSource, work.MediaRoute = "resolved", "vision"
-	work.VisionNote = v3222VisionNote
 	work.QueuedAt = pyrt.Monotonic()
-	cleanup := func() {
-		if w.imagePipeline != nil {
-			w.imagePipeline.Cleanup(path)
-		}
-	}
 	senderKey := w.v335ReplySenderKey(work.Event)
 	w.v335ReserveSender(senderKey)
 	submitted, _ := w.replyDispatcher.Submit(&ReplyJob{
-		Lane: "vision", SenderKey: senderKey, LocalID: work.Event.LocalID, QueuedAt: work.QueuedAt, Cleanup: cleanup,
+		Lane: "vision", SenderKey: senderKey, LocalID: work.Event.LocalID, QueuedAt: work.QueuedAt,
 		Run: func(func() bool) {
 			defer w.v335ReplyJobFinished(senderKey)
 			if err := w.runReplyJob(&work); err != nil {
@@ -310,7 +293,27 @@ func (w *GroupWorker) v3222SubmitVision(first *FormalReplyWork, localID int64, p
 	if !submitted {
 		// The current job still holds the sender's first reservation.
 		w.v335CancelSenderReservation(senderKey)
-		cleanup()
 	}
 	return submitted
+}
+
+// v3222Open opens the image of a re-look job, once, at Vision quality, and
+// makes it the job's image; the job removes the file when it ends. It
+// returns the text to send instead when the image cannot be opened.
+func (w *GroupWorker) v3222Open(j *replyJob) (notice string) {
+	im := j.work.Relook
+	cfg := pyrt.CopyMap(j.work.GroupCfg)
+	cfg["chat_username"] = im.room
+	path, err := v3222OpenImage(w, cfg, im.localID)
+	if err != nil || path == "" {
+		w.v3222Log(j.ev, "image_local_id=%d opened=no error=%s", im.localID, pyrt.ErrName(err))
+		var tiny *ImageResourceIncompleteError
+		if errors.As(err, &tiny) {
+			return v3222PendingText
+		}
+		return v3222GoneText
+	}
+	w.v3222Log(j.ev, "image_local_id=%d opened=yes", im.localID)
+	j.imagePath, j.relookPath = path, path
+	return ""
 }
