@@ -29,7 +29,8 @@ type replyJob struct {
 	started         float64
 	reply           string
 	providerSeconds float64
-	imageViewed     bool // the reply came from a Vision call that viewed imagePath
+	imageViewed     bool   // the reply came from a Vision call that viewed imagePath
+	relookPath      string // image file this job opened itself (v3.222)
 }
 
 // runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
@@ -40,7 +41,12 @@ func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
 		senderID:   pyrt.OrStr(work.Sender, work.LegacySender),
 		mediaRoute: pyrt.OrStr(work.MediaRoute, "host_fallback")}
 	j.visualSource = pyrt.OrStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
-	j.ev.Set("_research_context", work.ContextSnapshot)
+	defer func() {
+		if j.relookPath != "" && w.imagePipeline != nil {
+			w.imagePipeline.Cleanup(j.relookPath)
+		}
+	}()
+	j.ev.Set("_research_context", v3222Plain(work.ContextSnapshot))
 	j.ev.Set("_research_group_cfg", work.GroupCfg)
 	stages := []func(*replyJob) (bool, error){
 		w.replyJobPrepare,
@@ -64,10 +70,23 @@ func (w *GroupWorker) replyJobPrepare(j *replyJob) (bool, error) {
 		pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
 		return true, nil
 	}
+	if work.Relook != nil {
+		if notice := w.v3222Open(j); notice != "" {
+			sent, err := w.replySendFixedGuarded(j.generation, ev, notice)
+			if err == nil && sent {
+				w.followupAfterSuccess(ev)
+			}
+			return true, err
+		}
+		if !w.replyJobCurrent(j.generation) { // opening may have waited
+			pyrt.Log(fmt.Sprintf("[v3.35-reply-dispatch] group=%s local_id=%d dropped=yes reason=stale-before-provider", name, ev.LocalID))
+			return true, nil
+		}
+	}
 	if j.imagePath != "" && work.HasImageLocalID && work.ImageLocalID != 0 {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "attempt", "")
 	}
-	if j.imagePath == "" {
+	if j.imagePath == "" || work.Relook != nil { // v3222Open checked the quality
 		return false, nil
 	}
 	upgraded, err := w.v396UpgradeVisionPath(work, j.imagePath)
@@ -138,28 +157,23 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			}
 			return errOwnerRouted
 		}
-		var ack *SlowAck
-		if j.imagePath != "" {
-			ack = NewSlowAck(slowAckVisionDelay(), func() error {
-				_, err := w.replySendFixedGuarded(j.generation, ev, slowAckVisionText())
-				return err
-			}, fmt.Sprintf("group=%s local_id=%d lane=vision", name, ev.LocalID)).Start()
-		}
-		question := w.v380ProviderQuestion(ev)
-		r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+name), j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
-			ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
-		j.imageViewed = viewed
-		if ack != nil {
-			ack.Finish()
-		}
+		images, offer := w.v3222Offer(j)
+		r, viewed, err := w.replyJobAsk(j, offer)
 		if err != nil {
 			return err
 		}
+		if v3222RelookEnabled() {
+			queued := false
+			if r, viewed, queued = w.v3222Settle(j, images, r, viewed); queued {
+				return errRelookQueued
+			}
+		}
+		j.imageViewed = viewed
 		j.reply = r
 		j.providerSeconds = pyrt.Monotonic() - providerStarted
 		return nil
 	}()
-	if err == errOwnerRouted {
+	if err == errOwnerRouted || err == errRelookQueued {
 		return true, nil
 	}
 	if err != nil {
@@ -175,6 +189,33 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// replyJobAsk makes one model call for the job, through Vision when it has an
+// image (with the slow-reply notice running), and adds extra to the prompt.
+func (w *GroupWorker) replyJobAsk(j *replyJob, extra string) (string, bool, error) {
+	ev, work := j.ev, j.work
+	var ack *SlowAck
+	if j.imagePath != "" {
+		ack = NewSlowAck(slowAckVisionDelay(), func() error {
+			_, err := w.replySendFixedGuarded(j.generation, ev, slowAckVisionText())
+			return err
+		}, fmt.Sprintf("group=%s local_id=%d lane=vision", j.name, ev.LocalID)).Start()
+	}
+	snap := work.ContextSnapshot
+	if extra == "" { // no rule that explains the image numbers
+		snap = v3222Plain(snap)
+	}
+	if work.Relook != nil {
+		extra += v3222VisionNote
+	}
+	question := w.v380ProviderQuestion(ev)
+	r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+j.name), j.providerPrompt+extra, j.senderID, j.imagePath, &question, snap,
+		ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
+	if ack != nil {
+		ack.Finish()
+	}
+	return r, viewed, err
 }
 
 // replyJobCheckReply drops a stale or declined reply and handles an image
@@ -289,6 +330,9 @@ func (w *GroupWorker) replyJobSend(j *replyJob) error {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "success", final)
 		if j.imageViewed {
 			w.v3213NoteImage(work.ImageLocalID, "vision", j.reply)
+			if !work.ImageIsEmoticon {
+				w.v3222NoteLook(ev.SenderUsername, work.ImageLocalID, j.reply)
+			}
 		}
 	}
 	if err := saveMessage(w.chatName, "bot", final); err != nil {

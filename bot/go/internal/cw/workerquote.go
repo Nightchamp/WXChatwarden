@@ -686,11 +686,11 @@ func (w *GroupWorker) v312QuoteEmoticonRef(ev *store.Event) *ImageRef {
 	}
 	pyrt.Log(fmt.Sprintf("[v3.12-emoticon-group] group=%s local_id=%d target_local_id=%d target_svrid=%d quoted_emoticon_decode=yes source=historical-quoted-target",
 		name, ev.LocalID, target.LocalID, target.ServerID))
-	return &ImageRef{Sender: target.SenderUsername, Path: path, HasPath: true, LocalID: target.LocalID, Created: pyrt.Monotonic()}
+	return &ImageRef{Sender: target.SenderUsername, Path: path, HasPath: true, LocalID: target.LocalID, Created: pyrt.Monotonic(), Emoticon: true}
 }
 
 func (w *GroupWorker) v312DecodeEmoticonRef(ev *store.Event) *ImageRef {
-	ref := &ImageRef{Sender: ev.SenderUsername, LocalID: ev.LocalID}
+	ref := &ImageRef{Sender: ev.SenderUsername, LocalID: ev.LocalID, Emoticon: true}
 	path, err := w.emoticonPipeline.DecodeEvent(ev)
 	if err != nil {
 		ref.Error = pyrt.ErrName(err) + ": " + pystr.Head(err.Error(), 180)
