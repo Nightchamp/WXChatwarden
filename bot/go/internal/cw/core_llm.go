@@ -178,6 +178,7 @@ type ContextSnapshot struct {
 	MemoryContext  string
 	HistoryContext string
 	HistoryRoute   string
+	Images         []v3222Image // the numbered images in Context (v3.222)
 }
 
 func freezeLLMContext(cfg pyrt.GroupCfg, triggerSender, currentText string, historyRequest *string, nowT time.Time) *ContextSnapshot {
@@ -206,8 +207,9 @@ func freezeLLMContext(cfg pyrt.GroupCfg, triggerSender, currentText string, hist
 	}
 	memory := joinNonEmpty("\n\n", parts...)
 	recent := ""
+	var images []v3222Image
 	if historyContext == "" {
-		recent = recentContextFor(chat, cfg, triggerSender)
+		recent, images = recentContextImages(chat, cfg, triggerSender, v3222RelookEnabled())
 	}
 	return &ContextSnapshot{
 		Context:        recent,
@@ -217,6 +219,7 @@ func freezeLLMContext(cfg pyrt.GroupCfg, triggerSender, currentText string, hist
 		MemoryContext:  memory,
 		HistoryContext: historyContext,
 		HistoryRoute:   pyrt.OrStr(route, "none"),
+		Images:         images,
 	}
 }
 

@@ -320,6 +320,21 @@ setting that is off by default.
   a quoted card link goes first and cut-off copies (prefixes) of it are
   dropped.
   With the setting off, requests are byte-identical.
+- **Opening an earlier image again** (`CW_V3222_IMAGE_RELOOK=1`, with
+  `CW_V3213_IMAGE_MEMORY=1`; `imagerelook.go`). A v3.213 note holds only what
+  the bot said about an image, and `v396PreviousVisionImageRef` reuses the
+  image only for a few fixed phrasings, so other follow-ups about a detail
+  reached the text model without the image. With the setting on, the newest
+  eight images in a group's recent context (recorded for the bound chatroom)
+  are shown as `[图片#N]`, and the text prompt says that a reply of only
+  `[重看图片:N]` opens image N. The bot maps N to the message id frozen with
+  that context, decodes the image and answers through Vision, at most once
+  per reply. A member's last viewed image stays available for ten minutes
+  when it is not in the context (a quoted old image). The marker is never
+  sent: an unknown number or an image that cannot be decoded gets a fixed
+  notice. History-summary turns, private chats, Vision prompts and research
+  prompts carry no numbers. With the setting off, prompts are
+  byte-identical.
 
 ## Module map
 

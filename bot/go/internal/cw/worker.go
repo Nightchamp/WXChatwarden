@@ -102,6 +102,7 @@ type GroupWorker struct {
 	insertNext          int64
 	followups           map[string]*followupLease
 	v396LastVision      map[string]*visionAnchor
+	v3222LastLooks      map[string]*v3222LastLook
 	adjacentQuoteMaxAge float64
 	appContextMaxChars  int
 	followupTTL         float64
@@ -165,7 +166,7 @@ func NewGroupWorker(resolved *store.ResolvedGroup, imagePipeline *ImagePipeline,
 		recent: map[string]*ImageRef{}, recentText: map[string]*recentTextEntry{},
 		pendingImageEdit: map[string]*pendingEdit{}, recentApp: map[string]*recentAppEntry{},
 		pending: map[string]*PendingTrigger{}, followups: map[string]*followupLease{}, insertSeq: map[string]int64{},
-		v396LastVision: map[string]*visionAnchor{}, followupGateGen: map[string]int64{},
+		v396LastVision: map[string]*visionAnchor{}, v3222LastLooks: map[string]*v3222LastLook{}, followupGateGen: map[string]int64{},
 		replySenderJobs: map[string]int{}, replyBlockedSenders: map[string]bool{},
 		replyDeferredEvents: map[string][]*store.Event{}, burst: map[string]*burstState{},
 	}

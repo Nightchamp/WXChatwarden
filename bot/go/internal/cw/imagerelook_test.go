@@ -1,0 +1,229 @@
+package cw
+
+import (
+	"errors"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"wxchatwarden/bot/internal/pyrt"
+	"wxchatwarden/bot/internal/store"
+)
+
+type relookHarness struct {
+	t      *testing.T
+	w      *GroupWorker
+	logs   *strings.Builder
+	gw     *fakeGateway
+	opened []int64
+	path   string
+}
+
+func newRelookHarness(t *testing.T, on bool, llm map[string][]any) *relookHarness {
+	t.Helper()
+	w, logs := imageMemoryHarness(t, true, nil)
+	h := &relookHarness{t: t, w: w, logs: logs, gw: &fakeGateway{llm: llm}}
+	server := httptest.NewServer(h.gw)
+	t.Cleanup(server.Close)
+	LLM_ENDPOINT, LLM_ADMIN_BASE = server.URL+"/v1/execute", server.URL
+	t.Setenv("CW_V3222_IMAGE_RELOOK", map[bool]string{true: "1", false: "0"}[on])
+	w.imagePipeline = &ImagePipeline{}
+	old := v3222OpenImage
+	v3222OpenImage = func(_ *GroupWorker, _ pyrt.GroupCfg, localID int64) (string, error) {
+		h.opened = append(h.opened, localID)
+		h.path = filepath.Join(t.TempDir(), "relook.jpg")
+		return h.path, os.WriteFile(h.path, []byte("\xff\xd8\xff\xe0demo-jpeg\xff\xd9"), 0o600)
+	}
+	t.Cleanup(func() { v3222OpenImage = old })
+	return h
+}
+
+func (h *relookHarness) image(sender string, localID int64) {
+	h.t.Helper()
+	if err := h.w.v3213SaveImageMarker("dbwxid:"+sender, localID); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *relookHarness) ask(localID int64, text string) {
+	h.t.Helper()
+	ev := &store.Event{ChatName: "测试群A", ChatUsername: "20000000001@chatroom", LocalID: localID, LocalType: 1, MsgType: "文本",
+		SenderUsername: "wxid_demo_alice", SenderDisplay: "爱丽丝", Text: text, RawContent: text}
+	ev.Set("_v36_trigger_kind", "followup")
+	ev.Set("_v324_followup_gate_passed", true)
+	if err := saveMessage("测试群A", "dbwxid:wxid_demo_alice", text); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.w.answer(ev, nil); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// prompts returns the prompts sent for one task kind.
+func (h *relookHarness) prompts(kind string) []string {
+	var out []string
+	for _, r := range h.gw.requests {
+		if body, ok := r["body"].(map[string]any); ok && body["task_kind"] == kind {
+			out = append(out, pyrt.PyStr(body["prompt"]))
+		}
+	}
+	return out
+}
+
+func (h *relookHarness) context() string { return recentContext("测试群A", h.w.cfg()) }
+
+func visionReply(text string) any {
+	return map[string]any{"text": text, "extra": map[string]any{"image_viewed": true}}
+}
+
+func TestV3222FollowupReopensImage(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"formal": {map[string]any{"text": "[重看图片:2]"}},
+		"vision": {visionReply("第二行写着晴天也要带伞")},
+	})
+	h.image("wxid_demo_bob", 500)
+	h.image("wxid_demo_alice", 501)
+	h.w.v3213NoteImage(501, "vision", "这张说明书一本正经地胡说")
+	h.ask(503, "第二行写的啥")
+
+	if len(h.opened) != 1 || h.opened[0] != 501 {
+		t.Fatalf("opened = %v\n%s", h.opened, h.logs.String())
+	}
+	formal, vision := h.prompts("formal"), h.prompts("vision")
+	if len(formal) != 1 || len(vision) != 1 {
+		t.Fatalf("formal=%d vision=%d\n%s", len(formal), len(vision), h.logs.String())
+	}
+	for _, want := range []string{"[图片#1]", "[图片#2｜你此前看过这张图，当时回复：这张说明书一本正经地胡说]", "[重看图片规则]"} {
+		if !strings.Contains(formal[0], want) {
+			t.Errorf("formal prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(vision[0], "[重看图片规则]") || !strings.Contains(vision[0], "图片#2，已重新打开原图") {
+		t.Errorf("vision prompt = %q", vision[0])
+	}
+	got := h.context()
+	if !strings.Contains(got, "第二行写着晴天也要带伞") || strings.Contains(got, "重看图片") {
+		t.Fatalf("context = %q", got)
+	}
+	// The note now holds the newer answer, and the job removed its file.
+	if !strings.Contains(got, "当时回复：第二行写着晴天也要带伞]") {
+		t.Errorf("note not refreshed: %q", got)
+	}
+	if _, err := os.Stat(h.path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("decoded image left behind: %v", err)
+	}
+}
+
+func TestV3222OrdinaryReplyIsUntouched(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{"formal": {map[string]any{"text": "哈哈确实"}}})
+	h.image("wxid_demo_alice", 501)
+	h.ask(503, "今天好热")
+	if len(h.opened) != 0 || len(h.prompts("vision")) != 0 || !strings.Contains(h.context(), "哈哈确实") {
+		t.Fatalf("opened=%v context=%q", h.opened, h.context())
+	}
+}
+
+func TestV3222OffIsUnchanged(t *testing.T) {
+	h := newRelookHarness(t, false, map[string][]any{"formal": {map[string]any{"text": "好的"}}})
+	h.image("wxid_demo_alice", 501)
+	h.w.v3222NoteLook("wxid_demo_alice", 501, "看过")
+	h.ask(503, "图里写了啥")
+	p := h.prompts("formal")
+	if len(p) != 1 || strings.Contains(p[0], "图片#") || strings.Contains(p[0], "重看图片") || !strings.Contains(p[0], "] [图片]") {
+		t.Fatalf("prompts = %q", p)
+	}
+	if len(h.w.v3222LastLooks) != 0 {
+		t.Fatal("last look recorded while off")
+	}
+}
+
+// A quoted old image is not in the recent context; the member's last look
+// still makes it available, for the same room and a limited time only.
+func TestV3222LastLookOutsideContext(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"formal": {map[string]any{"text": "[重看图片:1]"}, map[string]any{"text": "嗯"}, map[string]any{"text": "嗯嗯"}},
+		"vision": {visionReply("右下角写着三号出口")},
+	})
+	h.w.v3222NoteLook("wxid_demo_alice", 77, "这是个地铁站")
+	h.ask(503, "右下角的字是啥")
+	if len(h.opened) != 1 || h.opened[0] != 77 {
+		t.Fatalf("opened = %v\n%s", h.opened, h.logs.String())
+	}
+	if p := h.prompts("formal"); !strings.Contains(p[0], "图片#1 不在上面的上下文里") || !strings.Contains(p[0], "这是个地铁站") {
+		t.Fatalf("prompt = %q", p[0])
+	}
+	h.w.v3222LastLooks["wxid_demo_alice"].room = "20000000002@chatroom"
+	h.ask(504, "还有呢")
+	h.w.v3222LastLooks["wxid_demo_alice"].room = "20000000001@chatroom"
+	h.w.v3222LastLooks["wxid_demo_alice"].at = pyrt.Monotonic() - v3222LastLookTTL - 1
+	h.ask(505, "然后呢")
+	for _, p := range h.prompts("formal")[1:] {
+		if strings.Contains(p, "[重看图片规则]") {
+			t.Fatalf("expired or foreign image offered: %q", p)
+		}
+	}
+}
+
+func TestV3222MarkerNeverReachesChat(t *testing.T) {
+	for name, tc := range map[string]struct {
+		formal, vision string
+		openErr        error
+		want           string
+	}{
+		"unknown number": {formal: "[重看图片:9]", want: v3222GoneText},
+		"no number":      {formal: "我想 [重看图片] 一下", want: v3222GoneText},
+		"file gone":      {formal: "[重看图片:1]", openErr: errValue("missing"), want: v3222GoneText},
+		"thumbnail only": {formal: "[重看图片:1]", openErr: &ImageResourceIncompleteError{"tiny"}, want: v3222PendingText},
+		"asks again":     {formal: "[重看图片:1]", vision: "[重看图片:1]", want: v3222GoneText},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRelookHarness(t, true, map[string][]any{
+				"formal": {map[string]any{"text": tc.formal}}, "vision": {visionReply(tc.vision)}})
+			if tc.openErr != nil {
+				v3222OpenImage = func(*GroupWorker, pyrt.GroupCfg, int64) (string, error) { return "", tc.openErr }
+			}
+			h.image("wxid_demo_alice", 501)
+			h.ask(503, "图里写了啥")
+			got := h.context()
+			if !strings.Contains(got, strings.TrimSuffix(tc.want, "。")) || strings.Contains(got, "[重看图片") {
+				t.Fatalf("context = %q\n%s", got, h.logs.String())
+			}
+			if strings.Contains(got, "你此前看过") {
+				t.Fatalf("notice stored as an image note: %q", got)
+			}
+		})
+	}
+}
+
+func TestV3222Requested(t *testing.T) {
+	images := []v3222Image{{1, 11}, {2, 22}}
+	for in, want := range map[string]int64{
+		"[重看图片:2]": 22, " [重看图片：#1] ": 11, "【重看图片:图片#2】": 22, "让我看看\n[重看图片:1]": 11,
+		"[重看图片:3]": -1, "[重看图片]": -1, "重看图片:1": 0, "正常回复": 0,
+	} {
+		im, ok, asked := v3222Requested(in, images)
+		got := im.localID
+		if asked && !ok {
+			got = -1
+		}
+		if got != want {
+			t.Errorf("v3222Requested(%q) = %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestV3222NumbersNewestImagesOnly(t *testing.T) {
+	h := newRelookHarness(t, true, nil)
+	for i := int64(1); i <= v3222MaxImages+2; i++ {
+		h.image("wxid_demo_alice", 600+i)
+	}
+	snap := freezeLLMContextBounded(h.w.cfg(), "wxid_demo_alice", "看看", nil)
+	if len(snap.Images) != v3222MaxImages || snap.Images[0] != (v3222Image{1, 603}) || snap.Images[7] != (v3222Image{8, 610}) {
+		t.Fatalf("images = %+v", snap.Images)
+	}
+	if plain := v3222Plain(snap); plain.Context != h.context() || len(plain.Images) != 0 || !strings.Contains(snap.Context, "[图片#8]") {
+		t.Fatalf("plain = %q", plain.Context)
+	}
+}

@@ -461,13 +461,21 @@ func recentContext(chatName string, cfg pyrt.GroupCfg) string {
 // recentContextFor is recentContext that, with the v3.216 speaker check on,
 // marks the group lines written by triggerSender.
 func recentContextFor(chatName string, cfg pyrt.GroupCfg, triggerSender string) string {
+	rendered, _ := recentContextImages(chatName, cfg, triggerSender, false)
+	return rendered
+}
+
+// recentContextImages is recentContextFor that, with number set, also numbers
+// a group's newest images (v3.222) and returns them.
+func recentContextImages(chatName string, cfg pyrt.GroupCfg, triggerSender string, number bool) (string, []v3222Image) {
 	if strings.HasPrefix(chatName, "private:") {
 		triggerSender = ""
 	}
 	if strings.HasPrefix(chatName, "private:") {
 		if rendered, ok := _v3194_private_recent(chatName, cfg); ok {
-			return rendered
+			return rendered, nil
 		}
+		number = false
 	}
 	rows := func() []ctxRow {
 		lock := _recent_context_chat_lock(chatName)
@@ -494,7 +502,13 @@ func recentContextFor(chatName string, cfg pyrt.GroupCfg, triggerSender string) 
 	if len(rows) > CONTEXT_MESSAGES {
 		rows = rows[len(rows)-CONTEXT_MESSAGES:]
 	}
-	notes := v3213NotesForRows(chatName, v3213ContextRoom(chatName, cfg), rows)
+	room := v3213ContextRoom(chatName, cfg)
+	notes := v3213NotesForRows(chatName, room, rows)
+	var numbered map[int64]v3222Image
+	if number {
+		numbered = v3222NumberImages(chatName, room, rows)
+	}
+	var images []v3222Image
 	var out []string
 	for _, r := range rows {
 		label := v3216MarkTrigger(senderContextLabel(r.sender, cfg), r.sender, triggerSender)
@@ -505,9 +519,13 @@ func recentContextFor(chatName string, cfg pyrt.GroupCfg, triggerSender string) 
 		if note, ok := notes[r.id]; ok {
 			msg = v3213RenderNote(note)
 		}
+		if im, ok := numbered[r.id]; ok {
+			msg = v3222Label(msg, im.n)
+			images = append(images, im)
+		}
 		out = append(out, "["+label+"] "+msg)
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n"), images
 }
 
 // readRecentRows returns the newest rows of one chat in ascending order.

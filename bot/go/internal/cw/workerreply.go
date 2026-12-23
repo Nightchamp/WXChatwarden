@@ -29,7 +29,8 @@ type replyJob struct {
 	started         float64
 	reply           string
 	providerSeconds float64
-	imageViewed     bool // the reply came from a Vision call that viewed imagePath
+	imageViewed     bool   // the reply came from a Vision call that viewed imagePath
+	relookPath      string // image file this job opened itself (v3.222)
 }
 
 // runReplyJob is the reply job body (GroupWorker._run_reply_job). Each stage
@@ -40,7 +41,12 @@ func (w *GroupWorker) runReplyJob(work *FormalReplyWork) error {
 		senderID:   pyrt.OrStr(work.Sender, work.LegacySender),
 		mediaRoute: pyrt.OrStr(work.MediaRoute, "host_fallback")}
 	j.visualSource = pyrt.OrStr(work.MediaVisualSource, map[bool]string{true: "resolved", false: "none"}[j.imagePath != ""])
-	j.ev.Set("_research_context", work.ContextSnapshot)
+	defer func() {
+		if j.relookPath != "" && w.imagePipeline != nil {
+			w.imagePipeline.Cleanup(j.relookPath)
+		}
+	}()
+	j.ev.Set("_research_context", v3222Plain(work.ContextSnapshot))
 	j.ev.Set("_research_group_cfg", work.GroupCfg)
 	stages := []func(*replyJob) (bool, error){
 		w.replyJobPrepare,
@@ -138,23 +144,28 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 			}
 			return errOwnerRouted
 		}
-		var ack *SlowAck
-		if j.imagePath != "" {
-			ack = NewSlowAck(slowAckVisionDelay(), func() error {
-				_, err := w.replySendFixedGuarded(j.generation, ev, slowAckVisionText())
-				return err
-			}, fmt.Sprintf("group=%s local_id=%d lane=vision", name, ev.LocalID)).Start()
-		}
-		question := w.v380ProviderQuestion(ev)
-		r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+name), j.providerPrompt, j.senderID, j.imagePath, &question, work.ContextSnapshot,
-			ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
-		j.imageViewed = viewed
-		if ack != nil {
-			ack.Finish()
-		}
+		images, offer := w.v3222Offer(j)
+		r, viewed, err := w.replyJobAsk(j, offer)
 		if err != nil {
 			return err
 		}
+		if offer != "" {
+			j.reply = r
+			looked, notice := w.v3222Relook(j, images)
+			switch {
+			case looked:
+				j.relookPath = j.imagePath
+				if r, viewed, err = w.replyJobAsk(j, ""); err != nil {
+					return err
+				}
+				if v3222MarkerLikeRe.Has(r) {
+					r, viewed = v3222GoneText, false
+				}
+			case notice != "":
+				r = notice
+			}
+		}
+		j.imageViewed = viewed
 		j.reply = r
 		j.providerSeconds = pyrt.Monotonic() - providerStarted
 		return nil
@@ -175,6 +186,30 @@ func (w *GroupWorker) replyJobCallProvider(j *replyJob) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// replyJobAsk makes one model call for the job, through Vision when it has an
+// image (with the slow-reply notice running), and adds extra to the prompt.
+func (w *GroupWorker) replyJobAsk(j *replyJob, extra string) (string, bool, error) {
+	ev, work := j.ev, j.work
+	var ack *SlowAck
+	if j.imagePath != "" {
+		ack = NewSlowAck(slowAckVisionDelay(), func() error {
+			_, err := w.replySendFixedGuarded(j.generation, ev, slowAckVisionText())
+			return err
+		}, fmt.Sprintf("group=%s local_id=%d lane=vision", j.name, ev.LocalID)).Start()
+	}
+	snap := work.ContextSnapshot
+	if extra == "" && j.relookPath == "" {
+		snap = v3222Plain(snap)
+	}
+	question := w.v380ProviderQuestion(ev)
+	r, viewed, err := callFormalReplyViewed(v3221WithCardURLs(work.GroupCfg, ev, "group="+j.name), j.providerPrompt+extra, j.senderID, j.imagePath, &question, snap,
+		ev.GetString("_v36_trigger_kind") != "followup", "", j.mediaRoute == "host_fallback")
+	if ack != nil {
+		ack.Finish()
+	}
+	return r, viewed, err
 }
 
 // replyJobCheckReply drops a stale or declined reply and handles an image
@@ -289,6 +324,7 @@ func (w *GroupWorker) replyJobSend(j *replyJob) error {
 		w.v396NoteVisionSource(ev, work.ImageLocalID, "success", final)
 		if j.imageViewed {
 			w.v3213NoteImage(work.ImageLocalID, "vision", j.reply)
+			w.v3222NoteLook(ev.SenderUsername, work.ImageLocalID, j.reply)
 		}
 	}
 	if err := saveMessage(w.chatName, "bot", final); err != nil {
