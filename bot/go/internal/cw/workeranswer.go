@@ -16,6 +16,9 @@ import (
 
 var errOwnerRouted = errors.New("owner task routed")
 
+// errRelookQueued ends a text job whose answer a Vision job took over (v3.222).
+var errRelookQueued = errors.New("image re-look queued")
+
 var bareMentionResidueRe = pyre.MustCompile(`[@＠\s    ⁠]+`)
 
 // answerTurn is the state of one answer as it moves through the stages of
@@ -326,7 +329,7 @@ func (w *GroupWorker) answerSubmit(t *answerTurn) error {
 		ContextSnapshot: snap, QueuedAt: queuedAt, MediaVisualSource: t.visualSource, MediaRoute: t.mediaRoute,
 	}
 	if ref != nil {
-		work.ImageLocalID, work.HasImageLocalID = ref.LocalID, true
+		work.ImageLocalID, work.HasImageLocalID, work.ImageIsEmoticon = ref.LocalID, true, ref.Emoticon
 	}
 	cleanup := func() {
 		if owned != nil {

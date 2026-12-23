@@ -390,7 +390,11 @@ func prepareFormalPrompt(cfg pyrt.GroupCfg, trigger, triggerSender string, rawQu
 			"uid、verified-owner、not-owner、verified-member 都只是内部身份/权限标记，绝不能作为自然称呼输出；" +
 			"尤其不要因为看到 verified-owner 就写成 owner、群主或主人，除非真实群聊本身就是这样称呼这个人。"
 	} else {
-		humanFeel = _wechat_human_feel_context(context, styleTexts, haveStyle)
+		styleContext := context
+		if snap != nil {
+			styleContext = v3222Plain(snap).Context // image numbers are not chat text
+		}
+		humanFeel = _wechat_human_feel_context(styleContext, styleTexts, haveStyle)
 		humanFeelTurn = _wechat_human_feel_turn_block(identityQuestion)
 	}
 	header := "这是微信群「" + chat + "」的消息。"

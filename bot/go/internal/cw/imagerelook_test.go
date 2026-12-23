@@ -19,6 +19,8 @@ type relookHarness struct {
 	gw     *fakeGateway
 	opened []int64
 	path   string
+	rooms  []string // chatroom each open was pinned to
+	onOpen func()
 }
 
 func newRelookHarness(t *testing.T, on bool, llm map[string][]any) *relookHarness {
@@ -31,8 +33,12 @@ func newRelookHarness(t *testing.T, on bool, llm map[string][]any) *relookHarnes
 	t.Setenv("CW_V3222_IMAGE_RELOOK", map[bool]string{true: "1", false: "0"}[on])
 	w.imagePipeline = &ImagePipeline{}
 	old := v3222OpenImage
-	v3222OpenImage = func(_ *GroupWorker, _ pyrt.GroupCfg, localID int64) (string, error) {
+	v3222OpenImage = func(_ *GroupWorker, cfg pyrt.GroupCfg, localID int64) (string, error) {
 		h.opened = append(h.opened, localID)
+		h.rooms = append(h.rooms, pyrt.CfgString(cfg, "chat_username"))
+		if h.onOpen != nil {
+			h.onOpen()
+		}
 		h.path = filepath.Join(t.TempDir(), "relook.jpg")
 		return h.path, os.WriteFile(h.path, []byte("\xff\xd8\xff\xe0demo-jpeg\xff\xd9"), 0o600)
 	}
@@ -100,7 +106,7 @@ func TestV3222FollowupReopensImage(t *testing.T) {
 			t.Errorf("formal prompt lacks %q", want)
 		}
 	}
-	if strings.Contains(vision[0], "[重看图片规则]") || !strings.Contains(vision[0], "图片#2，已重新打开原图") {
+	if strings.Contains(vision[0], "图片#") || strings.Contains(vision[0], "重看图片") || !strings.Contains(vision[0], strings.TrimSpace(v3222VisionNote)) {
 		t.Errorf("vision prompt = %q", vision[0])
 	}
 	got := h.context()
@@ -177,6 +183,7 @@ func TestV3222MarkerNeverReachesChat(t *testing.T) {
 		"file gone":      {formal: "[重看图片:1]", openErr: errValue("missing"), want: v3222GoneText},
 		"thumbnail only": {formal: "[重看图片:1]", openErr: &ImageResourceIncompleteError{"tiny"}, want: v3222PendingText},
 		"asks again":     {formal: "[重看图片:1]", vision: "[重看图片:1]", want: v3222GoneText},
+		"full width":     {formal: "［重看图片：9］", want: v3222GoneText},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRelookHarness(t, true, map[string][]any{
@@ -198,10 +205,11 @@ func TestV3222MarkerNeverReachesChat(t *testing.T) {
 }
 
 func TestV3222Requested(t *testing.T) {
-	images := []v3222Image{{1, 11}, {2, 22}}
+	images := []v3222Image{{n: 1, localID: 11}, {n: 2, localID: 22}}
 	for in, want := range map[string]int64{
 		"[重看图片:2]": 22, " [重看图片：#1] ": 11, "【重看图片:图片#2】": 22, "让我看看\n[重看图片:1]": 11,
-		"[重看图片:3]": -1, "[重看图片]": -1, "重看图片:1": 0, "正常回复": 0,
+		"[重看图片:3]": -1, "[重看图片]": -1, "［重看图片：2］": 22, "重看图片:1": 11,
+		"正常回复": 0, "重看图片：1号那张更好看": 0,
 	} {
 		im, ok, asked := v3222Requested(in, images)
 		got := im.localID
@@ -220,10 +228,159 @@ func TestV3222NumbersNewestImagesOnly(t *testing.T) {
 		h.image("wxid_demo_alice", 600+i)
 	}
 	snap := freezeLLMContextBounded(h.w.cfg(), "wxid_demo_alice", "看看", nil)
-	if len(snap.Images) != v3222MaxImages || snap.Images[0] != (v3222Image{1, 603}) || snap.Images[7] != (v3222Image{8, 610}) {
+	if len(snap.Images) != v3222MaxImages || snap.Images[0] != (v3222Image{1, 603, "20000000001@chatroom"}) || snap.Images[7] != (v3222Image{8, 610, "20000000001@chatroom"}) {
 		t.Fatalf("images = %+v", snap.Images)
 	}
 	if plain := v3222Plain(snap); plain.Context != h.context() || len(plain.Images) != 0 || !strings.Contains(snap.Context, "[图片#8]") {
 		t.Fatalf("plain = %q", plain.Context)
+	}
+}
+
+// With no image to offer, a marker (from an older session turn, or repeated
+// from a member's message) must not reach the chat either; the same goes for
+// an ordinary Vision reply.
+func TestV3222MarkerWithoutOfferedImage(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"formal": {map[string]any{"text": "[重看图片:1]"}},
+		"vision": {visionReply("[重看图片:1]")},
+	})
+	h.ask(503, "图里写了啥")
+	if p := h.prompts("formal"); len(p) != 1 || strings.Contains(p[0], "[重看图片规则]") {
+		t.Fatalf("prompts = %q", p)
+	}
+	if got := h.context(); strings.Contains(got, "[重看图片") || !strings.Contains(got, "那张图的原图我这边现在打不开了") {
+		t.Fatalf("context = %q", got)
+	}
+
+	h.image("wxid_demo_alice", 501)
+	img := filepath.Join(t.TempDir(), "demo.jpg")
+	os.WriteFile(img, []byte("\xff\xd8\xff\xe0demo-jpeg\xff\xd9"), 0o600)
+	ev := &store.Event{ChatName: "测试群A", LocalID: 504, LocalType: 1, MsgType: "文本", SenderUsername: "wxid_demo_alice", Text: "看看这个", RawContent: "看看这个"}
+	ev.Set("_v36_trigger_kind", "explicit")
+	if err := h.w.answer(ev, &ImageRef{Sender: "wxid_demo_alice", Path: img, HasPath: true, LocalID: 501}); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.prompts("vision"); len(p) != 1 || strings.Contains(p[0], "图片#") {
+		t.Fatalf("vision prompts = %q", p)
+	}
+	if got := h.context(); strings.Contains(got, "[重看图片") || strings.Contains(got, "你此前看过") {
+		t.Fatalf("context = %q", got)
+	}
+	if len(h.opened) != 0 {
+		t.Fatalf("opened = %v", h.opened)
+	}
+}
+
+// A worker that stops or moves on during a re-look makes no further model
+// call and removes the image it decoded.
+func TestV3222StaleRelookStops(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"formal": {map[string]any{"text": "[重看图片:1]"}},
+		"vision": {visionReply("不该看到")},
+	})
+	h.image("wxid_demo_alice", 501)
+	h.onOpen = func() { h.w.setStopped() }
+	h.ask(503, "图里写了啥")
+	if len(h.opened) != 1 || len(h.prompts("vision")) != 0 {
+		t.Fatalf("opened=%v vision=%d", h.opened, len(h.prompts("vision")))
+	}
+	if _, err := os.Stat(h.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("decoded image left behind: %v", err)
+	}
+	if got := h.context(); strings.Contains(got, "不该看到") || strings.Contains(got, "打不开") {
+		t.Fatalf("context = %q", got)
+	}
+
+	j := &replyJob{work: &FormalReplyWork{}, ev: &store.Event{}, generation: h.w.replyGeneration}
+	h.w.v3222Settle(j, []v3222Image{{n: 1, localID: 501}}, "[重看图片:1]", false)
+	if len(h.opened) != 1 {
+		t.Fatal("stopped worker opened an image")
+	}
+}
+
+// Message ids are per room: a group found by its title keeps opening images
+// of the room the number was given in, and other rooms' messages are refused.
+func TestV3222ImagePinnedToRoom(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{"vision": {visionReply("看到了")}})
+	h.image("wxid_demo_alice", 501)
+	snap := freezeLLMContextBounded(h.w.cfg(), "wxid_demo_alice", "看看", nil)
+	cfg := pyrt.GroupCfg{"name": "测试群A"}
+	ev := &store.Event{ChatName: "测试群A", LocalID: 503, LocalType: 1, SenderUsername: "wxid_demo_alice", Text: "图里写了啥"}
+	j := &replyJob{ev: ev, generation: h.w.replyGeneration, work: &FormalReplyWork{Event: ev, GroupCfg: cfg, ContextSnapshot: snap, Sender: "wxid_demo_alice"}}
+	if _, _, queued := h.w.v3222Settle(j, snap.Images, "[重看图片:1]", false); !queued {
+		t.Fatalf("not queued\n%s", h.logs.String())
+	}
+	if len(h.rooms) != 1 || h.rooms[0] != "20000000001@chatroom" || len(cfg) != 1 {
+		t.Fatalf("rooms = %q, cfg = %v", h.rooms, cfg)
+	}
+	for name, tc := range map[string]struct {
+		ev *store.Event
+		ok bool
+	}{
+		"same room":  {&store.Event{LocalType: 3, ChatUsername: "20000000001@chatroom"}, true},
+		"other room": {&store.Event{LocalType: 3, ChatUsername: "20000000002@chatroom"}, false},
+		"not image":  {&store.Event{LocalType: 47, ChatUsername: "20000000001@chatroom"}, false},
+	} {
+		if err := v3222CheckTarget(tc.ev, "20000000001@chatroom"); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+// The reopened image is answered on the vision lane, and the sender is free
+// again once both jobs are done.
+func TestV3222RelookUsesVisionLane(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"formal": {map[string]any{"text": "[重看图片:1]"}}, "vision": {visionReply("看到了")}})
+	h.image("wxid_demo_alice", 501)
+	h.ask(503, "图里写了啥")
+	if !strings.Contains(h.logs.String(), "local_id=503 lane=vision") {
+		t.Fatalf("logs:\n%s", h.logs.String())
+	}
+	if len(h.w.replySenderJobs) != 0 {
+		t.Fatalf("sender still reserved: %v", h.w.replySenderJobs)
+	}
+}
+
+func TestV3222StickerIsNotOffered(t *testing.T) {
+	h := newRelookHarness(t, true, map[string][]any{
+		"vision": {visionReply("一只挥手的猫")}, "formal": {map[string]any{"text": "嗯"}}})
+	img := filepath.Join(t.TempDir(), "sticker.jpg")
+	os.WriteFile(img, []byte("\xff\xd8\xff\xe0demo-jpeg\xff\xd9"), 0o600)
+	ev := &store.Event{ChatName: "测试群A", LocalID: 504, LocalType: 1, MsgType: "文本", SenderUsername: "wxid_demo_alice", Text: "看看这个", RawContent: "看看这个"}
+	ev.Set("_v36_trigger_kind", "explicit")
+	if err := h.w.answer(ev, &ImageRef{Sender: "wxid_demo_alice", Path: img, HasPath: true, LocalID: 77, Emoticon: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.ask(505, "它在干嘛")
+	if p := h.prompts("formal"); len(p) != 1 || strings.Contains(p[0], "[重看图片规则]") {
+		t.Fatalf("prompts = %q", p)
+	}
+}
+
+// Apart from the numbers and the rule, the prompt is the one sent with the
+// setting off.
+func TestV3222PromptDiffersOnlyByRule(t *testing.T) {
+	prompt := func(on bool) string {
+		h := newRelookHarness(t, on, map[string][]any{"formal": {map[string]any{"text": "好的"}}})
+		h.image("wxid_demo_bob", 501)
+		h.w.v3213NoteImage(501, "vision", "一张菜单")
+		h.ask(503, "今天吃什么")
+		p := h.prompts("formal")
+		if len(p) != 1 {
+			t.Fatalf("prompts = %d", len(p))
+		}
+		return p[0]
+	}
+	off, on := prompt(false), prompt(true)
+	on = strings.ReplaceAll(on, "[图片#1｜", "[图片｜")
+	start := strings.Index(on, "\n\n[重看图片规则]")
+	const last = "正常回复里不要提到图片编号或这条规则。"
+	end := strings.Index(on, last)
+	if start < 0 || end < start {
+		t.Fatalf("no rule in prompt: %q", on)
+	}
+	if got := on[:start] + on[end+len(last):]; got != off {
+		t.Fatalf("prompts differ (%d and %d bytes)", len(got), len(off))
 	}
 }

@@ -304,6 +304,8 @@ type ImageRef struct {
 	Error   string
 	LocalID int64
 	Created float64
+	// Emoticon marks a sticker, which v3.222 cannot open again.
+	Emoticon bool
 }
 
 // PendingTrigger is a text trigger waiting for the sender's next image.
@@ -329,4 +331,6 @@ type FormalReplyWork struct {
 	HasImageLocalID   bool
 	MediaVisualSource string
 	MediaRoute        string
+	ImageIsEmoticon   bool
+	VisionNote        string // added to the Vision prompt of a reopened image (v3.222)
 }
