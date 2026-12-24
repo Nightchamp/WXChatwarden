@@ -187,7 +187,7 @@ func (o *OwnerSettings) groupAt(token string) pyrt.GroupCfg {
 
 func (o *OwnerSettings) dispatch(tokens []string, raw string) error {
 	if len(tokens) == 0 || tokens[0] == "帮助" || tokens[0] == "help" || tokens[0] == "?" {
-		help := ownerSettingsHelp()
+		help := v3224Help(ownerSettingsHelp())
 		if v3217PrivatePersonaEnabled() {
 			help += v3217HelpLines
 		}
@@ -208,6 +208,10 @@ func (o *OwnerSettings) dispatch(tokens []string, raw string) error {
 		return o.private(tokens[1:], raw)
 	case "模型":
 		return o.model(tokens[1:])
+	case v3224Command:
+		if v3224SearchProviderEnabled() {
+			return o.search(tokens[1:])
+		}
 	}
 	cfg := o.groupAt(head)
 	if cfg == nil {

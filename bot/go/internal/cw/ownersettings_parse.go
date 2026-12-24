@@ -136,6 +136,8 @@ func osIsStructured(tokens []string) bool {
 	case "模型":
 		return len(args) == 0 || (args[0] == "列表" && len(args) <= 2) ||
 			(len(args) >= 2 && osModelFunctions(args[:len(args)-1]) != nil)
+	case v3224Command:
+		return v3224Structured(args)
 	}
 	if !osIsGroupToken(head) {
 		return false
@@ -184,6 +186,8 @@ func osIsReadOnly(tokens []string) bool {
 		return args[0] == "搜" || args[0] == "搜索"
 	case "模型":
 		return len(args) == 0 || args[0] == "列表"
+	case v3224Command:
+		return len(args) == 0
 	}
 	if osIsGroupToken(head) {
 		if len(args) == 0 || (len(args) == 1 && (args[0] == "人格" || args[0] == "群记忆")) {

@@ -37,9 +37,10 @@ func fail(w http.ResponseWriter, status int, kind string) {
 func nativeHandler(m *manager, key string) http.Handler {
 	expected := []byte("Bearer " + key)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		policy := m.search != nil && r.RequestURI == searchPolicyRoute
 		switch r.Method {
 		case http.MethodGet:
-			if r.RequestURI != "/health" {
+			if r.RequestURI != "/health" && !policy {
 				fail(w, 404, "not_found")
 				return
 			}
@@ -51,6 +52,10 @@ func nativeHandler(m *manager, key string) http.Handler {
 		}
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), expected) != 1 {
 			fail(w, 401, "unauthorized")
+			return
+		}
+		if policy {
+			m.searchPolicy(w, r)
 			return
 		}
 		if r.Method == http.MethodGet {
@@ -166,7 +171,17 @@ func nativeFromEnv() (http.Handler, error) {
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
-	return nativeHandler(newManager(backend, max(2, min(6, turns))), key), nil
+	m := newManager(backend, max(2, min(6, turns)))
+	if config := os.Getenv("CW_SEARCH_CONFIG"); config != "" {
+		state := getEnv("CW_SEARCH_STATE_FILE", "")
+		if state == "" { // next to the key, the gateway's own volume
+			state = filepath.Join(filepath.Dir(getEnv("CW_GATEWAY_KEY_FILE", "/etc/chatwarden/secrets/gateway.key")), "search-provider")
+		}
+		if m.search, err = newSearcher(config, state, os.Getenv("CW_SEARCH_PROVIDER")); err != nil {
+			return nil, err
+		}
+	}
+	return nativeHandler(m, key), nil
 }
 
 func runServer() error {

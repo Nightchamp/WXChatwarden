@@ -34,6 +34,83 @@ Run the resulting binary with the same environment as the Python gateway. The
 Compose override sets `CW_GATEWAY_INIT_KEY=1` so a fresh secret volume gets a
 new key automatically. Existing nonempty keys are read from the shared volume.
 
+## Web search
+
+Without configuration this gateway has no web access. `CW_SEARCH_CONFIG` names
+a JSON file that describes one or more search services. Any HTTP API that
+answers in JSON fits, with no code for a particular service:
+
+```json
+{
+  "providers": {
+    "example": {
+      "label": "Example Search",
+      "url": "https://api.example.com/v1/search",
+      "headers": {"Authorization": "Bearer ${EXAMPLE_SEARCH_KEY}"},
+      "body": {"query": "{query}", "count": 8},
+      "results": "data.items",
+      "fields": {"title": "title", "url": "link", "snippet": "summary"}
+    },
+    "example-get": {
+      "url": "https://search.example.org/search",
+      "method": "GET",
+      "params": {"q": "{query}", "format": "json"},
+      "results": "results",
+      "fields": {"snippet": "content"}
+    }
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| provider name | Lower-case ASCII, used in `/设置 搜索 <name>`. `default` is reserved for "no search". |
+| `label` | Name shown to the owner. |
+| `url`, `method` | Endpoint; `POST` (default) or `GET`. Redirects are refused. |
+| `headers`, `params`, `body` | Request headers, URL query and JSON body. `{query}` in `params` or any string of `body` becomes the search text. `${NAME}` is read from the environment at start, so keys stay in `.env`. |
+| `results` | Dotted path to the result list, for example `data.items` or `answer.0.hits`. Leave it out when the answer itself is the list. |
+| `fields` | Dotted paths of `title`, `url` and `snippet` inside one result (default: the same names). |
+
+An MCP server that accepts `tools/call` without a session works the same way:
+
+```json
+{
+  "providers": {
+    "example-mcp": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {"X-API-Key": "${EXAMPLE_MCP_KEY}", "Accept": "application/json, text/event-stream"},
+      "body": {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "search", "arguments": {"query": "{query}"}}},
+      "results": "result.content",
+      "fields": {"snippet": "text"}
+    }
+  }
+}
+```
+
+The server has to answer with a plain JSON body, not an event stream.
+
+`formal`, `private`, `search` and `research` tasks then offer the model a
+`web_search` function (OpenAI tool calling, which the model must support). A
+failed search is reported to the model and the reply continues without it. At
+most 8 results, 1000 characters each, reach the model, and one reply searches
+at most 4 times (`research`: 12). Queries and results are not logged.
+
+`CW_SEARCH_PROVIDER` is the service in use until the owner chooses one with
+`/设置 搜索` (`CW_V3224_SEARCH_PROVIDER=1` in the bot). The choice is kept in
+`CW_SEARCH_STATE_FILE`, by default the file `search-provider` next to the
+gateway key, and wins after a restart. With Compose, mount the config into the
+gateway from an extra override file:
+
+```yaml
+services:
+  gateway:
+    environment:
+      CW_SEARCH_CONFIG: /etc/chatwarden/search.json
+    volumes:
+      - ./search.json:/etc/chatwarden/search.json:ro
+```
+
 ## Relay to a deployment-specific gateway
 
 A deployment with its own gateway contract can run the Go listener in relay
