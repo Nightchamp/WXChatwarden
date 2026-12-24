@@ -34,6 +34,10 @@ func llmAdmin(path string, body *pyjson.Object, timeoutSec int) (map[string]any,
 	if err != nil {
 		return nil, err
 	}
+	return llmAdminKey(path, body, timeoutSec, key)
+}
+
+func llmAdminKey(path string, body *pyjson.Object, timeoutSec int, key string) (map[string]any, error) {
 	method := "GET"
 	var reader io.Reader
 	if body != nil {
@@ -105,9 +109,16 @@ func adminModelPolicy() (map[string]any, error) {
 }
 
 func adminSetModel(function, model string, dryRun bool) (map[string]any, error) {
-	return llmAdmin("/v1/admin/model-policy",
-		pyjson.NewObject().Set("function", function).Set("model", model).Set("dry_run", dryRun),
-		MODEL_PROBE_TIMEOUT)
+	body := pyjson.NewObject().Set("function", function).Set("model", model).Set("dry_run", dryRun)
+	if function == v3223TaskFunction {
+		// Owner tasks run as root, so their model takes the owner key.
+		key, err := readKey(OWNER_KEY_FILE, 40, "owner_key_unavailable")
+		if err != nil {
+			return nil, err
+		}
+		return llmAdminKey("/v1/admin/model-policy", body, MODEL_PROBE_TIMEOUT, key)
+	}
+	return llmAdmin("/v1/admin/model-policy", body, MODEL_PROBE_TIMEOUT)
 }
 
 var (

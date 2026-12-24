@@ -335,6 +335,29 @@ setting that is off by default.
   cannot be decoded gets a fixed notice. Stickers are not offered. History-summary turns, private chats, Vision prompts and research
   prompts carry no numbers. With the setting off, prompts are
   byte-identical.
+- **Model of owner tasks** (`CW_V3223_OWNER_TASK_MODEL=1`,
+  `ownertaskmodel.go`). The gateway fixed the model of owner tasks, and
+  "/设置 模型" did not list them. With the setting on, the function `任务`
+  (also written `管理员任务`) joins the list, the help text, the
+  natural-language settings prompt and `全部`; it uses the same test, confirm
+  and reset steps. Owner tasks have side effects, so testing, setting and
+  resetting this function sends the owner key instead of the gateway key. The
+  gateway must accept `任务` on `/v1/admin/model-policy`, test a candidate by
+  having the owner agent run one harmless command and nothing else
+  (`command_not_run` when it did not), and use the choice for later tasks. A
+  gateway without it refuses the request: nothing changes for `任务`, and a
+  batch that had already changed other functions says which.
+  A task that ends with `model_unavailable` never started: the gateway does
+  not swap the owner's choice for another model, and the notice says how to
+  reset it. `model_policy_unreadable` is the same when the gateway cannot
+  read the choice; the policy then reports `unreadable` for `任务`. The public gateway has no owner agent. With the setting off,
+  commands, help and prompts are byte-identical.
+  Two fixes to the model settings apply regardless: a batch that fails
+  halfway names the functions it changed instead of claiming that nothing
+  changed, and a model test that finishes while a natural-language batch is
+  running waits for its own confirmation. Such a result also no longer
+  replaces an operation that is still waiting to be confirmed; the owner is
+  told to send the model command again.
 
 ## Module map
 

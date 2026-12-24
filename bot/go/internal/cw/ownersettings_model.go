@@ -79,23 +79,24 @@ func osModelFunctions(tokens []string) []string {
 	for _, t := range tokens {
 		for _, p := range osFunctionSepRe.Split(t) {
 			if p != "" {
-				pieces = append(pieces, p)
+				pieces = append(pieces, v3223FunctionName(p))
 			}
 		}
 	}
 	if len(pieces) == 0 {
 		return nil
 	}
+	names := osModelFunctionNames()
 	for _, p := range pieces {
-		if !pyrt.ContainsStr(MODEL_FUNCTIONS, p) && p != "全部" {
+		if !pyrt.ContainsStr(names, p) && p != "全部" {
 			return nil
 		}
 	}
 	if pyrt.ContainsStr(pieces, "全部") {
-		return append([]string(nil), MODEL_FUNCTIONS...)
+		return names
 	}
 	var out []string
-	for _, f := range MODEL_FUNCTIONS {
+	for _, f := range names {
 		if pyrt.ContainsStr(pieces, f) {
 			out = append(out, f)
 		}
@@ -104,7 +105,7 @@ func osModelFunctions(tokens []string) []string {
 }
 
 func osFunctionsLabel(functions []string) string {
-	if strings.Join(functions, "\x00") == strings.Join(MODEL_FUNCTIONS, "\x00") {
+	if strings.Join(functions, "\x00") == strings.Join(osModelFunctionNames(), "\x00") {
 		return "所有功能"
 	}
 	return strings.Join(functions, "、")
@@ -146,7 +147,7 @@ func (o *OwnerSettings) model(args []string) error {
 			}
 		default:
 			o.reply("用法：/设置 模型 [列表 [关键词]] | <功能>[、<功能>…] <编号|模型名> | <功能>[、<功能>…]|全部 默认\n" +
-				"功能：" + strings.Join(MODEL_FUNCTIONS, " "))
+				"功能：" + strings.Join(osModelFunctionNames(), " "))
 		}
 		return nil
 	}()
@@ -165,13 +166,15 @@ func osModelPolicyText() (string, error) {
 	}
 	refreshModelSources(func() ([]map[string]any, error) { return adminModels("") })
 	lines := []string{"各功能模型（全局，默认=" + MODEL_MENU_DEFAULT + "）："}
-	for _, name := range MODEL_FUNCTIONS {
+	for _, name := range osModelFunctionNames() {
 		value := "default"
 		if pyrt.Truthy(policy[name]) {
 			value = pyrt.PyStr(policy[name])
 		}
 		if value == "default" {
 			lines = append(lines, name+"：默认")
+		} else if name == v3223TaskFunction && value == "unreadable" {
+			lines = append(lines, name+"：设置读取失败，暂不执行管理员任务")
 		} else {
 			lines = append(lines, name+"："+modelWithChannel(value))
 		}
@@ -329,9 +332,8 @@ func (o *OwnerSettings) probeAsync(function, model string) {
 			o.reply(model + " 没通过「" + function + "」验证：" + reason + "。没有改动")
 			return
 		}
-		o.setPending(osModelIdentity, "model_set",
-			"「"+function+"」改用 "+modelWithChannel(model)+"（实测通过，用时 "+pyStrAny(probe["seconds"])+" 秒）",
-			nil, osModelSet{[]string{function}, model, true}, "", "")
+		o.askModelSet("「"+function+"」改用 "+modelWithChannel(model)+"（实测通过，用时 "+pyStrAny(probe["seconds"])+" 秒）",
+			osModelSet{[]string{function}, model, true})
 	})
 }
 
@@ -340,6 +342,18 @@ type osModelSet struct {
 	functions []string
 	model     string
 	single    bool
+}
+
+// askModelSet asks the owner to confirm a model that passed its test. The
+// test ends in the background, so it never takes the place of an operation
+// the owner may be confirming right now.
+func (o *OwnerSettings) askModelSet(summary string, set osModelSet) {
+	p := &osPending{identity: osModelIdentity, kind: "model_set", summary: summary, value: set, created: o.clock()}
+	if o.askPending(p, nil, false) {
+		return
+	}
+	pyrt.Log("[v3.223-owner-model] waiting=other changed=no")
+	o.reply(summary + "，但你还有别的操作待确认，这次没有改动。先回复“确认”或“取消”处理那一个，再重发刚才的模型命令（刚通过的实测10分钟内不用重做）")
 }
 
 func (o *OwnerSettings) probeBatchAsync(functions []string, model string) {
@@ -394,6 +408,6 @@ func (o *OwnerSettings) probeBatchAsync(functions []string, model string) {
 		if len(failed) > 0 {
 			summary += "；未通过、保持不变：" + failedText
 		}
-		o.setPending(osModelIdentity, "model_set", summary, nil, osModelSet{ok, model, false}, "", "")
+		o.askModelSet(summary, osModelSet{ok, model, false})
 	})
 }
