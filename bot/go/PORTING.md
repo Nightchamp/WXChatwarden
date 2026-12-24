@@ -358,6 +358,17 @@ setting that is off by default.
   running waits for its own confirmation. Such a result also no longer
   replaces an operation that is still waiting to be confirmed; the owner is
   told to send the model command again.
+- **Choice of search service** (`CW_V3224_SEARCH_PROVIDER=1`,
+  `searchprovider.go`). "/设置 搜索" shows the web search service and the ones
+  the gateway offers; "/设置 搜索 <名称>|默认" switches. The gateway owns the
+  list, the test and the choice (`/v1/admin/search-policy`, see
+  `docs/ARCHITECTURE.md`), so the bot contains no service name. A candidate is
+  tested with a real search first and tested again when the owner confirms;
+  the result of a test never replaces an operation that is still waiting.
+  Only no argument, `默认` or one ASCII name is the exact command; anything
+  else after "搜索" is natural language as before. A gateway without the route
+  changes nothing and the reply says so. With the setting off, commands, help
+  and prompts are byte-identical.
 
 ## Module map
 

@@ -121,6 +121,26 @@ chat-completions API, keeps short rotating sessions, and retries a malformed
 JSON answer once. Replace it with your own service if you need tools, search
 or routing; the bot only depends on the HTTP contract.
 
+### Web search
+
+Whether and how a gateway searches the web is its own business; the reply only
+reports `web_used`, `tool_count` and `tools`. A gateway that lets the owner
+choose the service (`CW_V3224_SEARCH_PROVIDER`) also serves
+`/v1/admin/search-policy` with the same bearer key:
+
+- `GET` returns `{"ok": true, "provider": "default", "providers": [{"id":
+  "default", "label": "..."}, ...]}` and optionally a short `note` shown to
+  the owner. Ids are ASCII (`[A-Za-z0-9][A-Za-z0-9._-]{0,31}`); `default` is
+  what the gateway does without a choice.
+- `POST {"provider": "<id>", "dry_run": true|false}` tests the service with a
+  real search that has to give results and, unless `dry_run` is set or the test failed, saves the
+  choice. It returns the fields above plus `committed` and, except for
+  `default`, `probe`: `{"ok": true, "seconds": 9.5}` or `{"ok": false,
+  "reason": "search_failed"}`.
+
+The Go gateway implements this for any search API that answers in JSON; see
+[its README](../gateway/go/README.md#web-search).
+
 The optional [Go gateway](../gateway/go/README.md) implements the same public
 HTTP contract and can be selected with a Compose override.
 

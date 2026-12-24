@@ -189,6 +189,13 @@ func (o *OwnerSettings) resolve(p *osPending, confirmed bool) bool {
 			} else {
 				done = "「" + label + "」已恢复默认模型"
 			}
+		case "search_set":
+			service, _ := p.value.(searchService)
+			var changed bool
+			if done, changed = o.setSearch(service); !changed {
+				o.reply(done)
+				stop = true
+			}
 		case "group_memory_delete":
 			if err := o.checkIdentity(id); err != nil {
 				return err

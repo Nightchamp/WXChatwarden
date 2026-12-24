@@ -134,7 +134,7 @@ func (o *OwnerSettings) naturalLanguage(raw string) error {
 		"4. 不要输出“确认”“取消”。切换模型只能用主人明确给出的完整模型名；不确定时输出“/设置 模型 列表 <关键词>”。\n" +
 		"5. 要求含糊、做不到或语法里没有对应命令时，commands 留空，在 reply 里简短说明或追问。\n" +
 		"6. reply：一句简短的中文，说明要做什么（会显示给主人）。\n\n" +
-		"命令语法：\n" + ownerSettingsHelp() + "\n\n当前状态：\n" + o.statusText() +
+		"命令语法：\n" + v3224Help(ownerSettingsHelp()) + "\n\n当前状态：\n" + o.statusText() +
 		ctxText + "\n\n主人的要求：\n" + request
 	o.mu.Lock()
 	o.nlLast = &struct {

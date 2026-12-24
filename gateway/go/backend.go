@@ -48,52 +48,65 @@ func (b *chatBackend) complete(ctx context.Context, messages []message, tier str
 	if jsonMode {
 		body["response_format"] = map[string]string{"type": "json_object"}
 	}
+	reply, failure := b.post(ctx, body)
+	if failure != nil {
+		return "", failure
+	}
+	return contentText(reply["content"])
+}
+
+// post sends one chat request and returns the answer's message object.
+func (b *chatBackend) post(ctx context.Context, body map[string]any) (map[string]any, *gatewayError) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return "", &gatewayError{502, "internal_error"}
+		return nil, &gatewayError{502, "internal_error"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.url, bytes.NewReader(payload))
 	if err != nil {
-		return "", transportError(err)
+		return nil, transportError(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+b.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return "", transportError(err)
+		return nil, transportError(err)
 	}
 	defer resp.Body.Close()
 	switch status := resp.StatusCode; {
 	case status == 401 || status == 403:
-		return "", &gatewayError{502, "upstream_auth"}
+		return nil, &gatewayError{502, "upstream_auth"}
 	case status == 429 || status >= 500:
-		return "", &gatewayError{503, "upstream_unavailable"}
+		return nil, &gatewayError{503, "upstream_unavailable"}
 	case status < 200 || status >= 300:
-		return "", &gatewayError{502, "upstream_rejected"}
+		return nil, &gatewayError{502, "upstream_rejected"}
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBody+1))
 	if err != nil {
-		return "", transportError(err)
+		return nil, transportError(err)
 	}
 	if len(data) > maxUpstreamBody {
-		return "", &gatewayError{503, "upstream_transport"}
+		return nil, &gatewayError{503, "upstream_transport"}
 	}
 	var payloadObject struct {
 		Choices []struct {
-			Message struct{ Content any }
+			Message map[string]any
 		}
 	}
 	if err := json.Unmarshal(data, &payloadObject); err != nil {
 		if json.Valid(data) {
-			return "", &gatewayError{502, "upstream_shape"}
+			return nil, &gatewayError{502, "upstream_shape"}
 		}
-		return "", &gatewayError{503, "upstream_transport"}
+		return nil, &gatewayError{503, "upstream_transport"}
 	}
 	if len(payloadObject.Choices) == 0 {
-		return "", &gatewayError{502, "upstream_shape"}
+		return nil, &gatewayError{502, "upstream_shape"}
 	}
-	switch content := payloadObject.Choices[0].Message.Content.(type) {
+	return payloadObject.Choices[0].Message, nil
+}
+
+func contentText(content any) (string, *gatewayError) {
+	switch content := content.(type) {
 	case string:
 		return content, nil
 	case []any:

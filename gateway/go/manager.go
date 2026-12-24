@@ -23,6 +23,7 @@ type session struct {
 type manager struct {
 	backend   *chatBackend
 	turnLimit int
+	search    *searcher // nil without CW_SEARCH_CONFIG
 	started   time.Time
 
 	mu                sync.Mutex
@@ -85,7 +86,13 @@ func (m *manager) release(s *session, success bool) {
 	}
 }
 
-func (m *manager) run(ctx context.Context, p profile, history []message, prompt string, media *attachment, tier string) (string, map[string]any, *gatewayError) {
+func (m *manager) run(ctx context.Context, p profile, history []message, prompt string, media *attachment, tier string, use *webUse) (string, map[string]any, *gatewayError) {
+	if m.search != nil && p.searches != 0 {
+		if provider := m.search.providers[m.search.current()]; provider != nil {
+			text, failure := m.answerWithSearch(ctx, p, provider, history, prompt, tier, use)
+			return text, nil, failure
+		}
+	}
 	system := p.system
 	hint := ""
 	if p.fields != nil {
@@ -127,7 +134,7 @@ func (m *manager) run(ctx context.Context, p profile, history []message, prompt 
 	return "", nil, &gatewayError{502, "invalid_structured_output"}
 }
 
-func (m *manager) withSession(ctx context.Context, t task, p profile, prompt, tier string) (string, int, *gatewayError) {
+func (m *manager) withSession(ctx context.Context, t task, p profile, prompt, tier string, use *webUse) (string, int, *gatewayError) {
 	s := m.acquire(t.session)
 	success := false
 	defer func() { m.release(s, success) }()
@@ -141,7 +148,7 @@ func (m *manager) withSession(ctx context.Context, t task, p profile, prompt, ti
 		s.messages = nil
 		s.turns = 0
 	}
-	text, _, failure := m.run(ctx, p, s.messages, prompt, nil, tier)
+	text, _, failure := m.run(ctx, p, s.messages, prompt, nil, tier, use)
 	if failure != nil {
 		return "", 0, failure
 	}
@@ -163,10 +170,11 @@ func (m *manager) execute(ctx context.Context, t task) (map[string]any, *gateway
 	var structured map[string]any
 	var failure *gatewayError
 	turn := 1
+	var use webUse
 	if p.reusable {
-		text, turn, failure = m.withSession(ctx, t, p, prompt, tier)
+		text, turn, failure = m.withSession(ctx, t, p, prompt, tier, &use)
 	} else {
-		text, structured, failure = m.run(ctx, p, nil, prompt, t.media, tier)
+		text, structured, failure = m.run(ctx, p, nil, prompt, t.media, tier, &use)
 	}
 	m.mu.Lock()
 	if failure == nil {
@@ -180,11 +188,15 @@ func (m *manager) execute(ctx context.Context, t task) (map[string]any, *gateway
 	}
 	image := t.media != nil && imageMIME[t.media.mime]
 	audio := t.media != nil && audioFormat[t.media.mime] != ""
+	tools := make([]string, use.calls)
+	for i := range tools {
+		tools[i] = "web_search"
+	}
 	return map[string]any{
 		"ok": true, "request_id": t.id, "task_kind": t.kind,
 		"text": text, "structured": structured, "session_turn": turn,
 		"duration_ms": time.Since(started).Round(time.Millisecond).Milliseconds(),
-		"web_used":    false, "tool_count": 0, "tools": []string{},
+		"web_used":    use.succeeded > 0, "tool_count": use.calls, "tools": tools,
 		"image_viewed": image, "audio_viewed": audio, "model": m.backend.model(p.tier),
 	}, nil
 }
@@ -192,9 +204,13 @@ func (m *manager) execute(ctx context.Context, t task) (map[string]any, *gateway
 func (m *manager) health() map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return map[string]any{
+	health := map[string]any{
 		"ok": true, "uptime_seconds": time.Since(m.started).Round(time.Second) / time.Second,
 		"completed": m.completed, "failed": m.failed, "sessions": len(m.sessions),
 		"session_turn_limit": m.turnLimit, "models": m.backend.models,
 	}
+	if m.search != nil {
+		health["search_provider"] = m.search.current()
+	}
+	return health
 }
