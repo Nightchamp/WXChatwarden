@@ -602,6 +602,17 @@ func ojFailureText(rid string, task map[string]any) string {
 		return "管理员任务 #" + pystr.Tail(rid, 6) + " 已按你的指令停止" + count + "。" + detail +
 			"\n停止前的操作可能已经生效，未自动重试。"
 	}
+	if errText == "model_unavailable" || errText == "model_policy_unreadable" {
+		// Refused before any tool could run.
+		text := "管理员任务 #" + pystr.Tail(rid, 6) + " 没有开始执行：给管理员任务选的模型现在不可用。"
+		if errText == "model_policy_unreadable" {
+			text = "管理员任务 #" + pystr.Tail(rid, 6) + " 没有开始执行：网关读不到给管理员任务选的模型。可稍后重发。"
+		}
+		if !v3223OwnerTaskModelEnabled() {
+			return text + "请在网关把管理员任务恢复为默认模型，再重发任务。"
+		}
+		return text + "私聊我「/设置 模型 任务 默认」可恢复默认模型，也可以换一个模型，再重发任务。"
+	}
 	reason := errText
 	if r, ok := ojFailureReasons[errText]; ok {
 		reason = r

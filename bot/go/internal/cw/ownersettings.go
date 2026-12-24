@@ -72,6 +72,7 @@ var (
 		"tool_budget":               "工具调用次数超限",
 		"invalid_structured_output": "结构化输出格式不对",
 		"internal_output":           "输出里带了内部内容",
+		"command_not_run":           "没有按要求执行命令",
 		"image_not_viewed":          "没有真正读取图片",
 		"audio_not_viewed":          "没有真正读取音频",
 		"quota_exhausted":           "额度用尽或被限流",
@@ -110,6 +111,9 @@ type OwnerSettings struct {
 		request string
 		created float64
 	}
+	// askMu keeps storing an operation and sending its prompt together, so the
+	// last prompt the owner sees belongs to the operation that waits.
+	askMu  sync.Mutex
 	nlAuto atomic.Bool
 	nlStop atomic.Bool
 	// async runs background work; tests make it synchronous.
@@ -127,10 +131,7 @@ func NewOwnerSettings(send func(string), lookup func(string) OwnerSettingsWorker
 func (o *OwnerSettings) Handle(text string) bool {
 	value := osStrip(text)
 	if !ownerSettingsIsCommand(value) {
-		if (value == "确认" || value == "取消") && o.livePending() != nil {
-			return o.resolvePending(value == "确认")
-		}
-		return false
+		return (value == "确认" || value == "取消") && o.resolvePending(value == "确认")
 	}
 	tokens := osTokens(value)
 	err := osCatch(func() error {
@@ -186,7 +187,7 @@ func (o *OwnerSettings) groupAt(token string) pyrt.GroupCfg {
 
 func (o *OwnerSettings) dispatch(tokens []string, raw string) error {
 	if len(tokens) == 0 || tokens[0] == "帮助" || tokens[0] == "help" || tokens[0] == "?" {
-		help := OWNER_SETTINGS_HELP
+		help := ownerSettingsHelp()
 		if v3217PrivatePersonaEnabled() {
 			help += v3217HelpLines
 		}
@@ -196,11 +197,9 @@ func (o *OwnerSettings) dispatch(tokens []string, raw string) error {
 	head := tokens[0]
 	switch head {
 	case "确认", "取消":
-		if o.livePending() == nil {
+		if !o.resolvePending(head == "确认") {
 			o.reply("当前没有待确认的操作")
-			return nil
 		}
-		o.resolvePending(head == "确认")
 		return nil
 	case "状态":
 		o.reply(o.statusText())

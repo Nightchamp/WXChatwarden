@@ -23,39 +23,61 @@ func (o *OwnerSettings) livePending() *osPending {
 }
 
 func (o *OwnerSettings) setPending(id osIdentity, kind, summary string, preview *string, value any, wxid, memoryID string) {
-	o.mu.Lock()
-	replaced := o.pending != nil
-	o.pending = &osPending{identity: id, kind: kind, summary: summary, value: value, wxid: wxid, memoryID: memoryID, created: o.clock()}
-	o.mu.Unlock()
-	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + kind + " pending=yes")
+	p := &osPending{identity: id, kind: kind, summary: summary, value: value, wxid: wxid, memoryID: memoryID, created: o.clock()}
+	if o.nlAuto.Load() && !osNLManualKinds[kind] {
+		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + kind + " pending=yes")
+		// Run this operation itself, not whatever is pending by then: a
+		// model test may finish in the background at any moment, and its
+		// result keeps waiting for the owner.
+		o.resolve(p, true)
+		return
+	}
 	if o.nlAuto.Load() {
-		if !osNLManualKinds[kind] {
-			o.resolvePending(true)
-			return
-		}
 		o.nlStop.Store(true)
 	}
+	o.askPending(p, preview, true)
+}
+
+// askPending stores p and asks the owner to confirm it. Results of background
+// model tests come here directly: a running batch must never confirm them.
+// Without replace it returns false when another operation is still waiting.
+func (o *OwnerSettings) askPending(p *osPending, preview *string, replace bool) bool {
+	o.askMu.Lock()
+	defer o.askMu.Unlock()
+	o.mu.Lock()
+	if !replace && o.pending != nil && o.clock()-o.pending.created <= OS_CONFIRM_TTL {
+		o.mu.Unlock()
+		return false
+	}
+	replaced := o.pending != nil
+	o.pending = p
+	o.mu.Unlock()
+	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(p.identity.Name) + " action=" + p.kind + " pending=yes")
 	var lines []string
 	if replaced {
 		lines = append(lines, "（之前的待确认操作已作废）")
 	}
-	lines = append(lines, "待确认："+summary)
+	lines = append(lines, "待确认："+p.summary)
 	if preview != nil {
 		lines = append(lines, "预览：\n"+pyrt.OrStr(pystr.Strip(*preview), "（空）"))
 	}
 	lines = append(lines, "2分钟内回复“确认”执行，回复“取消”放弃")
 	o.reply(strings.Join(lines, "\n"))
+	return true
 }
 
+// resolvePending takes the live operation in one step, so what is confirmed
+// is what was waiting; false when nothing waits.
 func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 	o.mu.Lock()
 	p := o.pending
 	o.pending = nil
+	live := p != nil && o.clock()-p.created <= OS_CONFIRM_TTL
 	o.mu.Unlock()
-	if p == nil || o.clock()-p.created > OS_CONFIRM_TTL {
-		o.reply("待确认操作已过期，请重新发起")
-		return true
-	}
+	return live && o.resolve(p, confirmed)
+}
+
+func (o *OwnerSettings) resolve(p *osPending, confirmed bool) bool {
 	id := p.identity
 	if !confirmed {
 		pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + p.kind + " cancelled=yes changed=no")
@@ -123,7 +145,12 @@ func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 			for _, function := range ms.functions {
 				result, err := adminSetModel(function, ms.model, false)
 				if err != nil {
-					return err
+					if len(committed) == 0 {
+						return err
+					}
+					o.modelPartial(committed, "改用 "+modelWithChannel(ms.model), function, err)
+					stop = true
+					return nil
 				}
 				if result["committed"] == true {
 					committed = append(committed, function)
@@ -140,15 +167,20 @@ func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 				stop = true
 				return nil
 			}
-			done = "「" + osFunctionsLabel(committed) + "」已改用 " + modelWithChannel(ms.model) + "，新对话立即生效"
+			done = "「" + osFunctionsLabel(committed) + "」已改用 " + modelWithChannel(ms.model) + osModelEffect(committed)
 			if len(refused) > 0 {
 				done += "；复核没通过、保持不变：" + strings.Join(refused, "；")
 			}
 		case "model_default":
 			fns, _ := p.value.([]string)
-			for _, name := range fns {
+			for n, name := range fns {
 				if _, err := adminSetModel(name, "default", false); err != nil {
-					return err
+					if n == 0 {
+						return err
+					}
+					o.modelPartial(fns[:n], "恢复默认模型", name, err)
+					stop = true
+					return nil
 				}
 			}
 			label := osFunctionsLabel(fns)
@@ -181,4 +213,11 @@ func (o *OwnerSettings) resolvePending(confirmed bool) bool {
 	pyrt.Log("[v3.170-owner-settings] group=" + pyrt.Repr(id.Name) + " action=" + p.kind + " confirmed=yes changed=yes")
 	o.reply(done)
 	return true
+}
+
+// modelPartial reports a batch that stopped at failed after some functions
+// had already changed.
+func (o *OwnerSettings) modelPartial(changed []string, what, failed string, err error) {
+	pyrt.Log("[v3.223-owner-model] partial=yes changed=" + pyrt.PyStr(len(changed)) + " failed=" + failed + " error=" + pyrt.ErrName(err))
+	o.reply("「" + strings.Join(changed, "、") + "」已" + what + "；「" + failed + "」没有成功，后面的没有继续。发 /设置 模型 核对当前状态")
 }
