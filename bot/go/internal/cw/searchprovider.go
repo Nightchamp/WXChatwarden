@@ -4,6 +4,7 @@
 package cw
 
 import (
+	"fmt"
 	"strings"
 
 	"wxchatwarden/bot/internal/pyjson"
@@ -21,7 +22,7 @@ const (
 	v3224Unavailable = "网关暂时不可用，或不支持选择搜索服务。没有改动"
 	v3224MaxLabel    = 40
 	v3224MaxNote     = 200
-	v3224MaxServices = 20
+	v3224MaxListed   = 20
 )
 
 var (
@@ -78,7 +79,7 @@ func parseSearchState(r map[string]any) (searchState, error) {
 		m, _ := it.(map[string]any)
 		id, _ := m["id"].(string)
 		label, _ := m["label"].(string)
-		if v3224IDRe.FullMatch(id) == nil || len(s.services) == v3224MaxServices {
+		if v3224IDRe.FullMatch(id) == nil {
 			continue
 		}
 		s.services = append(s.services, searchService{id, pyrt.OrStr(pystr.Head(pystr.JoinSplit(label), v3224MaxLabel), id)})
@@ -135,7 +136,11 @@ func (s searchState) text() string {
 		current = service.label
 	}
 	lines := []string{"联网搜索（全局）：" + current, "可选："}
-	for _, service := range s.services {
+	for n, service := range s.services {
+		if n == v3224MaxListed {
+			lines = append(lines, fmt.Sprintf("……共 %d 个，其余的直接写名称", len(s.services)))
+			break
+		}
 		name := service.id
 		if name == v3224Default {
 			name = "默认"
@@ -180,6 +185,8 @@ func v3224Reason(probe map[string]any) string {
 	switch probe["reason"] {
 	case "capability_check_failed":
 		reason = "没有用它搜到结果"
+	case "no_results":
+		reason = "搜索服务有回应，但没有可用的结果（检查结果字段的配置）"
 	case "search_failed":
 		reason = "搜索服务调用失败（检查地址、密钥和额度）"
 	}
@@ -189,15 +196,24 @@ func v3224Reason(probe map[string]any) string {
 	return reason
 }
 
-// setSearch commits a confirmed choice; changed is false when the gateway's
-// second test refused it.
-func (o *OwnerSettings) setSearch(service searchService) (done string, changed bool, err error) {
+// setSearch commits a confirmed choice and says what is known to be true.
+func (o *OwnerSettings) setSearch(service searchService) (text string, changed bool) {
+	done := "联网搜索已改用 " + service.label + "，新对话立即生效"
 	result, err := adminSetSearch(service.id, false)
-	if err != nil {
-		return "", false, err
+	if err == nil && result["committed"] != true {
+		return service.label + " 复核没通过（" + v3224Reason(osProbeOf(result)) + "）。没有改动", false
 	}
-	if result["committed"] != true {
-		return service.label + " 复核没通过（" + v3224Reason(osProbeOf(result)) + "）。没有改动", false, nil
+	if err == nil && result["provider"] == service.id {
+		return done, true
 	}
-	return "联网搜索已改用 " + service.label + "，新对话立即生效", true, nil
+	// The gateway may have saved the choice although its answer was lost.
+	pyrt.Log("[v3.224-search] provider=" + service.id + " commit_unclear=yes error=" + pyrt.ErrName(err))
+	state, stateErr := adminSearchState()
+	if stateErr != nil {
+		return "没有收到网关的确认，不确定有没有切换。稍后发 /设置 搜索 核对", false
+	}
+	if state.current == service.id {
+		return done, true
+	}
+	return "没有收到网关的确认，目前还没有切换。稍后发 /设置 搜索 再核对一次", false
 }

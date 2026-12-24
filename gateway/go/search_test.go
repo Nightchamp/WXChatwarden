@@ -24,6 +24,7 @@ type searchStub struct {
 	models   []map[string]any
 	status   int
 	answer   string
+	delay    time.Duration
 	model    func(turn int, request map[string]any) string
 }
 
@@ -52,6 +53,11 @@ func newSearchStub(t *testing.T, config, initial string) *searchStub {
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.requests, s.bodies = append(s.requests, r), append(s.bodies, string(body))
+		select {
+		case <-time.After(s.delay):
+		case <-r.Context().Done():
+			return
+		}
 		if s.status == 302 {
 			w.Header().Set("Location", "/elsewhere")
 		}
@@ -161,7 +167,16 @@ func TestSearchMCPServerAsProvider(t *testing.T) {
 		"headers": {"Accept": "application/json, text/event-stream"},
 		"body": {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 			"params": {"name": "search", "arguments": {"query": "{query}"}}},
-		"results": "result.content", "fields": {"snippet": "text"}}}}`, "demo")
+		"error": "result.isError", "results": "result.content", "fields": {"snippet": "text"}}}}`, "demo")
+	s.answer = `{"result": {"isError": true, "content": [{"type": "text", "text": "synthetic quota message"}]}}`
+	if s.ask("search", "error"); strings.Contains(fmt.Sprint(s.models[1]), "quota message") {
+		t.Fatal("an error message was given to the model as a result")
+	}
+	s.models = nil
+	if probe := s.m.probeSearch(t.Context(), "demo"); probe["reason"] != "search_failed" {
+		t.Fatalf("probe %v", probe)
+	}
+	s.models = nil
 	s.answer = `{"result": {"content": [{"type": "text", "text": "示例结果"}]}}`
 	s.ask("search", "a")
 	if got := s.models[1]["messages"].([]any)[3].(map[string]any)["content"]; got != "示例结果" {
@@ -213,6 +228,26 @@ func TestSearchLimitsAndFailures(t *testing.T) {
 	}
 }
 
+// Slow searches must not use up the time the model needs to answer.
+func TestSearchLeavesTimeForTheAnswer(t *testing.T) {
+	s := newSearchStub(t, postConfig, "demo")
+	s.delay = 5 * time.Second
+	s.model = func(turn int, request map[string]any) string {
+		if request["tool_choice"] == "none" {
+			return `{"content": "没有查到"}`
+		}
+		four := strings.Repeat(`{"id": "c", "function": {"name": "web_search", "arguments": "{\"query\": \"x\"}"}},`, 4)
+		return `{"tool_calls": [` + strings.TrimSuffix(four, ",") + `]}`
+	}
+	p := profiles["search"]
+	p.timeout = 900 * time.Millisecond
+	var use webUse
+	text, failure := s.m.answerWithSearch(t.Context(), p, s.m.search.providers["demo"], nil, "x", "default", &use)
+	if failure != nil || text != "没有查到" || use.calls != 1 || use.succeeded != 0 {
+		t.Fatalf("%q %v %+v", text, failure, use)
+	}
+}
+
 func TestSearchPolicyRoute(t *testing.T) {
 	s := newSearchStub(t, postConfig, "")
 	_, got := s.call("GET", searchPolicyRoute, "")
@@ -244,7 +279,11 @@ func TestSearchPolicyRoute(t *testing.T) {
 	if c, p, reason := post(`{"provider": "demo"}`); c != false || p != "default" || reason != "search_failed" {
 		t.Fatal("a broken service passed", c, p, reason)
 	}
-	s.status = 200
+	s.status, s.answer = 200, `{"data": {"items": [{"name": "fields that do not match"}]}}`
+	if c, p, reason := post(`{"provider": "demo"}`); c != false || p != "default" || reason != "no_results" {
+		t.Fatal("a wrong mapping passed", c, p, reason)
+	}
+	s.answer = demoAnswer
 	if c, p, reason := post(`{"provider": "demo", "dry_run": true}`); c != false || p != "default" || reason != nil {
 		t.Fatal("dry run", c, p, reason)
 	}

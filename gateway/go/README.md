@@ -69,6 +69,7 @@ answers in JSON fits, with no code for a particular service:
 | `url`, `method` | Endpoint; `POST` (default) or `GET`. Redirects are refused. |
 | `headers`, `params`, `body` | Request headers, URL query and JSON body. `{query}` in `params` or any string of `body` becomes the search text. `${NAME}` is read from the environment at start, so keys stay in `.env`. |
 | `results` | Dotted path to the result list, for example `data.items` or `answer.0.hits`. Leave it out when the answer itself is the list. |
+| `error` | Dotted path that is set (not `false`, `0`, `""` or empty) when the service reports an error with HTTP 200. Use it if the service does that; otherwise an error text could pass for a result. |
 | `fields` | Dotted paths of `title`, `url` and `snippet` inside one result (default: the same names). |
 
 An MCP server that accepts `tools/call` without a session works the same way:
@@ -81,6 +82,7 @@ An MCP server that accepts `tools/call` without a session works the same way:
       "headers": {"X-API-Key": "${EXAMPLE_MCP_KEY}", "Accept": "application/json, text/event-stream"},
       "body": {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                "params": {"name": "search", "arguments": {"query": "{query}"}}},
+      "error": "result.isError",
       "results": "result.content",
       "fields": {"snippet": "text"}
     }
@@ -92,9 +94,11 @@ The server has to answer with a plain JSON body, not an event stream.
 
 `formal`, `private`, `search` and `research` tasks then offer the model a
 `web_search` function (OpenAI tool calling, which the model must support). A
-failed search is reported to the model and the reply continues without it. At
-most 8 results, 1000 characters each, reach the model, and one reply searches
-at most 4 times (`research`: 12). Queries and results are not logged.
+failed search is reported to the model and the reply continues without it. The
+model sees at most 8 results per search: title, URL and snippet are cut at
+1000 characters each and the whole at 12,000. One reply searches at most 4
+times (`research`: 12) and stops when a third of its time is left. Queries and
+results are not logged.
 
 `CW_SEARCH_PROVIDER` is the service in use until the owner chooses one with
 `/设置 搜索` (`CW_V3224_SEARCH_PROVIDER=1` in the bot). The choice is kept in

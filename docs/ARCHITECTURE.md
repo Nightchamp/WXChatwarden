@@ -133,7 +133,7 @@ choose the service (`CW_V3224_SEARCH_PROVIDER`) also serves
   the owner. Ids are ASCII (`[A-Za-z0-9][A-Za-z0-9._-]{0,31}`); `default` is
   what the gateway does without a choice.
 - `POST {"provider": "<id>", "dry_run": true|false}` tests the service with a
-  real search and, unless `dry_run` is set or the test failed, saves the
+  real search that has to give results and, unless `dry_run` is set or the test failed, saves the
   choice. It returns the fields above plus `committed` and, except for
   `default`, `probe`: `{"ok": true, "seconds": 9.5}` or `{"ok": false,
   "reason": "search_failed"}`.

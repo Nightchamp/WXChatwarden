@@ -191,11 +191,8 @@ func (o *OwnerSettings) resolve(p *osPending, confirmed bool) bool {
 			}
 		case "search_set":
 			service, _ := p.value.(searchService)
-			text, changed, err := o.setSearch(service)
-			if err != nil {
-				return err
-			}
-			if done = text; !changed {
+			var changed bool
+			if done, changed = o.setSearch(service); !changed {
 				o.reply(done)
 				stop = true
 			}

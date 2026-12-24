@@ -50,6 +50,7 @@ type searchProvider struct {
 	Headers map[string]string `json:"headers"`
 	Params  map[string]string `json:"params"`  // URL query
 	Body    any               `json:"body"`    // JSON body
+	Error   string            `json:"error"`   // dotted path that is set when the service reports an error
 	Results string            `json:"results"` // dotted path to the list, "" for the whole answer
 	Fields  struct {
 		Title   string `json:"title"`
@@ -68,8 +69,9 @@ type searcher struct {
 	chosen string
 }
 
-// webUse counts the searches of one request.
-type webUse struct{ calls, succeeded int }
+// webUse counts the searches of one request: all calls, those the service
+// answered, and those that gave the model at least one result.
+type webUse struct{ calls, succeeded, found int }
 
 func newSearcher(configPath, statePath, initial string) (*searcher, error) {
 	data, err := os.ReadFile(configPath)
@@ -247,6 +249,25 @@ func at(value any, path string) any {
 	return value
 }
 
+// isSet is false for a missing value, null, false, 0, "" and empty containers.
+func isSet(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case string:
+		return v != ""
+	case []any:
+		return len(v) != 0
+	case map[string]any:
+		return len(v) != 0
+	}
+	return true
+}
+
 func headRunes(text string, limit int) string {
 	if utf8.RuneCountInString(text) <= limit {
 		return text
@@ -305,6 +326,9 @@ func (s *searcher) search(ctx context.Context, p *searchProvider, query string) 
 	if len(data) > maxSearchBody || json.Unmarshal(data, &answer) != nil {
 		return "", errors.New("bad_response")
 	}
+	if p.Error != "" && isSet(at(answer, p.Error)) {
+		return "", errors.New("service_error")
+	}
 	list, ok := at(answer, p.Results).([]any)
 	if !ok {
 		return "", errors.New("no_result_list")
@@ -357,11 +381,15 @@ func (m *manager) answerWithSearch(ctx context.Context, p profile, provider *sea
 	messages = append(messages, message{"user", prompt})
 	ctx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	// Searches end early enough to leave the model time for its answer.
+	deadline, _ := ctx.Deadline()
+	searchCtx, stop := context.WithDeadline(ctx, deadline.Add(-p.timeout/3))
+	defer stop()
 	for {
 		// The tools stay declared: some servers refuse a history with tool
 		// calls otherwise. "none" makes the model answer with what it has.
 		choice := "auto"
-		if use.calls >= p.searches {
+		if use.calls >= p.searches || searchCtx.Err() != nil {
 			choice = "none"
 		}
 		reply, failure := m.backend.post(ctx, map[string]any{
@@ -387,14 +415,14 @@ func (m *manager) answerWithSearch(ctx context.Context, p profile, provider *sea
 		for _, call := range calls {
 			id, _ := at(call, "id").(string)
 			messages = append(messages, map[string]any{
-				"role": "tool", "tool_call_id": id, "content": m.searchCall(ctx, p, provider, call, use),
+				"role": "tool", "tool_call_id": id, "content": m.searchCall(searchCtx, p, provider, call, use),
 			})
 		}
 	}
 }
 
 func (m *manager) searchCall(ctx context.Context, p profile, provider *searchProvider, call any, use *webUse) string {
-	if use.calls >= p.searches {
+	if use.calls >= p.searches || ctx.Err() != nil {
 		return "No more searches in this reply. Answer with what you have."
 	}
 	use.calls++
@@ -417,6 +445,7 @@ func (m *manager) searchCall(ctx context.Context, p profile, provider *searchPro
 	if text == "" {
 		return "No results."
 	}
+	use.found++
 	return text
 }
 
@@ -436,6 +465,8 @@ func (m *manager) probeSearch(ctx context.Context, id string) map[string]any {
 		reason = "capability_check_failed"
 	case use.succeeded == 0:
 		reason = "search_failed"
+	case use.found == 0: // for example a wrong path in "fields"
+		reason = "no_results"
 	default:
 		return result
 	}

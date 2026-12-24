@@ -2,6 +2,7 @@ package cw
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,8 @@ type v3224Gateway struct {
 	current string
 	probe   string
 	status  int
+	lose    bool // save the choice, then answer 502
+	down    bool // after a POST, answer nothing more
 	calls   []v3224Call
 }
 
@@ -42,6 +45,13 @@ func v3224Harness(t *testing.T, value string) (*OwnerSettings, *[]string, *v3224
 			if committed = !c.DryRun && (c.Provider == "default" || strings.Contains(g.probe, "true")); committed {
 				g.current = c.Provider
 			}
+		}
+		if r.Method == "POST" && !g.calls[len(g.calls)-1].DryRun && (g.lose || g.down) {
+			if g.down {
+				g.status = 502
+			}
+			w.WriteHeader(502)
+			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{
 			"ok": true, "provider": g.current, "committed": committed, "probe": json.RawMessage(g.probe),
@@ -100,6 +110,7 @@ func TestV3224Refusals(t *testing.T) {
 	}
 	for reason, text := range map[string]string{
 		"search_failed": "搜索服务调用失败", "capability_check_failed": "没有用它搜到结果", "timeout": "超时（模型 demo/x）",
+		"no_results": "没有可用的结果",
 	} {
 		g.probe = `{"ok": false, "reason": "` + reason + `", "model": "demo/x"}`
 		o.Handle("/设置 搜索 demo-search")
@@ -119,6 +130,45 @@ func TestV3224Refusals(t *testing.T) {
 	o.Handle("/设置 搜索 demo-search")
 	if got := v3217Last(r); got != v3224Unavailable {
 		t.Fatalf("old gateway %q", got)
+	}
+}
+
+// The reply after a lost answer says only what the gateway reports.
+func TestV3224UnclearCommit(t *testing.T) {
+	o, r, g := v3224Harness(t, "1")
+	g.lose = true
+	o.Handle("/设置 搜索 demo-search")
+	o.Handle("确认")
+	if got := v3217Last(r); !strings.HasPrefix(got, "联网搜索已改用 示例搜索") {
+		t.Fatalf("saved, answer lost: %q", got)
+	}
+	o, r, g = v3224Harness(t, "1")
+	o.Handle("/设置 搜索 demo-search")
+	g.lose, g.probe = true, `{"ok": false}`
+	o.Handle("确认")
+	if got := v3217Last(r); !strings.Contains(got, "目前还没有切换") {
+		t.Fatalf("not saved: %q", got)
+	}
+	o, r, g = v3224Harness(t, "1")
+	g.down = true
+	o.Handle("/设置 搜索 demo-search")
+	o.Handle("确认")
+	if got := v3217Last(r); !strings.Contains(got, "不确定有没有切换") {
+		t.Fatalf("gateway gone: %q", got)
+	}
+}
+
+func TestV3224ManyServices(t *testing.T) {
+	var items []any
+	for n := range 30 {
+		items = append(items, map[string]any{"id": fmt.Sprintf("demo-%d", n)})
+	}
+	s, err := parseSearchState(map[string]any{"provider": "demo-0", "providers": items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.find("demo-29"); !ok || !strings.Contains(s.text(), "……共 30 个") || strings.Contains(s.text(), "demo-20") {
+		t.Fatalf("text %q", s.text())
 	}
 }
 
