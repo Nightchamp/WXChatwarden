@@ -78,6 +78,7 @@ var (
 		"quota_exhausted":           "额度用尽或被限流",
 		"auth_required":             "需要重新登录",
 		"busy":                      "网关繁忙",
+		"settings_changed":          "实测期间模型或搜索设置又变了，请重发一次命令",
 	}
 	osEffortOrder   = map[string]int{"": 0, "none": 1, "minimal": 2, "low": 3, "medium": 4, "high": 5, "xhigh": 6, "max": 7}
 	osFunctionSepRe = pyre.MustCompile(`[、，,/／+＋;；]|和|及`)

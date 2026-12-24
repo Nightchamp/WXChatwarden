@@ -474,32 +474,45 @@ func (m *manager) probeSearch(ctx context.Context, id string) map[string]any {
 	return result
 }
 
+// parseChoice accepts exactly {"provider": string, "dry_run": bool (optional)}.
+func parseChoice(body io.Reader) (id string, dryRun, ok bool) {
+	raw, err := io.ReadAll(io.LimitReader(body, 4097))
+	var data map[string]any
+	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &data) != nil {
+		return "", false, false
+	}
+	id, ok = data["provider"].(string)
+	known := 1
+	if value, exists := data["dry_run"]; exists {
+		var isBool bool
+		dryRun, isBool = value.(bool)
+		ok = ok && isBool
+		known++
+	}
+	return id, dryRun, ok && len(data) == known
+}
+
 func (m *manager) searchPolicy(w http.ResponseWriter, r *http.Request) {
 	result := map[string]any{"ok": true}
 	if r.Method == http.MethodPost {
-		var data struct {
-			Provider string `json:"provider"`
-			DryRun   bool   `json:"dry_run"`
-		}
-		decoder := json.NewDecoder(io.LimitReader(r.Body, 4096))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&data) != nil || !m.search.known(data.Provider) {
+		id, dryRun, ok := parseChoice(r.Body)
+		if !ok || !m.search.known(id) {
 			fail(w, 400, "invalid_request")
 			return
 		}
-		commit := !data.DryRun
-		if data.Provider != noSearch {
-			probe := m.probeSearch(r.Context(), data.Provider)
+		commit := !dryRun
+		if id != noSearch {
+			probe := m.probeSearch(r.Context(), id)
 			result["probe"] = probe
 			commit = commit && probe["ok"] == true
 		}
 		if commit {
-			if err := m.search.choose(data.Provider); err != nil {
+			if err := m.search.choose(id); err != nil {
 				log.Printf("search provider not saved: %v", err)
 				fail(w, 503, "policy_unwritable")
 				return
 			}
-			log.Printf("search provider set to %s", data.Provider)
+			log.Printf("search provider set to %s", id)
 		}
 		result["committed"] = commit
 	}

@@ -258,10 +258,15 @@ func TestSearchPolicyRoute(t *testing.T) {
 	if s.ask("search", "off"); s.models[0]["tools"] != nil {
 		t.Fatal("tools offered without a provider")
 	}
-	for _, bad := range []string{`{}`, `{"provider": "other"}`, `{"provider": "demo", "x": 1}`, `[]`, `{"provider": 1}`} {
+	for _, bad := range []string{`{}`, `{"provider": "other"}`, `{"provider": "demo", "x": 1}`, `[]`, `{"provider": 1}`,
+		`{"provider": "default", "dry_run": null}`, `{"provider": "default", "dry_run": 0}`,
+		`{"provider": "default"} {}`, `{"provider": "default"}` + strings.Repeat(" ", 4096)} {
 		if status, _ := s.call("POST", searchPolicyRoute, bad); status != 400 {
 			t.Fatalf("%s: %d", bad, status)
 		}
+	}
+	if _, err := os.Stat(s.state); !os.IsNotExist(err) {
+		t.Fatal("an invalid request saved a choice")
 	}
 	post := func(body string) (any, any, any) {
 		s.models = nil
