@@ -369,6 +369,17 @@ setting that is off by default.
   else after "搜索" is natural language as before. A gateway without the route
   changes nothing and the reply says so. With the setting off, commands, help
   and prompts are byte-identical.
+- **Sticker cache expiry** (`CW_EMOTICON_CACHE_MAX_AGE_DAYS`, default 0 =
+  never, `emoticoncache.go`). The Python bot never removed anything from
+  `v312-emoticon-cache`. With a number of days set, a cache hit refreshes the
+  file's time, and at most every six hours a background pass removes the
+  stickers not used for that long, including those of earlier cache versions.
+  Only names this cache writes are touched. Use is not recorded while the
+  setting is 0, so the first pass after turning it on goes by the date a
+  sticker was converted. A removed sticker is fetched and converted again when
+  it comes up, which fails like any other missing sticker if its link has
+  expired by then. The log line is
+  `[v3.12-emoticon] cache_gc removed=... freed_bytes=... failed=...`.
 
 ## Module map
 
