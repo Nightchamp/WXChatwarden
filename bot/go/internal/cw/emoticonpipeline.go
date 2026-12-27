@@ -668,7 +668,7 @@ func (p *EmoticonPipeline) cacheJPEG(md5v string, original []byte, format string
 		}
 	}
 	cache := p.cachePath(md5v, mode)
-	if err := atomicBytes(cache, vision); err != nil {
+	if err := p.writeCache(cache, vision); err != nil {
 		return "", "", 0, 0, err
 	}
 	return cache, mode, frames, sampled, nil
@@ -695,8 +695,11 @@ func (p *EmoticonPipeline) DecodeEvent(ev *store.Event) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cache, mode := p.cachedVisual(meta.MD5)
-	hit := cache != ""
+	lease, mode, err := p.leaseCached(meta.MD5, ev)
+	if err != nil {
+		return "", err
+	}
+	hit := lease != ""
 	source := "cache"
 	framesText, sampledText := "cached", "cached"
 	if !hit {
@@ -705,16 +708,17 @@ func (p *EmoticonPipeline) DecodeEvent(ev *store.Event) (string, error) {
 			return "", err
 		}
 		source = src
+		var cache string
 		var frames, sampled int
 		if cache, mode, frames, sampled, err = p.cacheJPEG(meta.MD5, original, format); err != nil {
 			return "", err
 		}
 		framesText, sampledText = fmt.Sprint(frames), fmt.Sprint(sampled)
+		if lease, err = p.lease(cache, meta.MD5, ev); err != nil {
+			return "", err
+		}
 	}
-	lease, err := p.lease(cache, meta.MD5, ev)
-	if err != nil {
-		return "", err
-	}
+	p.maybePruneCache()
 	info, err := os.Stat(lease)
 	if err != nil {
 		return "", err
