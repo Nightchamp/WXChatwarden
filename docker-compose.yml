@@ -1,9 +1,29 @@
 # Two processes: the model gateway and the bot. The bot shares the gateway's
 # network namespace, so it reaches it on 127.0.0.1 and nothing is published.
+
+# Docker keeps container logs forever unless told otherwise. This keeps up to
+# five files of about 20 MB each for the gateway and for the bot.
+#
+# It also takes the place of a logging driver set for the whole Docker daemon.
+# If yours sends logs elsewhere (journald, syslog, ...), name that driver for
+# both services in docker-compose.override.yml; the size options below are
+# then dropped:
+#   services:
+#     gateway: { logging: { driver: journald } }
+#     bot: { logging: { driver: journald } }
+# If you start with -f files, name the override with another -f: Compose reads
+# it by itself only without them.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   gateway:
     build: .
     restart: unless-stopped
+    logging: *logging
     env_file: .env
     command:
       - sh
@@ -19,6 +39,7 @@ services:
   bot:
     build: .
     restart: unless-stopped
+    logging: *logging
     network_mode: "service:gateway"
     depends_on:
       - gateway

@@ -128,7 +128,7 @@ sleep 10 && cat data/outbox.jsonl      # the bot's reply (from the demo fake mod
 3. Register the groups to serve in `data/groups.json` (see `examples/groups.example.json`).
 4. Choose a sink with `CW_SINK`.
 5. Adjust the "Reply behaviour" switches in `.env.example` as needed (prefilter, async voice, slow-vision notice, history retention, private recall).
-6. `docker compose up --build -d`.
+6. `docker compose up --build -d`. Read the logs with `docker compose logs -f bot`; the gateway and the bot each keep up to five files of about 20 MB. This also replaces a logging driver set for the whole Docker daemon, such as journald; the top of `docker-compose.yml` says how to keep yours.
 
 ### Go bot and the remaining Python
 
