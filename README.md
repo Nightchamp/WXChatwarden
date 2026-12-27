@@ -125,7 +125,7 @@ sleep 10 && cat data/outbox.jsonl      # 机器人的回复（演示用的假模
 3. 在 `data/groups.json` 里登记要服务的群（示例见 `examples/groups.example.json`）。
 4. 选择发送端 `CW_SINK`。
 5. 按需调整 `.env.example` 里"Reply behaviour"一节的开关（预过滤、异步语音、慢识图提示、历史保留、私聊回忆）。
-6. `docker compose up --build -d`。
+6. `docker compose up --build -d`。日志用 `docker compose logs -f bot` 查看；网关和机器人的日志各最多保留 5 个约 20 MB 的文件。如果你给 Docker 全局配置了别的日志驱动（如 journald），这里会改用本地文件；改法见 `docker-compose.yml` 开头的说明。
 
 ### 关于 Go 版与 Python 版
 

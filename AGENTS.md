@@ -143,10 +143,9 @@ behaviour on purpose. Read `bot/go/PORTING.md` before changing it. In short:
 
 Pick one per PR.
 
-1. **Logs are unbounded and untimestamped.** `pyrt.Log` prints to stdout
-   without a timestamp, and `docker-compose.yml` sets no log rotation. Add
-   timestamps (keep the `[bot]` prefix and existing tags, which ops tooling
-   greps) and a `logging:` block with `max-size`/`max-file` for both services.
+1. **Logs are untimestamped.** `pyrt.Log` prints to stdout without a
+   timestamp. Add one (keep the `[bot]` prefix and existing tags, which ops
+   tooling greps).
 2. **No check after a model backend update.** A backend update can silently
    break vision, voice or structured tasks. Add a small `tools/` canary that
    sends one request of each task kind (`formal`, `vision`,
