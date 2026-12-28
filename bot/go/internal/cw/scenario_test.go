@@ -275,6 +275,7 @@ func runScenario(t *testing.T, sc scenarioFile) scenarioResult {
 	defer func() { IMAGE_GEN_KEY_FILE = oldImageKey }()
 	t.Setenv("CW_DECISION_SHADOW", "0")
 	t.Setenv("CW_MEMORY_DOCS_SCHEDULER", "0")
+	t.Setenv("CW_V3226_OWNER_TASK_OPS_ONLY", "0")
 	var logBuf strings.Builder
 	oldOut := pyrt.LogOutput
 	pyrt.LogOutput = func(line string) { logBuf.WriteString(line) }
