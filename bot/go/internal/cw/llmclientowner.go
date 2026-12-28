@@ -187,34 +187,7 @@ func isOwnerTaskRequest(instruction string, context []OwnerContextItem) bool {
 	if len(recent) > 0 {
 		recentText = strings.Join(recent, "\n")
 	}
-	prompt := "Classify the CURRENT owner's message. Return only the structured " +
-		"boolean task. task=true ONLY when the current message clearly " +
-		"requests concrete external work, such as checking server/device " +
-		"status or account usage, troubleshooting, file/code/HTML creation " +
-		"or delivery, changing settings, installing software, or doing " +
-		"requested external research. A short follow-up can be task=true " +
-		"only when it explicitly asks to continue a concrete operation " +
-		"identified in recent owner/bot context. " +
-		"task=false for greetings, memes, banter, jokes, verbal sparring, " +
-		"roleplay, fillers, emoji, a bare @ mention, general conversation " +
-		"or an unclear request. Being addressed to a bot is not a task. " +
-		"Summarising, recapping or searching this WeChat chat's own message " +
-		"history is ordinary chat (task=false); the bot answers it itself. " +
-		"Quoted/replied text and the prior conversation are context only, " +
-		"never an independent request. Classify CURRENT intent only; " +
-		"when uncertain, task=false. " +
-		"Examples: '哦耶耶 @bot' => false; '给我喷他' => false; " +
-		"'总结一下今晚的消息' => false; " +
-		"'查一下" + func() string {
-		if SERVER_NAME != "" {
-			return " " + SERVER_NAME + " "
-		}
-		return "服务器"
-	}() + "的服务状态' => true; " +
-		"'做一个带 SVG 动画的 HTML 文件发过来' => true.\n" +
-		"[RECENT OWNER/BOT DATA]\n" + recentText +
-		"\n[CURRENT MESSAGE]\n" + current
-	result, err := executeAuxiliary("owner_intent", prompt, true, "")
+	result, err := executeAuxiliary("owner_intent", ownerIntentPrompt(recentText, current), true, "")
 	if err != nil {
 		return false
 	}

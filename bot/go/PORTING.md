@@ -369,6 +369,15 @@ setting that is off by default.
   else after "搜索" is natural language as before. A gateway without the route
   changes nothing and the reply says so. With the setting off, commands, help
   and prompts are byte-identical.
+- **Owner tasks for hands-on work only** (`CW_V3226_OWNER_TASK_OPS_ONLY=1`,
+  `ownertaskscope.go`). The `owner_intent` prompt counted "requested external
+  research" as a task, so an ordinary question that needs a web search started
+  an owner task. With the setting on, the prompt asks for work on the owner's
+  own machines, accounts or files, and says that anything public information
+  can answer is ordinary chat, which can search the web itself, and so is a
+  request for a picture. The explicit task prefix, stop commands and quote
+  replies are decided before this prompt and do not change. With the setting
+  off, the prompt is byte-identical.
 - **Sticker cache expiry** (`CW_EMOTICON_CACHE_MAX_AGE_DAYS`, default 0 =
   never, `emoticoncache.go`). The Python bot never removed anything from
   `v312-emoticon-cache`. With a number of days set, a cache hit refreshes the
