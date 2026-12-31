@@ -27,7 +27,7 @@ The diagrams are labelled in Chinese; the sections below explain each one.
 
 ## Architecture
 
-Two processes. The **bot** (Go, `bot/go`) reads messages, decides, keeps memory and dispatches replies. The **gateway** (`gateway/server.py`, standard library only, `127.0.0.1:8643` by default) holds the model key and turns the bot's requests into OpenAI-compatible calls. They share only local HTTP and a bearer key.
+Two processes. The **bot** (Go, `bot/go`) reads messages, decides, keeps memory and dispatches replies. The **gateway** holds the model key and turns the bot's requests into OpenAI-compatible calls (`127.0.0.1:8643` by default). Two implementations are bundled: the default Python gateway (`gateway/server.py`, standard library only) and the optional [Go gateway](gateway/go/README.md) (`gateway/go`, with configurable JSON web search and relay mode). They share only local HTTP and a bearer key.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.png">
@@ -84,14 +84,14 @@ Cursors, cooldowns and every memory layer live in the bot's own `bot.sqlite3`, s
 | --- | --- | --- |
 | Recent messages | group chat lines; about the last 20 go into a reply | newest 50,000 rows per group, 300,000 total, nothing older than 30 days (`CW_GROUP_MESSAGES_*`; `PER_CHAT=0` restores the old global 10,000-row cap) |
 | Member notes | recent activity, lasting preferences, admin-pinned notes | up to 12 recent, 8 preferences, 8 pinned per member; rejected if it holds 7+ consecutive digits or sensitive terms |
-| Group agreements | decisions, nicknames, admin-set group rules | 20 per group; admin-set rules are kept indefinitely |
+| Group settings | admin-set group rules and settings | kept indefinitely; chat-derived group agreements and plans are handled by rolling summaries or cited memory items (`CW_V3214_MEMORY_ITEMS=1`; legacy automatic group snapshots are retired) |
 | Rolling summaries | low-frequency background pass that condenses scattered chat | scoped per group; internal ids and paths stripped before writing |
 | Private summaries | rolling summary of one-to-one chats | folded into at most 1,500 characters; cues like 之前 / 上次 / 还记得 ("earlier", "last time", "remember") pull matching older lines back into context (`CW_PRIVATE_RECALL=1`) |
 
 ## Media and administration
 
-- **Images:** if the thumbnail is too small, wait for the full image (up to about 35 s) and say so honestly instead of guessing.
-- **Animated stickers:** fetched only from official domains; 4 evenly spaced frames are tiled and recognized together.
+- **Images:** if the thumbnail is too small, wait for the full image (up to about 35 s) and say so honestly instead of guessing. With `CW_V3213_IMAGE_MEMORY=1` the bot remembers what it saw in group images; add `CW_V3222_IMAGE_RELOOK=1` so follow-ups about details can reopen an earlier image.
+- **Animated stickers:** fetched only from official domains; 4 evenly spaced frames are tiled and recognized together. Set `CW_EMOTICON_CACHE_MAX_AGE_DAYS` to expire unused converted stickers automatically (`0` by default = keep forever).
 - **Voice:** ignores the client's own transcript; SILK is decoded to 24 kHz WAV and sent to a multimodal model.
 - **Catch-up:** "what did I miss?" or "what happened last night?" is summarized by unread count or time range, with internal ids hidden.
 - **Private chats:** off by default for non-admins, controlled by a global switch plus a per-contact allowlist; private and group memory never mix.
@@ -123,50 +123,74 @@ sleep 10 && cat data/outbox.jsonl      # the bot's reply (from the demo fake mod
 
 ## Real use
 
-1. Set `CW_LLM_BASE_URL`, `CW_LLM_API_KEY` and `CW_LLM_MODEL` in `.env`.
+1. Set `CW_LLM_BASE_URL`, `CW_LLM_API_KEY` and `CW_LLM_MODEL` in `.env` (optional per-lane overrides: `CW_LLM_MODEL_FAST`, `CW_LLM_MODEL_VISION`, `CW_LLM_MODEL_AUDIO`).
 2. Point `CW_STORE_DIR` at your plain store directory and set `CW_BOT_WXID` and `CW_ACCOUNT_ID`.
-3. Register the groups to serve in `data/groups.json` (see `examples/groups.example.json`).
+3. Register the groups to serve in `data/groups.json` (see `examples/groups.example.json`, or edit with `bot/groupsctl.py`).
 4. Choose a sink with `CW_SINK`.
-5. Adjust the "Reply behaviour" switches in `.env.example` as needed (prefilter, async voice, slow-vision notice, history retention, private recall).
+5. Adjust `.env.example` options as needed: reply behaviour (prefilter, async voice, slow-vision notice, history retention, private recall, sticker cache expiry and the optional flags below), deployment layout (`CW_DATA_DIR`, `CW_SECRETS_DIR`, etc.), and Go gateway web search (`CW_SEARCH_CONFIG`).
 6. `docker compose up --build -d`. Read the logs with `docker compose logs -f bot`; the gateway and the bot each keep up to five files of about 20 MB. This also replaces a logging driver set for the whole Docker daemon, such as journald; the top of `docker-compose.yml` says how to keep yours.
 
-### Go bot and the remaining Python
+### Runtime components (Go and Python)
 
-The bot has only the Go implementation. The earlier Python bot was removed after v3.214, so there is no switch back; if you started it with `-f docker-compose.go-bot.yml`, drop that file. Two Python parts remain in the repository:
+The bot has only the Go implementation (`bot/go`). The earlier Python bot was removed after v3.214, so there is no switch back; if you started it with `-f docker-compose.go-bot.yml`, drop that file. Two Python parts and one optional native extension remain in the repository:
 
-- `gateway/server.py`: the default model gateway. To use the Go gateway instead, run `docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d`.
-- `bot/pybridge.py` and the `bot/chatwarden/` modules it needs: the Go bot calls it for SILK voice decoding, the desktop (AT-SPI) sinks and some image decoding.
+- **Model gateway:** `gateway/server.py` (standard library only) is the default. To switch to the [Go gateway](gateway/go/README.md) (adds configurable JSON web search and relay mode), run:
+  ```sh
+  docker compose -f docker-compose.yml -f docker-compose.go.yml up --build -d --force-recreate gateway bot
+  ```
+  Because `bot` shares `gateway`'s network namespace, recreate both services when switching implementations.
+- **Python helper:** `bot/pybridge.py` and the `bot/chatwarden/` modules it imports, used by the Go bot for SILK voice decoding, the desktop (AT-SPI) sinks, custom sources/sinks, and some image decoding hooks.
+- **Optional Rust acceleration:** see [rust-accel/README.md](rust-accel/README.md). The Go bot uses only its `emoticon` feature through the Python helper (`CW_RUST_ACCEL=emoticon`).
 
-These features have always been Go-only:
+### Optional feature flags (off by default)
 
-- Image memory (`CW_V3213_IMAGE_MEMORY=1`): remembers what the bot saw in group images.
-- Cited memory items (`CW_V3214_MEMORY_ITEMS=1`): long-term memory is kept as items that quote their source lines, with expiry. Members can say 忘掉我… (forget), 别记我 (stop remembering me) and 可以记我了 (resume): lines a member asked to forget, and everything said by a member who opted out, are no longer sent for extraction or recalled.
-- Speaker check (`CW_V3216_SPEAKER_CHECK=1`): in group replies, marks the context lines written by the person being answered and has the model check who wrote a line before restating it, so it stops crediting one member's words to another.
-- Per-contact private persona (`CW_V3217_PRIVATE_PERSONA=1`): the admin can give one contact its own private-chat persona with `/设置 私聊 【名字】 人格 <text>` (or `#编号`); without text it shows the current one, and `默认` restores the shared persona. Up to 2,000 characters, stored by wxid under `private_personalities` in `groups.json`; the shared private-chat rules still apply.
-- Plain-text owner reports (`CW_V3219_OWNER_PLAINTEXT=1`): WeChat shows Markdown literally, so owner-task reports and the progress kept from a stopped task drop headings, bold, strikethrough, inline-code marks, quote marks, rules and fence lines before sending; bullets become `• `, links keep their address and table rows become ` / `-separated cells. Code-block contents are kept as written.
-- Owner tasks by quote reply (`CW_V3220_OWNER_QUOTE=1`): the owner can start or stop an owner task with a quote reply. A quote reply becomes a task only through the explicit task prefix or a stop command, never through intent judging, and in groups only when it mentions the bot or quotes the bot; only the owner's own words are the instruction, and media routing (vision, image edit) is skipped. The quoted message follows on one line in a block marked as data only, and the whole instruction stays within the gateway limit. For a quoted file the bot first resolves the quoted message in the current chat by server id, then uses that message's MD5 to find a matching download and copies it to `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (never replaced once staged, 1 GB in total, removed after 72 hours). The path is given on a separate "verified attachment" line; nothing is handed over when this cannot be verified. `CW_V3220_OWNER_INBOX_HOST_DIR` sets the path prefix the owner agent sees.
-- Links of shared article cards (`CW_V3221_CARD_URLS=1`, together with `CW_LLM_REFERENCE_URLS=1`): when a member quotes an article card, or shares one and then mentions the bot, the bot takes the full link from the card XML (http(s) only, at most 2000 characters) and sends it after the links of the current message, still at most two, so the gateway can read the article. The quote preview keeps only 160 characters, which used to cut long links.
-- Model of owner tasks (`CW_V3223_OWNER_TASK_MODEL=1`): `/设置 模型` gains the function 任务 (or 管理员任务), so the owner chooses, tests, confirms and resets the model of owner tasks in the private chat like any other; 全部 includes it. The gateway's model policy must support 任务; the public gateway in this repository has no owner-task backend.
-- Choice of search service (`CW_V3224_SEARCH_PROVIDER=1`): in the private chat, `/设置 搜索` shows the service used for web search and `/设置 搜索 <name>|默认` switches it, after a real test search and a confirmation. The gateway offers the services; the bot is tied to none. The [Go gateway](gateway/go/README.md#web-search) takes any search API that answers in JSON, described in one JSON file; the Python gateway has no web access.
-- Owner tasks for hands-on work only (`CW_V3226_OWNER_TASK_OPS_ONLY=1`): intent judging starts an owner task only for work on the admin's own servers, accounts or files, such as checking a service or usage, changing a setting, or writing a file and sending it. A question that public information answers (an event, the weather, a web search or investigation) gets a normal reply, for which the bot can search the web; so does a request for a picture. The explicit prefix `执行任务：…` always starts a task.
+These Go-only settings are off by default (set to `1` to enable; see `.env.example` and [bot/go/PORTING.md](bot/go/PORTING.md) for details):
+
+**Memory and context**
+
+- **Image memory** (`CW_V3213_IMAGE_MEMORY=1`): remembers what the bot saw in group images and shows the note in place of `[图片]` in recent context, so later text-only follow-ups know what was in the picture.
+- **Reopen earlier images** (`CW_V3222_IMAGE_RELOOK=1`, requires `CW_V3213_IMAGE_MEMORY=1`): numbers the newest 8 images in a group's recent context (`[图片#N]`) so the text model can request opening one again (`[重看图片:N]`, never sent to the chat) and answer from the image itself via the vision lane (at most once per message; a member's last viewed image also stays available for 10 minutes after scrolling out of context).
+- **Cited memory items** (`CW_V3214_MEMORY_ITEMS=1`): stores long-term memory as individual items citing their source lines, expires dated plans, and recalls matching older lines in groups when prompted. Members can say 忘掉我… (forget), 别记我 (stop remembering me) and 可以记我了 (resume): forgotten lines and everything said by an opted-out member are excluded from extraction and recall.
+- **Speaker check** (`CW_V3216_SPEAKER_CHECK=1`): marks context lines written by the person being answered in group replies and instructs the model to verify who wrote a line before attributing it.
+
+**Media and links**
+
+- **Sticker cache expiry** (`CW_EMOTICON_CACHE_MAX_AGE_DAYS`, default `0` = keep forever): expires converted stickers in `<CW_DATA_DIR>/v312-emoticon-cache` unused for that many days (checked at most every 6 hours); a sticker seen again is fetched and converted again.
+- **Shared article card links** (`CW_V3221_CARD_URLS=1`, requires `CW_LLM_REFERENCE_URLS=1`): when a member quotes an article card, or shares one right before mentioning the bot, extracts the full `http(s)` URL (up to 2,000 chars) from the raw card XML and appends it after the current message's links (still at most two total) so the gateway can read it without quote-preview truncation.
+
+**Private chats and web search**
+
+- **Per-contact private persona** (`CW_V3217_PRIVATE_PERSONA=1`): the admin can set a contact's private-chat persona with `/设置 私聊 【名字】 人格 <text>` (or `#编号`); omit text to view, or pass `默认` to reset. Up to 2,000 characters, stored by wxid under `private_personalities` in `groups.json`; shared private-chat rules still apply.
+- **Choice of search service** (`CW_V3224_SEARCH_PROVIDER=1`): in private chat, `/设置 搜索` lists web search services and `/设置 搜索 <name>|默认` switches after a live probe and confirmation. Services come from the gateway (`/v1/admin/search-policy`); the [Go gateway](gateway/go/README.md#web-search) adapts any JSON search API via one JSON config file, while the Python gateway has no web access.
+
+**Owner tasks**
+
+- **Plain-text owner reports** (`CW_V3219_OWNER_PLAINTEXT=1`): WeChat renders Markdown literally, so finished/stopped owner-task reports strip headings, bold, strikethrough, inline-code marks, quote marks, rules and fence lines; bullets become `• `, links keep their URLs, table rows become ` / `-separated cells, and code-block contents stay as written.
+- **Owner tasks by quote reply** (`CW_V3220_OWNER_QUOTE=1`): the owner can start or stop an owner task via quote reply using the explicit task prefix or stop command (never intent judging; in groups it must also @-mention or quote the bot; only the owner's words form the instruction and media routing is skipped). The quoted message is appended as a single-line data block; a quoted file resolved by server id and verified by MD5 is copied to `<data dir>/owner-inbox/<server id>/quoted-file.<ext>` (never overwritten, 1 GB quota, pruned after 72 hours), with the agent-visible path prefix configurable via `CW_V3220_OWNER_INBOX_HOST_DIR`.
+- **Model of owner tasks** (`CW_V3223_OWNER_TASK_MODEL=1`): adds 任务 (or 管理员任务) to `/设置 模型` (and 全部) so the owner can choose, test, confirm and reset the owner-task model in private chat. Requires a gateway whose model policy supports 任务; the bundled public gateways have no owner-task backend.
+- **Owner tasks for hands-on work only** (`CW_V3226_OWNER_TASK_OPS_ONLY=1`): intent judging starts an owner task only for work on the admin's own servers, accounts or files; public-information questions (events, weather, web search/research) and image requests get normal chat replies. The explicit prefix `执行任务：…` always starts a task.
 
 See [bot/go/PORTING.md](bot/go/PORTING.md) for porting and test details.
 
 ## Tests
 
 ```sh
-python3 -m unittest tests.test_gateway   # gateway unit tests
-sh tests/e2e_demo.sh                     # end-to-end demo (run in the container or CI)
-(cd bot/go && go test ./...)             # bot unit tests and goldens recorded from the earlier Python bot
+python3 -m unittest tests.test_gateway                         # Python gateway unit tests
+(cd bot/go && go vet ./... && go test -race ./...)             # Go bot vet, unit tests and Python-recorded goldens (needs Go 1.26)
+(cd gateway/go && go test -race ./...)                         # Go gateway unit and race tests
+(cd gateway/go && go build -trimpath -o /tmp/chatwarden-gateway .) && \
+  CW_TEST_GATEWAY_BIN=/tmp/chatwarden-gateway python3 -m unittest tests.test_go_gateway_contract
+                                                               # Go gateway contract tests
+CW_TEST_BOT_BIN=/path/to/chatwarden-bot sh tests/e2e_demo.sh   # end-to-end demo (container/CI; needs writable /etc/chatwarden and /var/lib/chatwarden)
 ```
 
-Everything runs offline: no chat client, model or network. CI runs all of these on every push and PR.
+Everything runs offline: no chat client, model or network. For the optional Rust extension build and tests, see [rust-accel/README.md](rust-accel/README.md). CI (`.github/workflows/ci.yml`) runs all of these on every push and PR.
 
 ## Known limitations
 
 - The code comes straight from a long-running deployment. The Go bot was ported function by function from the earlier Python bot, so it keeps many Python-style idioms. Log tags and table names keep historical version numbers (such as `[v3.205-prefilter]`, `v3194_*`) that ops tooling relies on.
-- The data directory is fixed at `/var/lib/chatwarden` and secrets at `/etc/chatwarden/secrets`; adjust them with mounts.
-- The public gateway has no web search, model-management API or owner-agent backend; those commands report that they are unavailable.
+- The data directory defaults to `/var/lib/chatwarden` and secrets default to `/etc/chatwarden/secrets`; adjust them with `CW_DATA_DIR`, `CW_SECRETS_DIR` (or per-key env vars in `.env.example`) or with Docker mounts (`..` path segments are rejected at startup).
+- The Python gateway (`gateway/server.py`) has no web search; the Go gateway (`gateway/go`) has no web access unless `CW_SEARCH_CONFIG` is set. Neither bundled public gateway includes a model-management API (`/v1/admin/model-policy`) or an owner-agent backend; those commands report that they are unavailable.
 - Image generation needs a separate image service, not included here.
 - Images and stickers work only when readable files sit next to the store; otherwise those features switch off.
 
